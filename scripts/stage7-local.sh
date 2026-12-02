@@ -90,7 +90,7 @@ cleanup() {
     else
         stop "$mysql_pid" || true
     fi
-    if [[ "$mode" == orders && ( -n ${ORDER_TEST_SCHEDULE:-} || ${ORDER_TEST_BACKPRESSURE:-0} == 1 ) ]]; then
+    if [[ "$mode" == orders && ( -n ${ORDER_TEST_SCHEDULE:-} || ${ORDER_TEST_BACKPRESSURE:-0} != 0 ) ]]; then
         local log
         for log in "$work"/*.log; do
             [[ -f "$log" && $(stat -c %s -- "$log") -gt 1048576 ]] || continue
@@ -269,7 +269,7 @@ wait_empty() {
         if curl -fsS "http://127.0.0.1:$((port+7))/metrics" | awk '
             /^hmdp_seckill_kafka_lag\{/ {lag += $2; n++}
             /^hmdp_seckill_queue_size\{/ {size += $2; queues++}
-            END {exit !(n==4 && queues==2 && lag==0 && size==0)}'; then return; fi
+            END {exit !(n==expected && queues==2 && lag==0 && size==0)}'; then return; fi
         sleep .5
     done
     return 1

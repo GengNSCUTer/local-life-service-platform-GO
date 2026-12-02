@@ -257,7 +257,7 @@ PY
 
 # Test the HTTP admission path with real MySQL/Kafka/Redis on a loopback fixture.
 order_test_age_backpressure() {
-    local first=$1 starts ends order ordinary retry stock buyers lock_pid response
+    local first=$1 starts ends order ordinary retry stock buyers lock_pid response id attempt pending outbox
     local -a cluster_redis=("$redis_bin/redis-cli" --raw -e -c -p "$((port+8))")
     local voucher_id=$first
     [[ ${ORDER_TEST_CLUSTER:-0} == 1 ]]
@@ -283,6 +283,8 @@ order_test_age_backpressure() {
     [[ $("${mysql[@]}" -BN -e "SELECT IS_FREE_LOCK('$lock_name')") == 0 ]]
     order=$(submit "$HTTP_ADDR" 1)
     sleep 3
+    read -r outbox pending <<< "$(order_test_queues "$first" 2)"
+    [[ "$outbox" == 0 && "$pending" == 1 ]]
     response=$(curl -sS --max-time 4 -D "$work/age-response.headers" -o "$work/age-response.json" \
         -w '%{http_code}' -X POST -H 'Authorization: Bearer stage7-2' "http://$HTTP_ADDR/voucher-order/seckill/$first")
     [[ "$response" == 503 ]]
@@ -305,7 +307,6 @@ order_test_age_backpressure() {
     wait "$lock_pid"
     voucher_id=$first
     wait_confirmed 1
-    local attempt pending
     for attempt in {1..40}; do
         read -r _ pending <<< "$(order_test_queues "$first" 2)"
         if [[ "$pending" == 0 ]]; then break; fi
@@ -315,7 +316,7 @@ order_test_age_backpressure() {
     retry=$(submit "$HTTP_ADDR" 2)
     wait_confirmed 2
     [[ $(status 2 "$retry") == confirmed ]]
-    wait_empty
+    wait_empty 25
     for id in "$first" "$((first+1))"; do
         "$work/api" audit-seckill -voucher-id "$id" > "$work/age-audit-$id.json"
     done
