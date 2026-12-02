@@ -103,6 +103,19 @@ func createActivity(ctx context.Context, db *gorm.DB, activity Activity) error {
 func (s *Service) persistOrder(ctx context.Context, event orderEvent) error {
 	db := s.db
 	order := event.order(statusConfirmed)
+	started := time.Now()
+	existing, err := loadOrder(ctx, db, order.ID)
+	lookupOutcome := operationOutcome(err)
+	if errors.Is(err, errOrderNotFound) {
+		lookupOutcome = "missing"
+	}
+	s.metrics.observeStep(started, "mysql_order_lookup", lookupOutcome)
+	if err == nil {
+		return matchFinalOrder(existing, order)
+	}
+	if !errors.Is(err, errOrderNotFound) {
+		return err
+	}
 	activity, err := s.orderInventoryLayout(ctx, order.VoucherID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return errInventoryMismatch
@@ -113,7 +126,7 @@ func (s *Service) persistOrder(ctx context.Context, event orderEvent) error {
 	if orderShard(event.ID) != activity.RedisShard {
 		return errOrderConflict
 	}
-	started := time.Now()
+	started = time.Now()
 	var commitStarted time.Time
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		s.metrics.observeStep(started, "mysql_begin", "ok")
@@ -134,13 +147,7 @@ func (s *Service) persistOrder(ctx context.Context, event orderEvent) error {
 		return err
 	}
 
-	started = time.Now()
 	stored, lookupErr := loadOrder(ctx, db, order.ID)
-	lookupOutcome := operationOutcome(lookupErr)
-	if errors.Is(lookupErr, errOrderNotFound) {
-		lookupOutcome = "missing"
-	}
-	s.metrics.observeStep(started, "mysql_order_lookup", lookupOutcome)
 	if lookupErr == nil {
 		return matchFinalOrder(stored, order)
 	}
