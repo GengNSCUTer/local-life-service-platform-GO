@@ -18,6 +18,7 @@ import (
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/user"
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
@@ -95,6 +96,7 @@ func (s *Service) submit(c *gin.Context) {
 	s.observe(started, "redis_reserve", outcome)
 	switch result[0] {
 	case "accepted":
+		trace.SpanFromContext(ctx).AddEvent("http.accepted", trace.WithAttributes(attribute.String("order.id", result[1])))
 		httpx.Respond(c, http.StatusAccepted, "", data)
 	case "duplicate":
 		httpx.Respond(c, http.StatusConflict, "already submitted", data)

@@ -53,6 +53,7 @@ type orderEvent struct {
 	VoucherID    uint64            `json:"voucher_id"`
 	UserID       uint64            `json:"user_id"`
 	CreatedAt    time.Time         `json:"occurred_at"`
+	AcceptedAtMS int64             `json:"accepted_at_ms,omitempty" gorm:"-"`
 	TraceHeaders map[string]string `json:"trace,omitempty" gorm:"-"`
 }
 
@@ -140,7 +141,7 @@ func (s *Service) persistOrder(ctx context.Context, event orderEvent) error {
 	if !commitStarted.IsZero() {
 		s.metrics.observeStep(commitStarted, "mysql_commit", operationOutcome(err))
 		if err == nil {
-			s.metrics.observeAge(event.CreatedAt, "reservation_to_confirmed")
+			s.observeOrderConfirmation(event, time.Now())
 		}
 	}
 	if !duplicateKey(err) && !errors.Is(err, errInventoryMismatch) {

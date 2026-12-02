@@ -60,7 +60,7 @@ order_test_profile() {
             wait "$mysql_pid" 2>/dev/null || true
             mysql_pid=
             sleep 3
-            run_mysql "$work/source/mysql"
+            run_mysql "$mysql_data"
             mysql_restarted=1
             # Global status counters start again when MySQL restarts.
             lock_waits=$((lock_waits - waits))
@@ -102,6 +102,7 @@ order_test_metrics() {
     done
     {
         date +%s
+        cat /proc/diskstats
         rg '^(MemAvailable|MemTotal):' /proc/meminfo
         ps -o pid,pcpu,rss,comm -p "$(IFS=,; echo "$api_pid,$worker_pid,$mysql_pid,$kafka_pid,$redis_pid${cluster_pids[*]:+,${cluster_pids[*]}}")"
         printf '%s

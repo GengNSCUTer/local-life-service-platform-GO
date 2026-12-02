@@ -62,15 +62,15 @@ local pending_limit = tonumber(ARGV[6]) or 0
 if pending_limit > 0 and redis.call('ZCARD', KEYS[5]) >= pending_limit then
     return {'pending_overloaded', ''}
 end
+local payload = string.sub(ARGV[3], 1, -2) .. ',"accepted_at_ms":' .. string.format('%.0f', now) .. '}'
 if redis.call('EXISTS', KEYS[3]) == 1 then
     return redis.error_reply('order ID collision')
 end
 redis.call('HINCRBY', KEYS[1], 'stock', -1)
 redis.call('HSET', KEYS[2], ARGV[1], ARGV[2])
-redis.call('SET', KEYS[3], ARGV[3])
 redis.call('ZADD', KEYS[4], now, ARGV[2])
 redis.call('ZADD', KEYS[5], now + tonumber(ARGV[4]), ARGV[2])
-redis.call('SET', KEYS[6], ARGV[3])
+redis.call('MSET', KEYS[3], payload, KEYS[6], payload)
 return {'accepted', ARGV[2]}
 `)
 

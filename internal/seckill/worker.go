@@ -207,6 +207,9 @@ func (s *Service) publishOnShard(ctx context.Context, writer *kafka.Writer, shar
 	err = writer.WriteMessages(ctx, messages...)
 	s.observe(started, "kafka_publish", operationOutcome(err))
 	if err == nil {
+		for _, span := range spans {
+			span.AddEvent("kafka.publish_acknowledged")
+		}
 		// An ambiguous or partial publish leaves the lease in place for safe replay.
 		started = time.Now()
 		err = client.ZRem(ctx, shard.outbox(), published...).Err()

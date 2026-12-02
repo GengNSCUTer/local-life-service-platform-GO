@@ -39,6 +39,10 @@ PY
 runtime_dir=${STAGE7_RUNTIME_DIR:-$PWD/runtime}
 mkdir -p "$runtime_dir"
 work=$(mktemp -d "$runtime_dir/stage7-$mode.XXXXXX")
+mysql_data="$work/source/mysql"
+mysql_logs=
+kafka_path="$work/source/kafka"
+external_dirs=()
 export TMPDIR="$work" GOTMPDIR="$work"
 export LOG_DIR="$work/kafka-logs"
 export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-} -XX:ActiveProcessorCount=4 -XX:-UsePerfData -Djava.io.tmpdir=$work"
@@ -94,6 +98,7 @@ cleanup() {
             mv -f -- "$log.tail" "$log"
         done
     fi
+    for dir in "${external_dirs[@]}"; do rm -r -- "$dir"; done
     rm -rf -- "$work/source" "$work/kafka-logs" "$work/restored" "$work/seckill-bench"
     if [[ "$mode" != capacity ]]; then
         rm -f -- "$work/api" "$work/worker"
@@ -103,11 +108,25 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 printf 'Local validation artifacts: %s\n' "$work"
+if [[ "$mode" == orders ]]; then
+    for location in ORDER_TEST_MYSQL_DATA_ROOT ORDER_TEST_MYSQL_LOG_ROOT ORDER_TEST_KAFKA_DATA_ROOT; do
+        [[ -n ${!location:-} ]] || continue
+        dir=$(mktemp -d "${!location}/hmdp-order-test.XXXXXX")
+        external_dirs+=("$dir")
+        case "$location" in
+            ORDER_TEST_MYSQL_DATA_ROOT) mysql_data="$dir/data" ;;
+            ORDER_TEST_MYSQL_LOG_ROOT) mysql_logs="$dir" ;;
+            ORDER_TEST_KAFKA_DATA_ROOT) kafka_path="$dir" ;;
+        esac
+    done
+    findmnt -T "$work" -no SOURCE,FSTYPE > "$work/orders-storage.txt"
+    for dir in "${external_dirs[@]}"; do findmnt -T "$dir" -no SOURCE,FSTYPE; done >> "$work/orders-storage.txt"
+fi
 
 go build -o "$work/api" ./cmd/api
 go build -o "$work/worker" ./cmd/worker
 # Java .properties files decode Unicode escapes in otherwise ASCII text.
-kafka_data=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1])[1:-1])' "$work/source/kafka")
+kafka_data=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1])[1:-1])' "$kafka_path")
 cat > "$work/kafka.properties" <<PROPS
 process.roles=broker,controller
 node.id=1
@@ -130,8 +149,10 @@ start_mysql() {
     local data=$1
     mkdir -p "$data"
     local basedir
+    local -a initialize_options=()
+    if [[ -n "$mysql_logs" ]]; then initialize_options+=(--innodb-log-group-home-dir="$mysql_logs"); fi
     basedir=$(dirname -- "$MYSQL_BIN_DIR")
-    "$MYSQL_BIN_DIR/mysqld" --no-defaults --basedir="$basedir" --datadir="$data" --initialize-insecure >>"$work/mysql.log" 2>&1 &
+    "$MYSQL_BIN_DIR/mysqld" --no-defaults --basedir="$basedir" --datadir="$data" "${initialize_options[@]}" --initialize-insecure >>"$work/mysql.log" 2>&1 &
     mysql_pid=$!
     wait "$mysql_pid"
     mysql_pid=
@@ -140,6 +161,9 @@ start_mysql() {
 }
 run_mysql() {
     local -a options=()
+    if [[ -n "$mysql_logs" ]]; then
+        options+=(--innodb-log-group-home-dir="$mysql_logs" --log-bin="$mysql_logs/binlog")
+    fi
     if [[ "$mode" == orders || "$mode" == worker-scale || "$mode" == social-hot ]]; then
         options+=(--innodb-buffer-pool-size=1G)
         if [[ "$mode" == social-hot ]]; then options+=(--innodb-redo-log-capacity=512M); fi
@@ -265,7 +289,7 @@ assert_inventory() {
 }
 
 mkdir -p "$work/source"
-start_mysql "$work/source/mysql"
+start_mysql "$mysql_data"
 for sql in migrations/*.sql; do "${mysql[@]}" "$MYSQL_DATABASE" < "$sql"; done
 if [[ "$mode" == orders && ${ORDER_TEST_MYSQL_INTEGRATION:-0} == 1 ]]; then
     HMDP_SECKILL_TEST_DSN="$MYSQL_USER:$MYSQL_PASSWORD@tcp($MYSQL_ADDR)/$MYSQL_DATABASE?parseTime=true" \

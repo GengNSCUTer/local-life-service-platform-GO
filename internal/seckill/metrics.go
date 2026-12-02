@@ -289,3 +289,10 @@ func operationOutcome(err error) string {
 	}
 	return "ok"
 }
+
+func (s *Service) observeOrderConfirmation(event orderEvent, confirmedAt time.Time) {
+	s.metrics.observeAgeAt(event.CreatedAt, confirmedAt, "reservation_to_confirmed")
+	if event.AcceptedAtMS > 0 {
+		s.metrics.observeAgeAt(time.UnixMilli(event.AcceptedAtMS), confirmedAt, "accepted_to_confirmed")
+	}
+}

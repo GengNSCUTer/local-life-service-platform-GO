@@ -81,8 +81,8 @@ def histogram_delta(metrics, previous, family):
         total = metrics[key] - previous.get(key, 0)
         if total < 0 or any((b - a) < 0 for (_, a), (_, b) in zip(buckets, buckets[1:])):
             continue
-        p95, p99 = (next(bound for bound, n in buckets if n >= count * q) for q in (.95, .99))
-        yield labels, int(count), total / count, p95, p99
+        p50, p95, p99 = (next(bound for bound, n in buckets if n >= count * q) for q in (.50, .95, .99))
+        yield labels, int(count), total / count, p50, p95, p99
 
 
 def write_breakdown(work, times, stages):
@@ -105,14 +105,14 @@ def write_breakdown(work, times, stages):
     with (work / "orders-breakdown.tsv").open("w") as stream:
         writer = csv.writer(stream, delimiter="\t")
         writer.writerow(["window", "from_seconds", "to_seconds", "series", "samples",
-                         "mean_ms", "p95_bucket_ms", "p99_bucket_ms"])
+                         "mean_ms", "p95_bucket_ms", "p99_bucket_ms", "p50_bucket_ms"])
         for name, first, last in windows:
             if (not snapshots[first] or not snapshots[last] or
                     snapshots[first].get("process_start_time_seconds") != snapshots[last].get("process_start_time_seconds")):
                 continue
             for metric in (family, "hmdp_seckill_order_age_seconds", "hmdp_seckill_operation_duration_seconds"):
-                for labels, count, mean, p95, p99 in histogram_delta(snapshots[last], snapshots[first], metric):
-                    writer.writerow([name, first, last, labels, count, *(f"{v*1000:.3f}" for v in (mean, p95, p99))])
+                for labels, count, mean, p50, p95, p99 in histogram_delta(snapshots[last], snapshots[first], metric):
+                    writer.writerow([name, first, last, labels, count, *(f"{v*1000:.3f}" for v in (mean, p95, p99, p50))])
 
 def main(work):
     with (work / "orders-progress.tsv").open() as stream:

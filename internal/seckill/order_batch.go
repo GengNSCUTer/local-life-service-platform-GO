@@ -129,8 +129,9 @@ func (s *Service) persistOrderBatch(ctx context.Context, events []orderEvent) (b
 	if err != nil {
 		return false, err
 	}
+	confirmedAt := time.Now()
 	for _, event := range events {
-		s.metrics.observeAge(event.CreatedAt, "reservation_to_confirmed")
+		s.observeOrderConfirmation(event, confirmedAt)
 	}
 	return true, nil
 }
