@@ -53,6 +53,7 @@ type Config struct {
 	RedisMasterName        string
 	KafkaBrokers           []string
 	KafkaRelayWorkers      int
+	KafkaRelayBatch        int
 	KafkaConsumerWorkers   int
 	KafkaOrderCommitBatch  int
 	SeckillPendingTimeout  time.Duration
@@ -144,6 +145,7 @@ func Load() Config {
 		RedisMasterName:        env("REDIS_MASTER_NAME", "hmdp-master"),
 		KafkaBrokers:           brokers,
 		KafkaRelayWorkers:      positiveIntEnv("KAFKA_RELAY_WORKERS", 4),
+		KafkaRelayBatch:        min(positiveIntEnv("KAFKA_RELAY_BATCH", 1), 64),
 		KafkaConsumerWorkers:   positiveIntEnv("KAFKA_CONSUMER_WORKERS", 3),
 		KafkaOrderCommitBatch:  min(positiveIntEnv("KAFKA_ORDER_COMMIT_BATCH", 1), 64),
 		SeckillPendingTimeout:  durationEnv("SECKILL_PENDING_TIMEOUT", 15*time.Minute),

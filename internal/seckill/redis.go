@@ -85,6 +85,21 @@ redis.call('ZADD', KEYS[1], now + tonumber(ARGV[1]), due[1])
 return due[1]
 `)
 
+var claimOutbox = redis.NewScript(`
+local t = redis.call('TIME')
+local now = t[1] * 1000 + math.floor(t[2] / 1000)
+local due = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', now, 'LIMIT', 0, ARGV[2])
+local updates = {}
+for i, id in ipairs(due) do
+    updates[2 * i - 1] = now + tonumber(ARGV[1])
+    updates[2 * i] = id
+end
+if #updates > 0 then
+    redis.call('ZADD', KEYS[1], unpack(updates))
+end
+return due
+`)
+
 var compensateReservation = redis.NewScript(`
 local resolutionKey = KEYS[3]
 local total = tonumber(ARGV[5])

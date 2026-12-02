@@ -41,7 +41,7 @@ func CreateTopics(ctx context.Context, client *kafka.Client) error {
 
 // RunWorkers returns after all loops and their Kafka clients have stopped.
 func (s *Service) RunWorkers(ctx context.Context, brokers []string, client *kafka.Client, transport *kafka.Transport,
-	relayWorkers, consumerWorkers, commitBatch int, started func()) error {
+	relayWorkers, consumerWorkers, relayBatch, commitBatch int, started func()) error {
 	var workers sync.WaitGroup
 	s.refreshRoutes(ctx)
 	workers.Go(func() { s.watchRoutes(ctx) })
@@ -67,7 +67,7 @@ func (s *Service) RunWorkers(ctx context.Context, brokers []string, client *kafk
 	}
 	readers := make([]*kafka.Reader, 0, consumerWorkers)
 	for i := 0; i < relayWorkers; i++ {
-		workers.Go(func() { s.measuredWorker("relay", func() { s.relay(ctx, writer, &relayCursor) }) })
+		workers.Go(func() { s.measuredWorker("relay", func() { s.relay(ctx, writer, &relayCursor, max(relayBatch, 1)) }) })
 	}
 	for i := 0; i < consumerWorkers; i++ {
 		reader := kafka.NewReader(kafka.ReaderConfig{
@@ -91,10 +91,12 @@ func (s *Service) RunWorkers(ctx context.Context, brokers []string, client *kafk
 	return errors.Join(closeErrs...)
 }
 
-func (s *Service) relay(ctx context.Context, writer *kafka.Writer, cursor *atomic.Uint64) {
+func (s *Service) relay(ctx context.Context, writer *kafka.Writer, cursor *atomic.Uint64, batchSize int) {
 	for ctx.Err() == nil {
 		operation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		err := s.pollQueues(operation, cursor, func(shard redisShard) error { return s.publishOnShard(operation, writer, shard) })
+		err := s.pollQueues(operation, cursor, func(shard redisShard) error {
+			return s.publishOnShard(operation, writer, shard, batchSize)
+		})
 		cancel()
 		switch {
 		case err == nil:
@@ -132,12 +134,15 @@ func (s *Service) pollQueues(ctx context.Context, cursor *atomic.Uint64, poll fu
 	return redis.Nil
 }
 
-func (s *Service) publishOnShard(ctx context.Context, writer *kafka.Writer, shard redisShard) (publishErr error) {
-	// Leave time to try another shard if this slot's primary is unavailable.
+func (s *Service) publishOnShard(ctx context.Context, writer *kafka.Writer, shard redisShard, batchSize int) error {
+	client := s.redisFor(shard)
 	claimCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	started := time.Now()
-	id, err := claimDue.Run(claimCtx, s.redisFor(shard), []string{shard.outbox()}, 15000).Text()
+	ids, err := claimOutbox.Run(claimCtx, client, []string{shard.outbox()}, 15000, batchSize).StringSlice()
 	cancel()
+	if err == nil && len(ids) == 0 {
+		err = redis.Nil
+	}
 	outcome := operationOutcome(err)
 	if errors.Is(err, redis.Nil) {
 		outcome = "empty"
@@ -146,42 +151,84 @@ func (s *Service) publishOnShard(ctx context.Context, writer *kafka.Writer, shar
 	if err != nil {
 		return err
 	}
+
 	started = time.Now()
-	event, payload, err := s.reservation(ctx, id)
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = shard.prefix() + "order:" + id
+	}
+	values, err := client.MGet(ctx, keys...).Result()
 	s.metrics.observeStep(started, "relay_load_reservation", operationOutcome(err))
-	if errors.Is(err, errUnreadableReservation) {
-		return s.retireUnreadableReservation(ctx, shard, id)
-	}
 	if err != nil {
-		return fmt.Errorf("load outbox event %s: %w", id, err)
+		return fmt.Errorf("load outbox batch on shard %d: %w", shard, err)
 	}
-	s.metrics.observeAge(event.CreatedAt, "reservation_to_relay")
-	ctx, span := observe.StartSpan(observe.RestoreTrace(ctx, event.TraceHeaders), "outbox.publish", trace.SpanKindProducer)
-	defer func() {
-		if publishErr != nil {
+	messages := make([]kafka.Message, 0, len(ids))
+	spans := make([]trace.Span, 0, len(ids))
+	published := make([]any, 0, len(ids))
+	var batchErr error
+	for i, id := range ids {
+		if orderShard(id) != shard {
+			err := s.retireUnreadableReservation(ctx, shard, id)
+			batchErr = errors.Join(batchErr, err)
+			continue
+		}
+		var event orderEvent
+		value, _ := values[i].(string)
+		payload := []byte(value)
+		if json.Unmarshal(payload, &event) != nil || !event.valid(id) {
+			event, payload, err = s.reservation(ctx, id)
+			if errors.Is(err, errUnreadableReservation) {
+				err = s.retireUnreadableReservation(ctx, shard, id)
+				batchErr = errors.Join(batchErr, err)
+				continue
+			}
+			if err != nil {
+				batchErr = errors.Join(batchErr, fmt.Errorf("load outbox event %s: %w", id, err))
+				continue
+			}
+		}
+		s.metrics.observeAge(event.CreatedAt, "reservation_to_relay")
+		message, span := relayMessage(ctx, event, payload)
+		messages = append(messages, message)
+		spans = append(spans, span)
+		published = append(published, id)
+	}
+	if len(messages) == 0 {
+		return batchErr
+	}
+
+	started = time.Now()
+	err = writer.WriteMessages(ctx, messages...)
+	s.observe(started, "kafka_publish", operationOutcome(err))
+	if err == nil {
+		// An ambiguous or partial publish leaves the lease in place for safe replay.
+		started = time.Now()
+		err = client.ZRem(ctx, shard.outbox(), published...).Err()
+		s.metrics.observeStep(started, "relay_remove", operationOutcome(err))
+	}
+	for _, span := range spans {
+		if err != nil {
 			span.SetStatus(codes.Error, "outbox publish or cleanup failed")
 		}
 		span.End()
-	}()
-	if span.IsRecording() {
-		span.SetAttributes(attribute.String("order.id", id), attribute.String("messaging.destination.name", orderTopic))
 	}
-	// Use the enqueue time so the age at consumption also includes producer batching.
-	message := kafka.Message{Topic: orderTopic, Key: []byte(id), Value: payload, Time: time.Now()}
+	if err != nil {
+		batchErr = errors.Join(batchErr, fmt.Errorf("publish or clean outbox batch on shard %d: %w", shard, err))
+	}
+	return batchErr
+}
+
+func relayMessage(ctx context.Context, event orderEvent, payload []byte) (kafka.Message, trace.Span) {
+	ctx, span := observe.StartSpan(observe.RestoreTrace(ctx, event.TraceHeaders), "outbox.publish", trace.SpanKindProducer)
+	if span.IsRecording() {
+		span.SetAttributes(attribute.String("order.id", event.ID), attribute.String("messaging.destination.name", orderTopic))
+	}
+	// This time also covers producer batching when measuring age at consumption.
+	message := kafka.Message{Topic: orderTopic, Key: []byte(event.ID), Value: payload, Time: time.Now()}
 	for key, value := range observe.TraceHeaders(ctx) {
 		message.Headers = append(message.Headers, kafka.Header{Key: key, Value: []byte(value)})
 	}
-	started = time.Now()
-	err = writer.WriteMessages(ctx, message)
-	s.observe(started, "kafka_publish", operationOutcome(err))
-	if err != nil {
-		return fmt.Errorf("publish order %s: %w", id, err)
-	}
-	// If the broker accepted the event but removal fails, a later claim republishes it.
-	started = time.Now()
-	err = s.redisFor(shard).ZRem(ctx, shard.outbox(), id).Err()
-	s.metrics.observeStep(started, "relay_remove", operationOutcome(err))
-	return err
+	return message, span
 }
 
 func (s *Service) expireReservations(ctx context.Context, cursor *atomic.Uint64) {
@@ -306,21 +353,26 @@ func (s *Service) consume(ctx context.Context, reader *kafka.Reader, writer *kaf
 	for ctx.Err() == nil {
 		fetchCtx := ctx
 		cancel := func() {}
-		if len(batch) > 0 {
+		waitingForFlush := len(batch) > 0
+		if waitingForFlush {
 			fetchCtx, cancel = context.WithDeadline(ctx, deadline)
 		}
 		started := time.Now()
 		message, err := reader.FetchMessage(fetchCtx)
 		cancel()
 		if err != nil {
+			deadlineReached := waitingForFlush && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil
+			outcome := "error"
+			if deadlineReached {
+				outcome = "flush_deadline"
+			}
+			s.metrics.observeStep(started, "kafka_fetch", outcome)
 			if ctx.Err() != nil || !flush() {
 				return
 			}
-			if errors.Is(err, context.DeadlineExceeded) && fetchCtx != ctx {
-				s.metrics.observeStep(started, "kafka_fetch", "flush_deadline")
+			if deadlineReached {
 				continue
 			}
-			s.metrics.observeStep(started, "kafka_fetch", "error")
 			s.logger.Warn("seckill fetch will retry", "error", err)
 			wait(ctx, time.Second)
 			continue

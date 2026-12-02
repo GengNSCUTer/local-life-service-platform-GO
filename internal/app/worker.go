@@ -103,7 +103,7 @@ func startBackground(ctx context.Context, cfg config.Config, deps *clients, serv
 	go func() { done <- community.RunWorkers(ctx, cfg.KafkaBrokers, deps.kafka, deps.kafkaTransport, ready) }()
 	go func() {
 		done <- service.RunWorkers(ctx, cfg.KafkaBrokers, deps.kafka, deps.kafkaTransport,
-			cfg.KafkaRelayWorkers, cfg.KafkaConsumerWorkers, cfg.KafkaOrderCommitBatch, ready)
+			cfg.KafkaRelayWorkers, cfg.KafkaConsumerWorkers, cfg.KafkaRelayBatch, cfg.KafkaOrderCommitBatch, ready)
 	}()
 	go func() {
 		service.RunMonitoring(ctx, deps.kafka, cfg.InventoryAuditInterval)
