@@ -30,7 +30,7 @@ Compose 启动本地 MySQL、Redis 主节点、Redis 副本、三个 Redis Senti
 
 订单取消、pending 超时、补偿重试和异常订单处理见[秒杀订单生命周期](docs/10-order-lifecycle.md)。新库按顺序执行所有迁移。已有库按顺序补齐缺少的迁移。新活动可按配置启用[Redis 活动分片和 MySQL 库存桶](docs/18-seckill-sharding.md)。
 
-百万和千万请求的复现命令与测量口径见[秒杀接口压测](docs/04-seckill-benchmark.md)。阶梯、突发与队列背压的全链路压测见[秒杀流量曲线压测](docs/24-seckill-traffic-profiles.md)。 MySQL、Kafka 与 Relay 调优和故障演练见[秒杀链路吞吐优化实测](docs/25-seckill-throughput-optimization.md)。 固定分区的 Consumer 并行度对照见[Kafka 分区内并行落单实测](docs/26-seckill-consumer-concurrency.md)。 MySQL 调优与进程故障结果见[秒杀 MySQL 写入对照与故障恢复](docs/27-seckill-mysql-bottleneck.md)。
+百万和千万请求的复现命令与测量口径见[秒杀接口压测](docs/04-seckill-benchmark.md)。阶梯、突发与队列背压的全链路压测见[秒杀流量曲线压测](docs/24-seckill-traffic-profiles.md)。 MySQL、Kafka 与 Relay 调优和故障演练见[秒杀链路吞吐优化实测](docs/25-seckill-throughput-optimization.md)。 固定分区的 Consumer 并行度对照见[Kafka 分区内并行落单实测](docs/26-seckill-consumer-concurrency.md)。 MySQL 调优与进程故障结果见[秒杀 MySQL 写入对照与故障恢复](docs/27-seckill-mysql-bottleneck.md)。 磁盘、端到端延迟和持续压测见[持续压测与磁盘隔离](docs/28-seckill-storage-latency-soak.md)。
 
 博客、点赞、关注动态、附近店铺和签到见[阶段 5 学习与联调](docs/11-social-and-discovery.md)。原版页面可按[前端点赞适配说明](docs/11-social-and-discovery.md#原版前端的点赞按钮)打包运行。
 
