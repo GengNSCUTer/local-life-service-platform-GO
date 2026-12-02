@@ -10,10 +10,11 @@ run_million_orders() {
     [[ "$max_orders" =~ ^[1-9][0-9]{0,7}$ ]]
     (( total <= max_orders && max_orders <= 10000000 && users <= 100000 && activities <= 100 ))
     "${mysql[@]}" -BN -e 'SELECT @@GLOBAL.innodb_flush_log_at_trx_commit, @@GLOBAL.sync_binlog, @@GLOBAL.log_bin, @@GLOBAL.innodb_redo_log_capacity' > "$work/orders-mysql-settings.tsv"
-    local worker_pool=${ORDER_TEST_MYSQL_MAX_OPEN_CONNS:-56}
-    [[ "$worker_pool" =~ ^[1-9][0-9]*$ ]] && (( worker_pool <= 120 )) || return 2
-    export KAFKA_CONSUMER_WORKERS=$partitions KAFKA_RELAY_WORKERS=56 MYSQL_MAX_OPEN_CONNS=$worker_pool
-    printf 'worker_pool\t%s\nstock_buckets\t%s\n' "$worker_pool" "$SECKILL_STOCK_BUCKETS" > "$work/orders-fixture.tsv"
+    local worker_pool=${ORDER_TEST_MYSQL_MAX_OPEN_CONNS:-56} relay_workers=${ORDER_TEST_RELAY_WORKERS:-56}
+    [[ "$worker_pool" =~ ^[1-9][0-9]*$ && "$relay_workers" =~ ^[1-9][0-9]*$ ]] && (( worker_pool <= 120 )) || return 2
+    export KAFKA_CONSUMER_WORKERS=$partitions KAFKA_RELAY_WORKERS=$relay_workers MYSQL_MAX_OPEN_CONNS=$worker_pool
+    printf 'worker_pool\t%s\nstock_buckets\t%s\nrelay_workers\t%s\n' \
+        "$worker_pool" "$SECKILL_STOCK_BUCKETS" "$relay_workers" > "$work/orders-fixture.tsv"
     export SECKILL_PENDING_TIMEOUT=2h SECKILL_AUDIT_INTERVAL=10m
     "$KAFKA_BIN_DIR/kafka-topics.sh" --bootstrap-server "$KAFKA_BROKERS" --create \
         --topic hmdp.seckill.order.v1 --partitions "$partitions" --replication-factor 1
