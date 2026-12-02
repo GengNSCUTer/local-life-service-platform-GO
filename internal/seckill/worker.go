@@ -41,7 +41,7 @@ func CreateTopics(ctx context.Context, client *kafka.Client) error {
 
 // RunWorkers returns after all loops and their Kafka clients have stopped.
 func (s *Service) RunWorkers(ctx context.Context, brokers []string, client *kafka.Client, transport *kafka.Transport,
-	relayWorkers, consumerWorkers, relayBatch, commitBatch, orderConcurrency int, started func()) error {
+	relayWorkers, consumerWorkers, relayBatch, commitBatch, orderConcurrency int, mysqlBatch bool, started func()) error {
 	var workers sync.WaitGroup
 	s.refreshRoutes(ctx)
 	workers.Go(func() { s.watchRoutes(ctx) })
@@ -72,7 +72,7 @@ func (s *Service) RunWorkers(ctx context.Context, brokers []string, client *kafk
 	for i := 0; i < consumerWorkers; i++ {
 		if orderConcurrency > 0 {
 			workers.Go(func() {
-				s.measuredWorker("consumer", func() { s.consumeOrderGroup(ctx, brokers, writer, orderConcurrency) })
+				s.measuredWorker("consumer", func() { s.consumeOrderGroup(ctx, brokers, writer, orderConcurrency, mysqlBatch) })
 			})
 			continue
 		}
@@ -445,10 +445,7 @@ func (s *Service) processMessage(ctx context.Context, writer *kafka.Writer, mess
 		s.observe(started, "mysql_persist", outcome)
 		switch {
 		case err == nil:
-			started := time.Now()
-			err := s.finalize(ctx, event.ID)
-			s.observe(started, "redis_finalize", operationOutcome(err))
-			return err
+			return s.finalizeOrderMessage(ctx, event.ID)
 		case errors.Is(err, errOrderConflict):
 			reason = reasonOrderConflict
 		case errors.Is(err, errInventoryMismatch):
@@ -470,6 +467,13 @@ func (s *Service) processMessage(ctx context.Context, writer *kafka.Writer, mess
 		outcome = "error"
 	}
 	s.observe(started, "kafka_dlq_publish", outcome)
+	return err
+}
+
+func (s *Service) finalizeOrderMessage(ctx context.Context, id string) error {
+	started := time.Now()
+	err := s.finalize(ctx, id)
+	s.observe(started, "redis_finalize", operationOutcome(err))
 	return err
 }
 

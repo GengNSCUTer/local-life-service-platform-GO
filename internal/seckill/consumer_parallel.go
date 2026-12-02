@@ -10,7 +10,7 @@ import (
 	"github.com/segmentio/kafka-go"
 )
 
-func (s *Service) consumeOrderGroup(ctx context.Context, brokers []string, writer *kafka.Writer, concurrency int) {
+func (s *Service) consumeOrderGroup(ctx context.Context, brokers []string, writer *kafka.Writer, concurrency int, mysqlBatch bool) {
 	group, err := kafka.NewConsumerGroup(kafka.ConsumerGroupConfig{
 		ID: orderGroup, Brokers: brokers, Topics: []string{orderTopic}, StartOffset: kafka.FirstOffset,
 	})
@@ -52,7 +52,11 @@ func (s *Service) consumeOrderGroup(ctx context.Context, brokers []string, write
 				commit := func(nextOffset int64) error {
 					return generation.CommitOffsets(map[string]map[int]int64{orderTopic: {assignment.ID: nextOffset}})
 				}
-				s.processOrderWindows(partitionCtx, slots, reader.FetchMessage, process, commit)
+				var batch func(context.Context, []kafka.Message) bool
+				if mysqlBatch && concurrency > 1 {
+					batch = s.processMySQLOrderBatch
+				}
+				s.processOrderWindows(partitionCtx, slots, reader.FetchMessage, process, commit, batch)
 			})
 		}
 	}
@@ -60,7 +64,7 @@ func (s *Service) consumeOrderGroup(ctx context.Context, brokers []string, write
 
 func (s *Service) processOrderWindows(ctx context.Context, slots chan struct{},
 	fetch func(context.Context) (kafka.Message, error), process func(context.Context, kafka.Message) bool,
-	commit func(int64) error,
+	commit func(int64) error, batch func(context.Context, []kafka.Message) bool,
 ) {
 	const fillTimeout = 10 * time.Millisecond
 	for ctx.Err() == nil {
@@ -69,6 +73,22 @@ func (s *Service) processOrderWindows(ctx context.Context, slots chan struct{},
 		var deadline time.Time
 		var nextOffset int64
 		count := 0
+		var messages []kafka.Message
+		dispatch := func(message kafka.Message) bool {
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				return false
+			}
+			pending.Go(func() {
+				defer func() { <-slots }()
+				s.metrics.observeAge(message.Time, "kafka_record_to_consumer")
+				if ctx.Err() != nil || !process(ctx, message) {
+					failed.Store(true)
+				}
+			})
+			return true
+		}
 	fill:
 		for count < cap(slots) && ctx.Err() == nil {
 			fetchCtx := ctx
@@ -94,20 +114,28 @@ func (s *Service) processOrderWindows(ctx context.Context, slots chan struct{},
 			if count == 0 {
 				deadline = time.Now().Add(fillTimeout)
 			}
-			select {
-			case slots <- struct{}{}:
-			case <-ctx.Done():
-				break fill
-			}
 			count++
 			nextOffset = message.Offset + 1
-			pending.Go(func() {
-				defer func() { <-slots }()
-				s.metrics.observeAge(message.Time, "kafka_record_to_consumer")
-				if ctx.Err() != nil || !process(ctx, message) {
-					failed.Store(true)
+			if batch != nil {
+				messages = append(messages, message)
+			} else if !dispatch(message) {
+				break fill
+			}
+		}
+		if len(messages) > 0 && ctx.Err() == nil {
+			select {
+			case slots <- struct{}{}:
+				processed := batch(ctx, messages)
+				<-slots
+				if !processed {
+					for _, message := range messages {
+						if !dispatch(message) {
+							break
+						}
+					}
 				}
-			})
+			case <-ctx.Done():
+			}
 		}
 		pending.Wait()
 		if ctx.Err() != nil || failed.Load() {

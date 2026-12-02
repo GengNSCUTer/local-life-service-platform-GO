@@ -57,6 +57,7 @@ type Config struct {
 	KafkaConsumerWorkers   int
 	KafkaOrderCommitBatch  int
 	KafkaOrderConcurrency  int
+	KafkaOrderMySQLBatch   bool
 	SeckillPendingTimeout  time.Duration
 
 	SocialNotificationRedisAddr     string
@@ -80,6 +81,7 @@ func Load() Config {
 	pprofEnabled, _ := strconv.ParseBool(env("PPROF_ENABLED", "false"))
 	authDevLogCodes, _ := strconv.ParseBool(env("AUTH_DEV_LOG_CODES", "false"))
 	seckillSharded, _ := strconv.ParseBool(env("SECKILL_REDIS_SHARDED", "false"))
+	orderMySQLBatch, _ := strconv.ParseBool(env("KAFKA_ORDER_MYSQL_BATCH", "false"))
 	var seckillCluster []string
 	for _, addr := range strings.Split(env("SECKILL_REDIS_CLUSTER_ADDRS", ""), ",") {
 		if addr := strings.TrimSpace(addr); addr != "" {
@@ -150,6 +152,7 @@ func Load() Config {
 		KafkaConsumerWorkers:   positiveIntEnv("KAFKA_CONSUMER_WORKERS", 3),
 		KafkaOrderCommitBatch:  min(positiveIntEnv("KAFKA_ORDER_COMMIT_BATCH", 1), 64),
 		KafkaOrderConcurrency:  min(positiveIntEnv("KAFKA_ORDER_PROCESS_CONCURRENCY", 0), 4),
+		KafkaOrderMySQLBatch:   orderMySQLBatch,
 		SeckillPendingTimeout:  durationEnv("SECKILL_PENDING_TIMEOUT", 15*time.Minute),
 
 		SocialNotificationRedisAddr:     env("SOCIAL_NOTIFICATION_REDIS_ADDR", ""),

@@ -31,7 +31,7 @@ func TestOrderWindowReplaysAfterCancellationWithUnfinishedOffset(t *testing.T) {
 		}
 		go func() {
 			defer close(done)
-			service.processOrderWindows(ctx, make(chan struct{}, 2), fetch, process, commit)
+			service.processOrderWindows(ctx, make(chan struct{}, 2), fetch, process, commit, nil)
 		}()
 		return done
 	}
