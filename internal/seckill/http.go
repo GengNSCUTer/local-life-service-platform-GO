@@ -32,16 +32,17 @@ type Layout struct {
 }
 
 type Service struct {
-	db             *gorm.DB
-	redis          *redis.Client
-	shardRedis     *redis.ClusterClient
-	layout         Layout
-	queueShards    atomic.Pointer[[]redisShard]
-	logger         *slog.Logger
-	pendingTimeout time.Duration
-	outboxLimit    int
-	pendingLimit   int
-	metrics        *metrics
+	db               *gorm.DB
+	redis            *redis.Client
+	shardRedis       *redis.ClusterClient
+	layout           Layout
+	queueShards      atomic.Pointer[[]redisShard]
+	inventoryLayouts [1024]atomic.Pointer[Activity]
+	logger           *slog.Logger
+	pendingTimeout   time.Duration
+	outboxLimit      int
+	pendingLimit     int
+	metrics          *metrics
 }
 
 func New(db *gorm.DB, cache *redis.Client, logger *slog.Logger, pendingTimeout time.Duration, outboxLimit, pendingLimit int, layout Layout) *Service {

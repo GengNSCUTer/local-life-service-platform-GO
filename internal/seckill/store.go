@@ -116,9 +116,7 @@ func (s *Service) persistOrder(ctx context.Context, event orderEvent) error {
 	if !errors.Is(err, errOrderNotFound) {
 		return err
 	}
-	started = time.Now()
-	activity, err := findInventoryLayout(ctx, db, order.VoucherID)
-	s.metrics.observeStep(started, "mysql_layout_lookup", operationOutcome(err))
+	activity, err := s.orderInventoryLayout(ctx, order.VoucherID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return errInventoryMismatch
 	}

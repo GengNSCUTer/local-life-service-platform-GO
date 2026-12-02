@@ -53,6 +53,23 @@ func findInventoryLayout(ctx context.Context, db *gorm.DB, voucherID uint64) (Ac
 	return activity, err
 }
 
+// Activity creation persists the layout before publishing Redis stock. The
+// layout is immutable for the life of the activity. Keep only successful reads.
+func (s *Service) orderInventoryLayout(ctx context.Context, voucherID uint64) (Activity, error) {
+	entry := &s.inventoryLayouts[voucherID%uint64(len(s.inventoryLayouts))]
+	if activity := entry.Load(); activity != nil && activity.ID == voucherID {
+		s.metrics.observeStep(time.Now(), "mysql_layout_lookup", "cached")
+		return *activity, nil
+	}
+	started := time.Now()
+	activity, err := findInventoryLayout(ctx, s.db, voucherID)
+	s.metrics.observeStep(started, "mysql_layout_lookup", operationOutcome(err))
+	if err == nil {
+		entry.Store(&activity)
+	}
+	return activity, err
+}
+
 func (s *Service) insertOrder(tx *gorm.DB, order *Order) error {
 	started := time.Now()
 	err := tx.Table("seckill_orders").Create(order).Error
