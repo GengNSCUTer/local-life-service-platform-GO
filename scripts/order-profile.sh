@@ -5,9 +5,10 @@ order_test_profile() {
     local interval=${ORDER_TEST_PROFILE_INTERVAL:-10} began=$SECONDS lock_waits lock_ms elapsed next=0
     local confirmed cancelled outbox pending lag progress queues benchmark_exit=0
     local sent=-1 status=timeout drained_seconds=-1
+    local missed_ppm=${ORDER_TEST_ALLOW_MISSED_PPM:-0}
     local restart_at=${ORDER_TEST_RESTART_WORKER_AT:-0} restarted=0
     local restart_mysql_at=${ORDER_TEST_RESTART_MYSQL_AT:-0} mysql_restarted=0
-    [[ "$interval" =~ ^[1-9][0-9]?$ ]]
+    [[ "$interval" =~ ^[1-9][0-9]?$ && "$missed_ppm" =~ ^(0|[1-9][0-9]{0,3})$ ]]
     [[ "$restart_at" =~ ^(0|[1-9][0-9]*)$ && "$restart_mysql_at" =~ ^(0|[1-9][0-9]*)$ ]]
     read -r lock_waits lock_ms < <(order_test_lock_stats)
     mkdir -p "$work/metrics"
@@ -82,7 +83,7 @@ order_test_profile() {
     printf '%s\t%s\n' "$status" "$drained_seconds" > "$work/orders-finish.tsv"
     if [[ -n "$benchmark_pid" ]]; then stop "$benchmark_pid" || true; benchmark_pid=; fi
     order_test_profile_audit "$first" "$users" "$activities" "$partitions"
-    ORDER_TEST_PROFILE_INTERVAL="$interval" python3 scripts/order-profile-report.py "$work"
+    ORDER_TEST_PROFILE_INTERVAL="$interval" ORDER_TEST_ALLOW_MISSED_PPM="$missed_ppm" python3 scripts/order-profile-report.py "$work"
     if (( restart_at > 0 && restarted == 0 )); then
         printf 'Worker restart was not exercised\n' >&2
         return 1
@@ -164,10 +165,22 @@ order_test_profile_audit() {
         } END {exit (n!=partitions || nonzero)}' "$work/orders-offsets-after.txt"; then
         offsets=pass
     fi
-    local inventory=pass
+    local inventory=pass voucher_id
     for (( voucher_id=first; voucher_id<=last; voucher_id++ )); do
-        assert_inventory "$users" "$work/audit-$voucher_id.json" || inventory=fail
+        "$work/api" audit-seckill -voucher-id "$voucher_id" > "$work/audit-$voucher_id.json" || inventory=fail
     done > "$work/orders-audits.log" 2>&1
+    python3 - "$work" "$first" "$last" "$users" >> "$work/orders-audits.log" 2>&1 <<'PY' || inventory=fail
+import json
+import sys
+from pathlib import Path
+
+work = Path(sys.argv[1])
+first, last, stock = map(int, sys.argv[2:])
+for voucher in range(first, last + 1):
+    audit = json.loads((work / f"audit-{voucher}.json").read_text())
+    assert audit["status"] == "consistent" and audit["totalStock"] == stock, audit
+    assert audit["mysqlRemaining"] == audit["redisRemaining"] == stock - audit["confirmedOrders"], audit
+PY
     printf '%s\t%s\n' "$offsets" "$inventory" > "$work/orders-audit-status.tsv"
 }
 

@@ -159,7 +159,8 @@ def main(work):
         "| 目标 RPS | 时长 (s) | 发出平均 / 峰值 RPS | 受理平均 / 峰值 RPS | 确认平均 / 峰值 (单/s) | P95 / P99 (ms) | 系统错误 / 超时 | 业务拒绝 |",
         "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
-    rate_valid = total["sent"] == total["scheduled"]
+    missed_ppm = int(os.environ.get("ORDER_TEST_ALLOW_MISSED_PPM", 0))
+    rate_valid = total["dropped"] * 1_000_000 <= total["scheduled"] * missed_ppm
     for stage in http["stages"]:
         start = stage["startSecond"]
         duration = stage["seconds"]
@@ -182,7 +183,8 @@ def main(work):
     final_worker = read_metrics(work / f"metrics/{times[-1]}-worker.prom") if times else {}
     dlq_lag = final_worker.get('hmdp_seckill_kafka_lag{group="hmdp-seckill-dlq-v1",partition="0",topic="hmdp.seckill.order.dlq.v1"}')
     success = (rate_valid and status == "drained" and offsets == inventory == "pass" and dlq_lag == 0
-               and all(database[key] == total["scheduled"] for key in ("orders", "confirmed", "claims"))
+               and total["sent"] == total["accepted"]
+               and all(database[key] == total["accepted"] for key in ("orders", "confirmed", "claims"))
                and all(database[key] == 0 for key in ("cancelled", "unexpected_pairs", "missing_matching_claims",
                                                      "dead_letters", "reservation_anomalies")))
     elapsed = http["elapsedSeconds"]
@@ -193,7 +195,7 @@ def main(work):
     last_sample = int(finished) if status == "drained" else (times[-1] if times else 0)
     lines.extend([
         "",
-        f"- 验收 {'通过' if success else '失败'}，发压曲线 {'有效' if rate_valid else '无效'}。",
+        f"- 验收 {'通过' if success else '失败'}，发压曲线 {'有效' if rate_valid else '无效'}，允许漏发 {missed_ppm / 10_000:.4f}%。",
         f"- 发出 {total['sent']:,} 笔，漏发 {total['dropped']:,} 笔，迟发超过 20 ms {total['lateOver20ms']:,} 笔。"
         f" HTTP 受理 {total['accepted']:,} 笔，总体 P95 / P99 为 {total['p95Ms']} / {total['p99Ms']} ms。",
         f"- HTTP 发出平均 / 峰值为 {total['sent'] / elapsed:,.1f} / "
