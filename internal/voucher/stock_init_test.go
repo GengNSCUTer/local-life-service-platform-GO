@@ -43,7 +43,7 @@ func TestStockInitializationRecoversAfterRedisFailure(t *testing.T) {
 	})
 	defer unavailable.Close()
 	newService := func(client *redis.Client) *Service {
-		stock := seckill.New(db, client, slog.Default(), time.Minute, 0, 0, seckill.Layout{Sharded: true, StockBuckets: 4})
+		stock := seckill.New(db, client, slog.Default(), time.Minute, seckill.Admission{}, seckill.Layout{Sharded: true, StockBuckets: 4})
 		return New(db, slog.Default(), 1, stock)
 	}
 

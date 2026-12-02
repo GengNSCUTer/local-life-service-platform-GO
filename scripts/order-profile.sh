@@ -254,3 +254,79 @@ PY
         printf '%s\t%s\t%s\t%s\t%s\n' "$phase" "$limit" "$((users-limit))" "$((users-limit-1))" "$order" | tee -a "$work/backpressure.tsv"
     done
 }
+
+# Test the HTTP admission path with real MySQL/Kafka/Redis on a loopback fixture.
+order_test_age_backpressure() {
+    local first=$1 starts ends order ordinary retry stock buyers lock_pid response
+    local -a cluster_redis=("$redis_bin/redis-cli" --raw -e -c -p "$((port+8))")
+    local voucher_id=$first
+    [[ ${ORDER_TEST_CLUSTER:-0} == 1 ]]
+    export SECKILL_MAX_PENDING_AGE=2s
+    starts=$(date -u -d '+8 seconds' +%FT%TZ)
+    ends=$(date -u -d '+2 hours' +%FT%TZ)
+    for id in "$first" "$((first+1))"; do
+        "$work/api" prepare-seckill -voucher-id "$id" -stock 10 -starts-at "$starts" -ends-at "$ends"
+    done > "$work/prepare.log" 2>&1
+    start_api
+    start_worker
+    while (( $(date +%s) < $(date -d "$starts" +%s) )); do sleep .25; done
+    # Hold only the hot coupon's stock rows while leaving the store connection pool available.
+    local lock_name="seckill-age-$port"
+    "${mysql[@]}" -BN "$MYSQL_DATABASE" -e "START TRANSACTION;
+        SELECT bucket FROM seckill_stock_buckets WHERE voucher_id=$first FOR UPDATE;
+        SELECT GET_LOCK('$lock_name', 1); DO SLEEP(12); COMMIT" > "$work/age-lock.log" &
+    lock_pid=$!
+    for attempt in {1..40}; do
+        if [[ $("${mysql[@]}" -BN -e "SELECT IS_FREE_LOCK('$lock_name')") == 0 ]]; then break; fi
+        sleep .1
+    done
+    [[ $("${mysql[@]}" -BN -e "SELECT IS_FREE_LOCK('$lock_name')") == 0 ]]
+    order=$(submit "$HTTP_ADDR" 1)
+    sleep 3
+    response=$(curl -sS --max-time 4 -D "$work/age-response.headers" -o "$work/age-response.json" \
+        -w '%{http_code}' -X POST -H 'Authorization: Bearer stage7-2' "http://$HTTP_ADDR/voucher-order/seckill/$first")
+    [[ "$response" == 503 ]]
+    rg -qi '^Retry-After: 1' "$work/age-response.headers"
+    local key
+    printf -v key 'seckill:{orders:v2:%02d}:activity:%d' "$((first%16+1))" "$first"
+    stock=$("${cluster_redis[@]}" HGET "$key" stock)
+    buyers=$("${cluster_redis[@]}" HLEN "$key:buyers")
+    [[ "$stock" == 9 && "$buyers" == 1 ]]
+    local duplicate
+    duplicate=$(curl -sS --max-time 4 -o "$work/age-duplicate.json" -w '%{http_code}' \
+        -X POST -H 'Authorization: Bearer stage7-1' "http://$HTTP_ADDR/voucher-order/seckill/$first")
+    [[ "$duplicate" == 409 ]]
+    python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["data"]["orderId"] == sys.argv[2]' "$work/age-duplicate.json" "$order"
+    voucher_id=$((first+1))
+    ordinary=$(submit "$HTTP_ADDR" 2)
+    wait_confirmed 1
+    [[ $(status 2 "$ordinary") == confirmed ]]
+    [[ $("${mysql[@]}" -BN -e "SELECT IS_FREE_LOCK('$lock_name')") == 0 ]]
+    wait "$lock_pid"
+    voucher_id=$first
+    wait_confirmed 1
+    local attempt pending
+    for attempt in {1..40}; do
+        read -r _ pending <<< "$(order_test_queues "$first" 2)"
+        if [[ "$pending" == 0 ]]; then break; fi
+        sleep .25
+    done
+    [[ "$pending" == 0 ]]
+    retry=$(submit "$HTTP_ADDR" 2)
+    wait_confirmed 2
+    [[ $(status 2 "$retry") == confirmed ]]
+    wait_empty
+    for id in "$first" "$((first+1))"; do
+        "$work/api" audit-seckill -voucher-id "$id" > "$work/age-audit-$id.json"
+    done
+    python3 - "$work" "$first" <<'PYTEST'
+import json, sys
+from pathlib import Path
+work, first = Path(sys.argv[1]), int(sys.argv[2])
+for voucher, confirmed in [(first, 2), (first + 1, 1)]:
+    audit = json.loads((work / f'age-audit-{voucher}.json').read_text())
+    assert audit['status'] == 'consistent' and audit['confirmedOrders'] == confirmed, audit
+    assert audit['redisRemaining'] == audit['mysqlRemaining'] == 10 - confirmed, audit
+PYTEST
+    printf 'PASS hot coupon backpressure, safe duplicate, independent coupon, and retry after drain\n'
+}

@@ -27,6 +27,11 @@ for start in range(1, count+1, 2000):
 PY
     seed_sessions "$users" > "$work/sessions.log"
     grep -q "errors: 0, replies: $users" "$work/sessions.log"
+    if [[ ${ORDER_TEST_BACKPRESSURE:-0} == age ]]; then
+        source scripts/order-profile.sh
+        order_test_age_backpressure "$first"
+        return
+    fi
     if [[ ${ORDER_TEST_BACKPRESSURE:-0} == 1 ]]; then
         source scripts/order-profile.sh
         order_test_backpressure "$first" "$users"

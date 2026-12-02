@@ -62,6 +62,14 @@ local pending_limit = tonumber(ARGV[6]) or 0
 if pending_limit > 0 and redis.call('ZCARD', KEYS[5]) >= pending_limit then
     return {'pending_overloaded', ''}
 end
+local max_pending_age = tonumber(ARGV[7]) or 0
+if max_pending_age > 0 then
+    -- Until expiration, the score is reservation time plus the pending timeout.
+    local oldest = redis.call('ZRANGE', KEYS[5], 0, 0, 'WITHSCORES')
+    if oldest[2] and now + tonumber(ARGV[4]) - tonumber(oldest[2]) >= max_pending_age then
+        return {'pending_age_overloaded', ''}
+    end
+end
 local payload = string.sub(ARGV[3], 1, -2) .. ',"accepted_at_ms":' .. string.format('%.0f', now) .. '}'
 if redis.call('EXISTS', KEYS[3]) == 1 then
     return redis.error_reply('order ID collision')

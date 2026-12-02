@@ -32,6 +32,12 @@ type Layout struct {
 	Cluster      *redis.ClusterClient
 }
 
+type Admission struct {
+	OutboxLimit   int
+	PendingLimit  int
+	MaxPendingAge time.Duration
+}
+
 type Service struct {
 	db               *gorm.DB
 	redis            *redis.Client
@@ -41,16 +47,15 @@ type Service struct {
 	inventoryLayouts [1024]atomic.Pointer[Activity]
 	logger           *slog.Logger
 	pendingTimeout   time.Duration
-	outboxLimit      int
-	pendingLimit     int
+	admission        Admission
 	metrics          *metrics
 }
 
-func New(db *gorm.DB, cache *redis.Client, logger *slog.Logger, pendingTimeout time.Duration, outboxLimit, pendingLimit int, layout Layout) *Service {
+func New(db *gorm.DB, cache *redis.Client, logger *slog.Logger, pendingTimeout time.Duration, admission Admission, layout Layout) *Service {
 	if pendingTimeout < time.Second {
 		pendingTimeout = 15 * time.Minute
 	}
-	return &Service{db: db, redis: cache, shardRedis: layout.Cluster, layout: layout, logger: logger, pendingTimeout: pendingTimeout, outboxLimit: outboxLimit, pendingLimit: pendingLimit}
+	return &Service{db: db, redis: cache, shardRedis: layout.Cluster, layout: layout, logger: logger, pendingTimeout: pendingTimeout, admission: admission}
 }
 
 func (s *Service) Register(router *gin.Engine, requireLogin, submitLimit gin.HandlerFunc) {
@@ -89,7 +94,7 @@ func (s *Service) submit(c *gin.Context) {
 	data := gin.H{"orderId": result[1]}
 	outcome := result[0]
 	switch outcome {
-	case "accepted", "duplicate", "missing", "closed", "sold_out", "overloaded", "pending_overloaded":
+	case "accepted", "duplicate", "missing", "closed", "sold_out", "overloaded", "pending_overloaded", "pending_age_overloaded":
 	default:
 		outcome = "error"
 	}
@@ -104,7 +109,7 @@ func (s *Service) submit(c *gin.Context) {
 		httpx.Respond(c, http.StatusNotFound, "activity unavailable", nil)
 	case "closed":
 		httpx.Respond(c, http.StatusConflict, "activity is outside its sale window", nil)
-	case "overloaded", "pending_overloaded":
+	case "overloaded", "pending_overloaded", "pending_age_overloaded":
 		c.Header("Retry-After", "1")
 		httpx.Respond(c, http.StatusServiceUnavailable, "seckill temporarily overloaded", nil)
 	case "sold_out":
@@ -136,7 +141,7 @@ func (s *Service) reserve(ctx context.Context, voucherID, userID uint64) (_ []st
 		}
 		key := shard.activity(voucherID)
 		keys := []string{key, key + ":buyers", orderKey(event.ID), shard.outbox(), shard.timeouts(), reservationBackupKey(event.ID)}
-		args := []any{strconv.FormatUint(userID, 10), event.ID, payload, s.pendingTimeout.Milliseconds(), s.outboxLimit, s.pendingLimit}
+		args := []any{strconv.FormatUint(userID, 10), event.ID, payload, s.pendingTimeout.Milliseconds(), s.admission.OutboxLimit, s.admission.PendingLimit, s.admission.MaxPendingAge.Milliseconds()}
 		client := s.redisFor(shard)
 		result, err = reserveStock.Run(ctx, client, keys, args...).StringSlice()
 		// Retry only cluster replies that reject the script before Lua executes.

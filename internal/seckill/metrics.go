@@ -25,6 +25,7 @@ type metrics struct {
 	queues         *prometheus.GaugeVec
 	shardQueues    *prometheus.GaugeVec
 	shardDelay     *prometheus.GaugeVec
+	pendingAge     *prometheus.GaugeVec
 	shardUp        *prometheus.GaugeVec
 	outboxDueDelay prometheus.Gauge
 	lag            *prometheus.GaugeVec
@@ -61,6 +62,9 @@ func (s *Service) RegisterMetrics(reg prometheus.Registerer, withWorkers bool) {
 		shardDelay: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "hmdp_seckill_shard_outbox_due_delay_seconds", Help: "Seconds since the earliest relay due time per Redis shard.",
 		}, []string{"shard"}),
+		pendingAge: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "hmdp_seckill_shard_pending_age_seconds", Help: "Estimated age of the oldest unfinalized reservation per shard, based on its timeout score.",
+		}, []string{"shard"}),
 		shardUp: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "hmdp_seckill_shard_queue_sample_up", Help: "Whether the most recent Redis queue sample succeeded per shard.",
 		}, []string{"shard"}),
@@ -82,7 +86,7 @@ func (s *Service) RegisterMetrics(reg prometheus.Registerer, withWorkers bool) {
 	if !withWorkers {
 		return
 	}
-	reg.MustRegister(m.steps, m.ages, m.retries, m.workers, m.queues, m.shardQueues, m.shardDelay, m.shardUp, m.outboxDueDelay, m.lag, m.fresh, m.audits)
+	reg.MustRegister(m.steps, m.ages, m.retries, m.workers, m.queues, m.shardQueues, m.shardDelay, m.pendingAge, m.shardUp, m.outboxDueDelay, m.lag, m.fresh, m.audits)
 	for _, source := range []string{"redis", "kafka", "inventory"} {
 		m.fresh.WithLabelValues(source).Set(0)
 	}
@@ -184,6 +188,7 @@ func (s *Service) sampleQueues(ctx context.Context) error {
 		outbox := pipe.ZCard(operation, shard.outbox())
 		pending := pipe.ZCard(operation, shard.timeouts())
 		earliest := pipe.ZRangeWithScores(operation, shard.outbox(), 0, 0)
+		oldestPending := pipe.ZRangeWithScores(operation, shard.timeouts(), 0, 0)
 		_, err := pipe.Exec(operation)
 		cancel()
 		if err != nil {
@@ -195,6 +200,11 @@ func (s *Service) sampleQueues(ctx context.Context) error {
 		if entries := earliest.Val(); len(entries) > 0 {
 			delay = float64(max(0, time.Now().UnixMilli()-int64(entries[0].Score))) / 1000
 		}
+		var pendingAge float64
+		if entries := oldestPending.Val(); len(entries) > 0 {
+			pendingAge = max(0, time.Since(time.UnixMilli(int64(entries[0].Score)).Add(-s.pendingTimeout)).Seconds())
+		}
+		s.metrics.pendingAge.WithLabelValues(label).Set(pendingAge)
 		maxDelay = max(maxDelay, delay)
 		totalOutbox += outbox.Val()
 		totalPending += pending.Val()

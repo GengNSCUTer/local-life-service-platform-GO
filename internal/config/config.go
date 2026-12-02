@@ -18,6 +18,7 @@ type Config struct {
 	InventoryAuditInterval time.Duration
 	SeckillOutboxLimit     int
 	SeckillPendingLimit    int
+	SeckillMaxPendingAge   time.Duration
 	SeckillRedisSharded    bool
 	SeckillRedisCluster    []string
 	SeckillStockBuckets    int
@@ -113,6 +114,7 @@ func Load() Config {
 		InventoryAuditInterval: durationEnv("SECKILL_AUDIT_INTERVAL", time.Minute),
 		SeckillOutboxLimit:     positiveIntEnv("SECKILL_OUTBOX_LIMIT", 0),
 		SeckillPendingLimit:    positiveIntEnv("SECKILL_PENDING_LIMIT", 0),
+		SeckillMaxPendingAge:   durationEnv("SECKILL_MAX_PENDING_AGE", 0),
 		SeckillRedisSharded:    seckillSharded,
 		SeckillRedisCluster:    seckillCluster,
 		SeckillStockBuckets:    positiveIntEnv("SECKILL_STOCK_BUCKETS", 1),

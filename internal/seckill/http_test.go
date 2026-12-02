@@ -49,7 +49,7 @@ func TestReserveRetriesOnlyRejectedClusterWrites(t *testing.T) {
 				command.(*redis.Cmd).SetVal([]any{"accepted", "order-id"})
 				return nil
 			}})
-			service := New(nil, nil, nil, time.Minute, 0, 0, Layout{Sharded: true, Cluster: client})
+			service := New(nil, nil, nil, time.Minute, Admission{}, Layout{Sharded: true, Cluster: client})
 			result, err := service.reserve(t.Context(), 9601, 7)
 			if calls != test.wantCalls {
 				t.Fatalf("calls=%d, want %d, err=%v", calls, test.wantCalls, err)
