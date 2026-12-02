@@ -6,7 +6,9 @@ run_million_orders() {
     [[ "$users" =~ ^[1-9][0-9]*$ && "$activities" =~ ^[1-9][0-9]*$ && "$rate" =~ ^[1-9][0-9]*$ ]]
     [[ "$sample_seconds" =~ ^[1-9][0-9]*$ && ${ORDER_TEST_DURABLE:-0} =~ ^[01]$ ]]
     local total=$((users * activities))
-    (( total <= 1000000 && users <= 100000 && activities <= 100 ))
+    local max_orders=${ORDER_TEST_MAX_ORDERS:-1000000}
+    [[ "$max_orders" =~ ^[1-9][0-9]{0,7}$ ]]
+    (( total <= max_orders && max_orders <= 10000000 && users <= 100000 && activities <= 100 ))
     "${mysql[@]}" -BN -e 'SELECT @@GLOBAL.innodb_flush_log_at_trx_commit, @@GLOBAL.sync_binlog, @@GLOBAL.log_bin, @@GLOBAL.innodb_redo_log_capacity' > "$work/orders-mysql-settings.tsv"
     local worker_pool=${ORDER_TEST_MYSQL_MAX_OPEN_CONNS:-56}
     [[ "$worker_pool" =~ ^[1-9][0-9]*$ ]] && (( worker_pool <= 120 )) || return 2
