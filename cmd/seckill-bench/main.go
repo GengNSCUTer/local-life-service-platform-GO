@@ -3,6 +3,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -31,6 +32,7 @@ func main() {
 	target := flag.String("target", "http://127.0.0.1:8080", "base URL of the local test API")
 	voucher := flag.Uint64("voucher-id", 0, "activity ID")
 	vouchers := flag.Int("vouchers", 1, "activities starting at voucher-id")
+	schedule := flag.String("schedule", "", "comma-separated rate@seconds stages, e.g. 250@20,500@20")
 	rate := flag.Int("rate", 0, "offered requests per second, zero for unlimited")
 	requests := flag.Int("requests", 1_000_000, "total requests")
 	workers := flag.Int("workers", 256, "maximum concurrent requests")
@@ -59,6 +61,23 @@ func main() {
 	tokens := make([]string, *users)
 	for i := range tokens {
 		tokens[i] = "Bearer " + *prefix + strconv.Itoa(i+1)
+	}
+
+	if *schedule != "" {
+		stages, err := parseSchedule(*schedule, *requests)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if *rate != 0 {
+			log.Fatal("schedule and rate are mutually exclusive")
+		}
+		if (*requests-1)/len(endpoints) >= len(tokens) {
+			log.Fatal("scheduled runs require a unique user/activity pair for every request")
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(runSchedule(client, stages, endpoints, tokens, *workers)); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 
 	started := time.Now()
@@ -118,16 +137,41 @@ func main() {
 }
 
 func (c *counts) send(client *http.Client, endpoint, token string) {
+	outcome, message := send(client, endpoint, token)
+	switch outcome {
+	case accepted:
+		c.Accepted++
+	case soldOut:
+		c.SoldOut++
+	case duplicate:
+		c.Duplicate++
+	default:
+		c.recordError(message)
+	}
+}
+
+type responseOutcome int
+
+const (
+	accepted responseOutcome = iota
+	soldOut
+	duplicate
+	backpressure
+	otherRejection
+	timedOut
+	systemError
+	outcomeCount
+)
+
+func send(client *http.Client, endpoint, token string) (responseOutcome, string) {
 	request, err := http.NewRequest(http.MethodPost, endpoint, nil)
 	if err != nil {
-		c.recordError(err.Error())
-		return
+		return systemError, err.Error()
 	}
 	request.Header.Set("Authorization", token)
 	response, err := client.Do(request)
 	if err != nil {
-		c.recordError(err.Error())
-		return
+		return requestFailure(err)
 	}
 	defer response.Body.Close()
 	var body struct {
@@ -137,21 +181,33 @@ func (c *counts) send(client *http.Client, endpoint, token string) {
 			OrderID string `json:"orderId"`
 		} `json:"data"`
 	}
-	err = json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&body)
-	if err != nil {
-		c.recordError(err.Error())
-		return
+	if err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&body); err != nil {
+		return requestFailure(err)
 	}
+	if response.StatusCode == http.StatusAccepted && body.Success && body.Data.OrderID != "" {
+		return accepted, ""
+	}
+	message := fmt.Sprintf("unexpected HTTP %d %q", response.StatusCode, body.Message)
 	switch {
-	case response.StatusCode == http.StatusAccepted && body.Success && body.Data.OrderID != "":
-		c.Accepted++
 	case response.StatusCode == http.StatusConflict && body.Message == "sold out":
-		c.SoldOut++
+		return soldOut, message
 	case response.StatusCode == http.StatusConflict && body.Message == "already submitted" && body.Data.OrderID != "":
-		c.Duplicate++
+		return duplicate, message
+	case response.StatusCode == http.StatusServiceUnavailable && body.Message == "seckill temporarily overloaded" && response.Header.Get("Retry-After") == "1":
+		return backpressure, message
+	case response.StatusCode >= 400 && response.StatusCode < 500:
+		return otherRejection, message
 	default:
-		c.recordError(fmt.Sprintf("unexpected HTTP %d %q", response.StatusCode, body.Message))
+		return systemError, message
 	}
+}
+
+func requestFailure(err error) (responseOutcome, string) {
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return timedOut, err.Error()
+	}
+	return systemError, err.Error()
 }
 
 func (c *counts) recordError(message string) {

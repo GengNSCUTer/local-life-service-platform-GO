@@ -278,7 +278,10 @@ func (s *Service) consume(ctx context.Context, reader *kafka.Reader, writer *kaf
 		}
 		// Reading and committing sequentially keeps a later offset from skipping this message.
 		if !s.retry(ctx, "commit offset", func(operation context.Context) error {
-			return reader.CommitMessages(operation, message)
+			started := time.Now()
+			err := reader.CommitMessages(operation, message)
+			s.observe(started, "kafka_commit", operationOutcome(err))
+			return err
 		}) {
 			return
 		}
@@ -329,7 +332,10 @@ func (s *Service) processMessage(ctx context.Context, writer *kafka.Writer, mess
 		s.observe(started, "mysql_persist", outcome)
 		switch {
 		case err == nil:
-			return s.finalize(ctx, event.ID)
+			started := time.Now()
+			err := s.finalize(ctx, event.ID)
+			s.observe(started, "redis_finalize", operationOutcome(err))
+			return err
 		case errors.Is(err, errOrderConflict):
 			reason = reasonOrderConflict
 		case errors.Is(err, errInventoryMismatch):

@@ -2,7 +2,7 @@
 run_million_orders() {
     local users=${ORDER_TEST_USERS:-10000} activities=${ORDER_TEST_ACTIVITIES:-100}
     local rate=${ORDER_TEST_RATE:-800} sample_seconds=${ORDER_TEST_SAMPLE_SECONDS:-20}
-    local partitions=24 first=9900
+    local partitions=24 first=9900 schedule=${ORDER_TEST_SCHEDULE:-}
     [[ "$users" =~ ^[1-9][0-9]*$ && "$activities" =~ ^[1-9][0-9]*$ && "$rate" =~ ^[1-9][0-9]*$ ]]
     [[ "$sample_seconds" =~ ^[1-9][0-9]*$ && ${ORDER_TEST_DURABLE:-0} =~ ^[01]$ ]]
     local total=$((users * activities))
@@ -22,15 +22,28 @@ for start in range(1, count+1, 2000):
 PY
     seed_sessions "$users" > "$work/sessions.log"
     grep -q "errors: 0, replies: $users" "$work/sessions.log"
+    if [[ ${ORDER_TEST_BACKPRESSURE:-0} == 1 ]]; then
+        source scripts/order-profile.sh
+        order_test_backpressure "$first" "$users"
+        return
+    fi
     start_api
     start_worker
     local starts ends index
-    starts=$(date -u -d "+$((20 + activities)) seconds" +%FT%TZ)
+    local lead=$((20 + activities))
+    if [[ -n "$schedule" ]]; then lead=20; fi
+    starts=$(date -u -d "+$lead seconds" +%FT%TZ)
     ends=$(date -u -d '+2 hours' +%FT%TZ)
     for (( index=0; index<activities; index++ )); do
         "$work/api" prepare-seckill -voucher-id "$((first+index))" -stock "$users" -starts-at "$starts" -ends-at "$ends"
     done > "$work/prepare.log" 2>&1
     while (( $(date +%s) < $(date -d "$starts" +%s) )); do sleep .5; done
+
+    if [[ -n "$schedule" ]]; then
+        source scripts/order-profile.sh
+        order_test_profile "$first" "$users" "$activities" "$partitions" "$schedule"
+        return
+    fi
 
     local lock_baseline
     lock_baseline=$(order_test_lock_stats)

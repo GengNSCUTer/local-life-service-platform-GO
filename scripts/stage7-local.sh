@@ -48,7 +48,7 @@ export KAFKA_BROKERS="127.0.0.1:$((port+3))" WORKER_HEALTH_ADDR="127.0.0.1:$((po
 export MYSQL_DATABASE=hmdp_stage7 MYSQL_USER=hmdp_stage7 MYSQL_PASSWORD=stage7_local_mysql
 export REDIS_PASSWORD=stage7_local_redis REDISCLI_AUTH=stage7_local_redis REDIS_SENTINEL_ADDRS= GIN_MODE=release
 export SOCIAL_NOTIFICATION_REDIS_ADDR= SOCIAL_NOTIFICATION_REDIS_PASSWORD=
-export SECKILL_OUTBOX_LIMIT=0 SECKILL_PENDING_LIMIT=0 SECKILL_PENDING_TIMEOUT=15m KAFKA_CONSUMER_WORKERS=${KAFKA_CONSUMER_WORKERS:-3}
+export SECKILL_USER_LIMIT=0 SECKILL_OUTBOX_LIMIT=0 SECKILL_PENDING_LIMIT=0 SECKILL_PENDING_TIMEOUT=15m KAFKA_CONSUMER_WORKERS=${KAFKA_CONSUMER_WORKERS:-3}
 mysql=("$MYSQL_BIN_DIR/mysql" --no-defaults -u root --socket="$work/mysql.sock")
 redis=("$redis_bin/redis-cli" --raw -p "$((port+2))")
 benchmark_pid= mysql_pid= redis_pid= kafka_pid= api_pid= worker_pid= second_pid= second_worker_pid=
@@ -85,6 +85,14 @@ cleanup() {
         stop "$mysql_pid" 120 || true
     else
         stop "$mysql_pid" || true
+    fi
+    if [[ "$mode" == orders && ( -n ${ORDER_TEST_SCHEDULE:-} || ${ORDER_TEST_BACKPRESSURE:-0} == 1 ) ]]; then
+        local log
+        for log in "$work"/*.log; do
+            [[ -f "$log" && $(stat -c %s -- "$log") -gt 1048576 ]] || continue
+            tail -n 100 -- "$log" > "$log.tail"
+            mv -f -- "$log.tail" "$log"
+        done
     fi
     rm -rf -- "$work/source" "$work/kafka-logs" "$work/restored" "$work/seckill-bench"
     if [[ "$mode" != capacity ]]; then

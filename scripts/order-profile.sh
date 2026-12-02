@@ -1,0 +1,191 @@
+# Sourced after the isolated order fixture starts up.
+order_test_profile() {
+    local first=$1 users=$2 activities=$3 partitions=$4 schedule=$5
+    local total=$((users * activities)) workers=${ORDER_TEST_CLIENT_CONCURRENCY:-2048}
+    local interval=10 began=$SECONDS lock_waits lock_ms elapsed next=0
+    local confirmed cancelled outbox pending lag progress queues benchmark_exit=0
+    local sent=-1 status=timeout drained_seconds=-1
+    read -r lock_waits lock_ms < <(order_test_lock_stats)
+    mkdir -p "$work/metrics"
+    "$work/seckill-bench" -target "http://$HTTP_ADDR" -voucher-id "$first" -vouchers "$activities" \
+        -requests "$total" -workers "$((workers < total ? workers : total))" -schedule "$schedule" \
+        -users "$users" -token-prefix stage7- > "$work/orders-http.json" 2> "$work/orders-client.log" &
+    benchmark_pid=$!
+    printf 'elapsed\tconfirmed\tcancelled\toutbox\tpending\tkafka_lag\tlock_waits\tlock_wait_ms\n' > "$work/orders-progress.tsv"
+    while (( SECONDS - began <= 5400 )); do
+        elapsed=$((SECONDS - began))
+        if [[ -n "$benchmark_pid" ]] && ! kill -0 "$benchmark_pid" 2>/dev/null; then
+            wait "$benchmark_pid" || benchmark_exit=$?
+            benchmark_pid=
+            if (( benchmark_exit != 0 )); then
+                status=client_failed
+                break
+            fi
+            sent=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["total"]["sent"])' "$work/orders-http.json")
+        fi
+        progress=$("${mysql[@]}" -BN "$MYSQL_DATABASE" -e \
+            "SELECT (SELECT COUNT(*) FROM seckill_orders WHERE status='confirmed'), (SELECT COUNT(*) FROM seckill_orders WHERE status='cancelled')")
+        read -r confirmed cancelled <<< "$progress"
+        queues=$(order_test_queues "$first" "$activities")
+        read -r outbox pending <<< "$queues"
+        local lock_sample waits wait_ms lag_sample
+        lock_sample=$(order_test_lock_stats)
+        read -r waits wait_ms <<< "$lock_sample"
+        order_test_metrics "$elapsed"
+        lag_sample=$(awk -v partitions="$partitions" '
+            /^hmdp_seckill_kafka_lag\{.*topic="hmdp.seckill.order.v1"/ {n++; sum+=$2}
+            END {if (n==partitions) print sum; else print "NA"}' "$work/metrics/$elapsed-worker.prom")
+        lag=$lag_sample
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$elapsed" "$confirmed" "$cancelled" "$outbox" "$pending" "$lag" \
+            "$((waits - lock_waits))" "$((wait_ms - lock_ms))" | tee -a "$work/orders-progress.tsv"
+        if (( sent >= 0 && outbox == 0 && pending == 0 )) && [[ "$lag" == 0 ]]; then
+            status=drained
+            drained_seconds=$elapsed
+            break
+        fi
+        if df -Pk "$work" | awk 'END {exit !($4 < 50 * 1024 * 1024)}'; then
+            status=disk_guard
+            break
+        fi
+        next=$((next+interval))
+        if (( next > SECONDS - began )); then sleep "$((next - (SECONDS - began)))"; fi
+    done
+    printf '%s\t%s\n' "$status" "$drained_seconds" > "$work/orders-finish.tsv"
+    if [[ -n "$benchmark_pid" ]]; then stop "$benchmark_pid" || true; benchmark_pid=; fi
+    order_test_profile_audit "$first" "$users" "$activities" "$partitions"
+    python3 scripts/order-profile-report.py "$work"
+}
+
+order_test_metrics() {
+    local elapsed=$1 role node
+    for role in api worker; do
+        node=$((port+6))
+        if [[ "$role" == worker ]]; then node=$((port+7)); fi
+        # An overloaded metrics endpoint leaves a visible gap in the report.
+        curl -fsS --max-time 2 "http://127.0.0.1:$node/metrics" > "$work/metrics/$elapsed-$role.prom" || true
+    done
+    {
+        date +%s
+        rg '^(MemAvailable|MemTotal):' /proc/meminfo
+        ps -o pid,pcpu,rss,comm -p "$(IFS=,; echo "$api_pid,$worker_pid,$mysql_pid,$kafka_pid,$redis_pid${cluster_pids[*]:+,${cluster_pids[*]}}")"
+        printf '%s
+' "$REDIS_ADDR"
+        "$redis_bin/redis-cli" -p "$((port+2))" INFO stats | rg '^(instantaneous_ops_per_sec|rejected_connections|total_commands_processed):' || true
+        for node in ${SECKILL_REDIS_CLUSTER_ADDRS//,/ }; do
+            printf '%s\n' "$node"
+            "$redis_bin/redis-cli" -p "${node##*:}" INFO stats | rg '^(instantaneous_ops_per_sec|rejected_connections|total_commands_processed):' || true
+        done
+    } > "$work/metrics/$elapsed-resources.txt"
+}
+
+order_test_profile_audit() {
+    local first=$1 users=$2 activities=$3 partitions=$4 last=$((first+activities-1))
+    "${mysql[@]}" -B "$MYSQL_DATABASE" -e "
+        SELECT COUNT(*) AS orders, SUM(status='confirmed') AS confirmed, SUM(status='cancelled') AS cancelled,
+        SUM(o.voucher_id < $first OR o.voucher_id > $last OR o.user_id < 1 OR o.user_id > $users) AS unexpected_pairs,
+        SUM(c.order_id IS NULL) AS missing_matching_claims
+        FROM seckill_orders o LEFT JOIN seckill_order_claims c
+        ON c.voucher_id=o.voucher_id AND c.user_id=o.user_id AND c.order_id=o.id;
+        SELECT (SELECT COUNT(*) FROM seckill_order_claims) AS claims,
+        (SELECT COUNT(*) FROM seckill_dead_letters) AS dead_letters,
+        (SELECT COUNT(*) FROM seckill_reservation_anomalies) AS reservation_anomalies" \
+        > "$work/orders-summary.tsv"
+    local offsets=fail
+    if timeout 30 "$KAFKA_BIN_DIR/kafka-consumer-groups.sh" --bootstrap-server "$KAFKA_BROKERS" --describe \
+        --group hmdp-seckill-orders-v1 > "$work/orders-offsets-after.txt" &&
+        awk -v partitions="$partitions" '$2=="hmdp.seckill.order.v1" {
+            n++; if ($6!="0" && !($4=="-" && $5=="0" && $6=="-")) nonzero++
+        } END {exit (n!=partitions || nonzero)}' "$work/orders-offsets-after.txt"; then
+        offsets=pass
+    fi
+    local inventory=pass
+    for (( voucher_id=first; voucher_id<=last; voucher_id++ )); do
+        assert_inventory "$users" "$work/audit-$voucher_id.json" || inventory=fail
+    done > "$work/orders-audits.log" 2>&1
+    printf '%s\t%s\n' "$offsets" "$inventory" > "$work/orders-audit-status.tsv"
+}
+
+order_test_backpressure() {
+    local first=$1 users=$2 limit=16 index selector phase starts ends key user stock buyers pending
+    local -a redis_cluster=("$redis_bin/redis-cli" --raw -e -c -p "$((port+8))")
+    local -a rejected_users=()
+    [[ "$users" == 5000 && ${ORDER_TEST_CLUSTER:-0} == 1 ]]
+    starts=$(date -u -d '+5 seconds' +%FT%TZ)
+    ends=$(date -u -d '+2 hours' +%FT%TZ)
+    for index in 0 1; do
+        "$work/api" prepare-seckill -voucher-id "$((first+index))" -stock "$users" -starts-at "$starts" -ends-at "$ends"
+    done > "$work/prepare.log" 2>&1
+    while (( $(date +%s) < $(date -d "$starts" +%s) )); do sleep .25; done
+    printf 'queue\taccepted\trejected_503_retry_after\tremaining\tretry_order\n' > "$work/backpressure.tsv"
+    for index in 0 1; do
+        voucher_id=$((first+index))
+        if [[ "$index" == 0 ]]; then
+            phase=outbox
+            selector=overloaded
+            export SECKILL_OUTBOX_LIMIT=$limit SECKILL_PENDING_LIMIT=0
+        else
+            phase=pending
+            selector=pending_overloaded
+            export SECKILL_OUTBOX_LIMIT=0 SECKILL_PENDING_LIMIT=$limit
+        fi
+        start_api
+        "$work/seckill-bench" -target "http://$HTTP_ADDR" -voucher-id "$voucher_id" -requests "$users" \
+            -workers 2048 -schedule "$users@1" -users "$users" -token-prefix stage7- > "$work/$phase-http.json" &
+        benchmark_pid=$!
+        wait "$benchmark_pid"
+        benchmark_pid=
+        python3 - "$work/$phase-http.json" "$users" "$limit" <<'PY'
+import json, sys
+with open(sys.argv[1]) as stream:
+    report = json.load(stream)["total"]
+users, limit = map(int, sys.argv[2:])
+assert report["sent"] == users and report["accepted"] == limit and report["backpressure"] == users-limit, report
+PY
+        curl -fsS --max-time 3 "http://127.0.0.1:$((port+6))/metrics" > "$work/$phase-api.prom"
+        awk -v outcome="$selector" -v expect="$((users-limit))" '
+            $1 == "hmdp_seckill_operation_duration_seconds_count{operation=\"redis_reserve\",outcome=\"" outcome "\"}" {
+                count=$2
+            } END {exit (count!=expect)}' "$work/$phase-api.prom"
+        printf -v key 'seckill:{orders:v2:%02d}:activity:%d' "$((voucher_id%16+1))" "$voucher_id"
+        stock=$("${redis_cluster[@]}" HGET "$key" stock)
+        buyers=$("${redis_cluster[@]}" HLEN "$key:buyers")
+        [[ "$stock" == "$((users-limit))" && "$buyers" == "$limit" ]]
+        for ((user=1; user<=users; user++)); do
+            if [[ $("${redis_cluster[@]}" HEXISTS "$key:buyers" "$user") == 0 ]]; then break; fi
+        done
+        [[ "$user" -le "$users" ]]
+        rejected_users+=("$user")
+        stop "$api_pid"
+        api_pid=
+    done
+    start_api
+    start_worker
+    for index in 0 1; do
+        voucher_id=$((first+index))
+        wait_confirmed "$limit"
+        local attempt order result
+        phase=outbox
+        if [[ "$index" == 1 ]]; then phase=pending; fi
+        for attempt in $(seq 1 60); do
+            read -r _ pending <<< "$(order_test_queues "$first" 2)"
+            if [[ "$pending" == 0 ]]; then break; fi
+            sleep .5
+        done
+        [[ "$pending" == 0 ]]
+        order=$(submit "$HTTP_ADDR" "${rejected_users[index]}")
+        [[ -n "$order" ]]
+        wait_confirmed "$((limit+1))"
+        result=$(status "${rejected_users[index]}" "$order")
+        [[ "$result" == confirmed ]]
+        "$work/api" audit-seckill -voucher-id "$voucher_id" > "$work/backpressure-audit-$voucher_id.json"
+        python3 - "$work/backpressure-audit-$voucher_id.json" "$((limit+1))" "$((users-limit-1))" <<'PY'
+import json, sys
+with open(sys.argv[1]) as stream:
+    audit = json.load(stream)
+orders, remaining = map(int, sys.argv[2:])
+assert audit["status"] == "consistent" and audit["confirmedOrders"] == orders, audit
+assert audit["mysqlRemaining"] == audit["redisRemaining"] == remaining, audit
+PY
+        printf '%s\t%s\t%s\t%s\t%s\n' "$phase" "$limit" "$((users-limit))" "$((users-limit-1))" "$order" | tee -a "$work/backpressure.tsv"
+    done
+}
