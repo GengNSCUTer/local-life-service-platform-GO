@@ -2,11 +2,12 @@
 order_test_profile() {
     local first=$1 users=$2 activities=$3 partitions=$4 schedule=$5
     local total=$((users * activities)) workers=${ORDER_TEST_CLIENT_CONCURRENCY:-2048}
-    local interval=10 began=$SECONDS lock_waits lock_ms elapsed next=0
+    local interval=${ORDER_TEST_PROFILE_INTERVAL:-10} began=$SECONDS lock_waits lock_ms elapsed next=0
     local confirmed cancelled outbox pending lag progress queues benchmark_exit=0
     local sent=-1 status=timeout drained_seconds=-1
     local restart_at=${ORDER_TEST_RESTART_WORKER_AT:-0} restarted=0
     local restart_mysql_at=${ORDER_TEST_RESTART_MYSQL_AT:-0} mysql_restarted=0
+    [[ "$interval" =~ ^[1-9][0-9]?$ ]]
     [[ "$restart_at" =~ ^(0|[1-9][0-9]*)$ && "$restart_mysql_at" =~ ^(0|[1-9][0-9]*)$ ]]
     read -r lock_waits lock_ms < <(order_test_lock_stats)
     mkdir -p "$work/metrics"
@@ -81,7 +82,7 @@ order_test_profile() {
     printf '%s\t%s\n' "$status" "$drained_seconds" > "$work/orders-finish.tsv"
     if [[ -n "$benchmark_pid" ]]; then stop "$benchmark_pid" || true; benchmark_pid=; fi
     order_test_profile_audit "$first" "$users" "$activities" "$partitions"
-    python3 scripts/order-profile-report.py "$work"
+    ORDER_TEST_PROFILE_INTERVAL="$interval" python3 scripts/order-profile-report.py "$work"
     if (( restart_at > 0 && restarted == 0 )); then
         printf 'Worker restart was not exercised\n' >&2
         return 1

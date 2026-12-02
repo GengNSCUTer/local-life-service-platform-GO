@@ -2,6 +2,7 @@
 
 import csv
 import json
+import os
 from bisect import bisect_right
 from pathlib import Path
 import sys
@@ -210,7 +211,7 @@ def main(work):
         lines.append(f"- 从计划停发到采样确认排空约 {max(0, last_sample - total['seconds'])} 秒。")
     if total.get("firstError"):
         lines.append(f"- 首个 HTTP 系统异常为 `{total['firstError']}`。")
-    lines.extend(["", "Kafka lag 和确认吞吐按约 10 秒采样，HTTP 峰值按 1 秒统计。"
+    lines.extend(["", "Kafka lag 约每 10 秒更新，确认吞吐约每 {os.environ.get('ORDER_TEST_PROFILE_INTERVAL', '10')} 秒采样，HTTP 峰值按 1 秒统计。"
                   "阶段吞吐以实际发生时间归桶，p95/p99 以请求所属阶段统计。"
                   "确认均值由相邻采样插算，阶段内没有完整采样窗口时以 — 标记。", ""])
     (work / "orders-report.md").write_text("\n".join(lines))
