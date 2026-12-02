@@ -38,9 +38,11 @@ func TestOrderWindowReplaysAfterCancellationWithUnfinishedOffset(t *testing.T) {
 
 	assignment, revoke := context.WithCancel(ctx)
 	defer revoke()
+	firstStarted := make(chan struct{})
 	laterDone := make(chan struct{})
 	done := run(assignment, func(ctx context.Context, message kafka.Message) bool {
 		if message.Offset == 100 {
+			close(firstStarted)
 			<-ctx.Done()
 			return false
 		}
@@ -48,9 +50,19 @@ func TestOrderWindowReplaysAfterCancellationWithUnfinishedOffset(t *testing.T) {
 		return true
 	})
 	select {
+	case <-firstStarted:
+	case <-ctx.Done():
+		t.Fatal("first message did not start")
+	}
+	select {
 	case <-laterDone:
 	case <-ctx.Done():
 		t.Fatal("later message did not finish while the first was blocked")
+	}
+	select {
+	case offset := <-commits:
+		t.Fatalf("committed %d while offset 100 was blocked", offset)
+	case <-time.After(20 * time.Millisecond):
 	}
 	revoke()
 	select {
