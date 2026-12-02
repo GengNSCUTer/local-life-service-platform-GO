@@ -6,7 +6,7 @@
 
 新版订单 ID 为 `V2-03-` 加 26 字符随机串。订单尚未写入 MySQL 时，查单和取消也能用 ID 找到预占。HTTP 接口继续返回字符串 `orderId`，客户端应原样保存。Worker 从 MySQL 刷新已使用的分片，轮流领取各片的 Outbox 和超时任务。旧活动继续使用 `{orders}` 和原订单 ID。
 
-`SECKILL_OUTBOX_LIMIT` 和 `SECKILL_PENDING_LIMIT` 分别作用于每条分片队列。原监控仍给出总积压和最慢分片的投递滞后，可用 `hmdp_seckill_shard_queue_size`、`hmdp_seckill_shard_outbox_due_delay_seconds` 和 `hmdp_seckill_shard_queue_sample_up` 定位单片负载与采样失败。
+`SECKILL_OUTBOX_LIMIT` 和 `SECKILL_PENDING_LIMIT` 分别作用于每条分片队列。原监控仍给出总积压和最慢分片的投递滞后，可用 `hmdp_seckill_shard_queue_size`、`hmdp_seckill_shard_outbox_due_delay_seconds` 和 `hmdp_seckill_shard_queue_sample_up` 定位单片负载与采样失败。 也可设置 `SECKILL_MAX_PENDING_AGE`，按分片最老待确认订单的年龄拒绝新的预占。阈值与恢复验收见[秒杀模块收尾验收](29-seckill-closeout.md#按待确认年龄保护已受理订单)。
 
 ## 单个活动更快落单
 
