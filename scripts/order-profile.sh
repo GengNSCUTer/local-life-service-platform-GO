@@ -6,7 +6,8 @@ order_test_profile() {
     local confirmed cancelled outbox pending lag progress queues benchmark_exit=0
     local sent=-1 status=timeout drained_seconds=-1
     local restart_at=${ORDER_TEST_RESTART_WORKER_AT:-0} restarted=0
-    [[ "$restart_at" =~ ^(0|[1-9][0-9]*)$ ]]
+    local restart_mysql_at=${ORDER_TEST_RESTART_MYSQL_AT:-0} mysql_restarted=0
+    [[ "$restart_at" =~ ^(0|[1-9][0-9]*)$ && "$restart_mysql_at" =~ ^(0|[1-9][0-9]*)$ ]]
     read -r lock_waits lock_ms < <(order_test_lock_stats)
     mkdir -p "$work/metrics"
     "$work/seckill-bench" -target "http://$HTTP_ADDR" -voucher-id "$first" -vouchers "$activities" \
@@ -34,6 +35,9 @@ order_test_profile() {
         lock_sample=$(order_test_lock_stats)
         read -r waits wait_ms <<< "$lock_sample"
         order_test_metrics "$elapsed"
+        if [[ ${ORDER_TEST_DIAGNOSTICS:-0} == 1 ]]; then
+            order_test_diagnostics "$elapsed" "$first" "$activities"
+        fi
         lag_sample=$(awk -v partitions="$partitions" '
             /^hmdp_seckill_kafka_lag\{.*topic="hmdp.seckill.order.v1"/ {n++; sum+=$2}
             END {if (n==partitions) print sum; else print "NA"}' "$work/metrics/$elapsed-worker.prom")
@@ -48,6 +52,19 @@ order_test_profile() {
             worker_pid=
             start_worker
             restarted=1
+        fi
+        if (( restart_mysql_at > 0 && mysql_restarted == 0 && elapsed >= restart_mysql_at && pending > 0 && confirmed > 0 )); then
+            printf 'elapsed_s\tconfirmed\toutbox\tpending\tkafka_lag\n%s\t%s\t%s\t%s\t%s\n' \
+                "$elapsed" "$confirmed" "$outbox" "$pending" "$lag" > "$work/orders-mysql-restart.tsv"
+            kill -KILL "$mysql_pid"
+            wait "$mysql_pid" 2>/dev/null || true
+            mysql_pid=
+            sleep 3
+            run_mysql "$work/source/mysql"
+            mysql_restarted=1
+            # Global status counters start again when MySQL restarts.
+            lock_waits=$((lock_waits - waits))
+            lock_ms=$((lock_ms - wait_ms))
         fi
         if (( sent >= 0 && outbox == 0 && pending == 0 )) && [[ "$lag" == 0 ]]; then
             status=drained
@@ -67,6 +84,10 @@ order_test_profile() {
     python3 scripts/order-profile-report.py "$work"
     if (( restart_at > 0 && restarted == 0 )); then
         printf 'Worker restart was not exercised\n' >&2
+        return 1
+    fi
+    if (( restart_mysql_at > 0 && mysql_restarted == 0 )); then
+        printf 'MySQL restart was not exercised\n' >&2
         return 1
     fi
 }
@@ -91,6 +112,34 @@ order_test_metrics() {
             "$redis_bin/redis-cli" -p "${node##*:}" INFO stats | rg '^(instantaneous_ops_per_sec|rejected_connections|total_commands_processed):' || true
         done
     } > "$work/metrics/$elapsed-resources.txt"
+}
+
+order_test_diagnostics() {
+    local elapsed=$1 first=$2 activities=$3 node
+    "${mysql[@]}" -BN -e "
+        SELECT VARIABLE_NAME, VARIABLE_VALUE FROM performance_schema.global_status
+        WHERE VARIABLE_NAME IN ('Innodb_log_waits','Innodb_os_log_written','Innodb_redo_log_current_lsn',
+            'Innodb_redo_log_checkpoint_lsn','Innodb_buffer_pool_wait_free','Threads_running');
+        SELECT EVENT_NAME, COUNT_MISC, SUM_TIMER_MISC FROM performance_schema.file_summary_by_event_name
+        WHERE EVENT_NAME IN ('wait/io/file/innodb/innodb_log_file','wait/io/file/sql/binlog');
+        SELECT l.OBJECT_NAME, COALESCE(l.INDEX_NAME, ''), COUNT(*) FROM performance_schema.data_lock_waits w
+        JOIN performance_schema.data_locks l ON l.ENGINE=w.ENGINE AND l.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID
+        WHERE l.OBJECT_SCHEMA='$MYSQL_DATABASE' GROUP BY l.OBJECT_NAME,l.INDEX_NAME" > "$work/metrics/$elapsed-mysql.tsv"
+    for node in ${SECKILL_REDIS_CLUSTER_ADDRS//,/ }; do
+        "$redis_bin/redis-cli" -p "${node##*:}" INFO cpu stats commandstats latencystats |
+            tr -d '\r' > "$work/metrics/$elapsed-redis-${node##*:}.txt"
+    done
+    if (( activities == 1 )) && [[ ${ORDER_TEST_CLUSTER:-0} == 1 ]]; then
+        local prefix id
+        local -a cluster_redis=("$redis_bin/redis-cli" --raw -c -p "$((port+8))")
+        printf -v prefix 'seckill:{orders:v2:%02d}:' "$((first%16+1))"
+        id=$("${cluster_redis[@]}" ZRANGE "${prefix}outbox" 0 0)
+        if [[ -n "$id" ]]; then
+            "${cluster_redis[@]}" GET "${prefix}order:$id" |
+                python3 -c 'import datetime,json,sys; s=sys.stdin.read().strip(); print((datetime.datetime.now(datetime.timezone.utc)-datetime.datetime.fromisoformat(json.loads(s)["occurred_at"])).total_seconds()) if s else None' \
+                > "$work/metrics/$elapsed-outbox-head-age-s.txt"
+        fi
+    fi
 }
 
 order_test_profile_audit() {

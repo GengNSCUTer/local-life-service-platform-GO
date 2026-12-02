@@ -267,6 +267,10 @@ assert_inventory() {
 mkdir -p "$work/source"
 start_mysql "$work/source/mysql"
 for sql in migrations/*.sql; do "${mysql[@]}" "$MYSQL_DATABASE" < "$sql"; done
+if [[ "$mode" == orders && ${ORDER_TEST_MYSQL_INTEGRATION:-0} == 1 ]]; then
+    HMDP_SECKILL_TEST_DSN="$MYSQL_USER:$MYSQL_PASSWORD@tcp($MYSQL_ADDR)/$MYSQL_DATABASE?parseTime=true" \
+        go test -race -count=1 -v ./internal/seckill > "$work/orders-mysql-integration.log"
+fi
 start_redis "$work/source/redis"
 if [[ "$test_cluster" == 1 ]]; then start_cluster; fi
 "$KAFKA_BIN_DIR/kafka-storage.sh" format -t "$("$KAFKA_BIN_DIR/kafka-storage.sh" random-uuid)" -c "$work/kafka.properties" >/dev/null
