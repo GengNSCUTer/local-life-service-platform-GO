@@ -94,7 +94,7 @@ func TestReservationRecovery(t *testing.T) {
 			wantStatus, wantStock := statusCancelled, 2
 			switch route {
 			case "confirmed before timeout":
-				if err := persistOrder(ctx, db, event); err != nil {
+				if err := service.persistOrder(ctx, event); err != nil {
 					t.Fatal(err)
 				}
 				wantStatus, wantStock = statusConfirmed, 1

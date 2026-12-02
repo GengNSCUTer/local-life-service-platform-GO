@@ -58,7 +58,7 @@ func TestConcurrentConfirmationAndTimeoutKeepStockConsistent(t *testing.T) {
 		event := orderEvent{Version: 1, ID: rand.Text(), VoucherID: activity.ID, UserID: uint64(i + 1), CreatedAt: now}
 		workers.Go(func() {
 			<-start
-			if err := persistOrder(ctx, db, event); err != nil {
+			if err := service.persistOrder(ctx, event); err != nil {
 				t.Errorf("confirm %s: %v", event.ID, err)
 			}
 		})
@@ -131,11 +131,12 @@ func TestPersistOrderCanBeReplayedAfterStockReachesZero(t *testing.T) {
 			t.Error(err)
 		}
 	}()
+	service := &Service{db: db}
 	event := orderEvent{Version: 1, ID: rand.Text(), VoucherID: activityID, UserID: 1, CreatedAt: now}
-	if err := persistOrder(ctx, db, event); err != nil {
+	if err := service.persistOrder(ctx, event); err != nil {
 		t.Fatalf("persist first delivery: %v", err)
 	}
-	if err := persistOrder(ctx, db, event); err != nil {
+	if err := service.persistOrder(ctx, event); err != nil {
 		t.Fatalf("persist replay after stock reaches zero: %v", err)
 	}
 	var count int64
@@ -190,18 +191,18 @@ func TestCancelledOrderCanBeReplayedAndBuyerCanPurchaseAgain(t *testing.T) {
 
 	service := &Service{db: db}
 	first := orderEvent{Version: 1, ID: rand.Text(), VoucherID: activityID, UserID: 7, CreatedAt: now}
-	if err := persistOrder(ctx, db, first); err != nil {
+	if err := service.persistOrder(ctx, first); err != nil {
 		t.Fatalf("persist first order: %v", err)
 	}
 	if _, err := service.cancelOrder(ctx, first, reasonUserCancelled); err != nil {
 		t.Fatalf("cancel first order: %v", err)
 	}
-	if err := persistOrder(ctx, db, first); err != nil {
+	if err := service.persistOrder(ctx, first); err != nil {
 		t.Fatalf("replay cancelled event: %v", err)
 	}
 
 	second := orderEvent{Version: 1, ID: rand.Text(), VoucherID: activityID, UserID: 7, CreatedAt: now.Add(time.Millisecond)}
-	if err := persistOrder(ctx, db, second); err != nil {
+	if err := service.persistOrder(ctx, second); err != nil {
 		t.Fatalf("persist second order for same buyer: %v", err)
 	}
 
@@ -263,16 +264,16 @@ func TestStockBucketFallbackAndRefund(t *testing.T) {
 	eventFor := func(user uint64) orderEvent {
 		return orderEvent{Version: 1, ID: activity.RedisShard.newOrderID(), VoucherID: activity.ID, UserID: user, CreatedAt: now}
 	}
+	service := &Service{db: db}
 	first, fallback := eventFor(2), eventFor(4)
 	for _, event := range []orderEvent{first, fallback, fallback} {
-		if err := persistOrder(ctx, db, event); err != nil {
+		if err := service.persistOrder(ctx, event); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := persistOrder(ctx, db, eventFor(6)); !errors.Is(err, errInventoryMismatch) {
+	if err := service.persistOrder(ctx, eventFor(6)); !errors.Is(err, errInventoryMismatch) {
 		t.Fatalf("confirmation with empty buckets: %v", err)
 	}
-	service := &Service{db: db}
 	for range 2 {
 		order, err := service.cancelOrder(ctx, fallback, reasonUserCancelled)
 		if err != nil || order.StockBucket == nil || *order.StockBucket != 1 || order.Status != statusCancelled {
@@ -287,7 +288,7 @@ func TestStockBucketFallbackAndRefund(t *testing.T) {
 	if len(remaining) != 2 || remaining[0] != 0 || remaining[1] != 1 {
 		t.Fatalf("stock after refund: %v", remaining)
 	}
-	if err := persistOrder(ctx, db, eventFor(4)); err != nil {
+	if err := service.persistOrder(ctx, eventFor(4)); err != nil {
 		t.Fatalf("purchase again after cancellation: %v", err)
 	}
 }

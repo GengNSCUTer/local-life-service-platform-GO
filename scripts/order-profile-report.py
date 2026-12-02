@@ -64,6 +64,53 @@ def write_timeline(work, progress):
             previous_api, previous_worker = api, worker
 
 
+
+def histogram_delta(metrics, previous, family):
+    buckets_by_label = {}
+    prefix = family + "_bucket{"
+    for key, value in metrics.items():
+        if key.startswith(prefix):
+            labels, bound = key[len(prefix):-2].rsplit(',le="', 1)
+            buckets_by_label.setdefault(labels, []).append((float(bound), value - previous.get(key, 0)))
+    for labels, buckets in buckets_by_label.items():
+        buckets.sort()
+        count = buckets[-1][1]
+        if count <= 0:
+            continue
+        key = family + "_sum{" + labels + "}"
+        total = metrics[key] - previous.get(key, 0)
+        p95, p99 = (next(bound for bound, n in buckets if n >= count * q) for q in (.95, .99))
+        yield labels, int(count), total / count, p95, p99
+
+
+def write_breakdown(work, times, stages):
+    family = "hmdp_seckill_step_duration_seconds"
+    snapshots = {second: read_metrics(work / f"metrics/{second}-worker.prom") for second in times}
+    if not any(key.startswith(family) for key in snapshots[times[-1]]):
+        return
+    stage_start = [stage["startSecond"] for stage in stages]
+    end = stages[-1]["startSecond"] + stages[-1]["seconds"]
+    windows = [("overall", times[0], times[-1])]
+    for index, (start, stop) in enumerate(zip(stage_start, stage_start[1:] + [end]), 1):
+        # Only attribute observations from complete scrape intervals inside the stage.
+        samples = [second for second in times if start <= second <= stop]
+        if len(samples) >= 2:
+            windows.append((f"stage_{index}", samples[0], samples[-1]))
+    if times[-1] > end:
+        samples = [second for second in times if second >= end]
+        if len(samples) >= 2:
+            windows.append(("drain", samples[0], samples[-1]))
+    with (work / "orders-breakdown.tsv").open("w") as stream:
+        writer = csv.writer(stream, delimiter="\t")
+        writer.writerow(["window", "from_seconds", "to_seconds", "series", "samples",
+                         "mean_ms", "p95_bucket_ms", "p99_bucket_ms"])
+        for name, first, last in windows:
+            if not snapshots[first] or not snapshots[last]:
+                continue
+            for metric in (family, "hmdp_seckill_order_age_seconds", "hmdp_seckill_operation_duration_seconds"):
+                for labels, count, mean, p95, p99 in histogram_delta(snapshots[last], snapshots[first], metric):
+                    writer.writerow([name, first, last, labels, count, *(f"{v*1000:.3f}" for v in (mean, p95, p99))])
+
 def main(work):
     with (work / "orders-progress.tsv").open() as stream:
         progress = list(csv.DictReader(stream, delimiter="\t"))
@@ -80,6 +127,7 @@ def main(work):
     total, seconds = http["total"], http["perSecond"]
     times = [int(row["elapsed"]) for row in progress]
     confirmed = [int(row["confirmed"]) for row in progress]
+    write_breakdown(work, times, http["stages"])
 
     def confirmation_at(second):
         right = bisect_right(times, second)

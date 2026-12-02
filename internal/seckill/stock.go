@@ -3,6 +3,7 @@ package seckill
 import (
 	"context"
 	"errors"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -52,26 +53,45 @@ func findInventoryLayout(ctx context.Context, db *gorm.DB, voucherID uint64) (Ac
 	return activity, err
 }
 
-func insertOrderClaim(tx *gorm.DB, order Order) error {
-	claim := orderClaim{VoucherID: order.VoucherID, UserID: order.UserID, OrderID: order.ID, CreatedAt: order.CreatedAt}
-	return tx.Table("seckill_order_claims").Create(&claim).Error
+func (s *Service) insertOrder(tx *gorm.DB, order *Order) error {
+	started := time.Now()
+	err := tx.Table("seckill_orders").Create(order).Error
+	s.metrics.observeStep(started, "mysql_order_insert", operationOutcome(err))
+	return err
 }
 
-func persistBucketOrder(tx *gorm.DB, order Order, count uint8) error {
+func (s *Service) insertOrderClaim(tx *gorm.DB, order Order) error {
+	claim := orderClaim{VoucherID: order.VoucherID, UserID: order.UserID, OrderID: order.ID, CreatedAt: order.CreatedAt}
+	started := time.Now()
+	err := tx.Table("seckill_order_claims").Create(&claim).Error
+	s.metrics.observeStep(started, "mysql_claim_insert", operationOutcome(err))
+	return err
+}
+
+func stockUpdateOutcome(update *gorm.DB) string {
+	if update.Error == nil && update.RowsAffected == 0 {
+		return "empty"
+	}
+	return operationOutcome(update.Error)
+}
+
+func (s *Service) persistBucketOrder(tx *gorm.DB, order Order, count uint8) error {
 	// Take the order and buyer locks before the inventory lock. Cancellation takes
 	// the same order lock, and confirms across buckets share no exclusive activity lock.
 	start := uint8(order.UserID % uint64(count))
 	order.StockBucket = &start
-	if err := tx.Table("seckill_orders").Create(&order).Error; err != nil {
+	if err := s.insertOrder(tx, &order); err != nil {
 		return err
 	}
-	if err := insertOrderClaim(tx, order); err != nil {
+	if err := s.insertOrderClaim(tx, order); err != nil {
 		return err
 	}
 	for offset := range count {
 		bucket := (start + offset) % count
+		started := time.Now()
 		update := tx.Table("seckill_stock_buckets").Where("voucher_id = ? AND bucket = ? AND remaining_stock > 0", order.VoucherID, bucket).
 			UpdateColumn("remaining_stock", gorm.Expr("remaining_stock - 1"))
+		s.metrics.observeStep(started, "mysql_stock_update", stockUpdateOutcome(update))
 		if update.Error != nil {
 			return update.Error
 		}
@@ -79,7 +99,10 @@ func persistBucketOrder(tx *gorm.DB, order Order, count uint8) error {
 			if offset == 0 {
 				return nil
 			}
-			return tx.Table("seckill_orders").Where("id = ?", order.ID).UpdateColumn("stock_bucket", bucket).Error
+			started := time.Now()
+			err := tx.Table("seckill_orders").Where("id = ?", order.ID).UpdateColumn("stock_bucket", bucket).Error
+			s.metrics.observeStep(started, "mysql_bucket_record", operationOutcome(err))
+			return err
 		}
 	}
 	return errInventoryMismatch

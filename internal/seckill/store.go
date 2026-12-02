@@ -100,16 +100,25 @@ func createActivity(ctx context.Context, db *gorm.DB, activity Activity) error {
 	return nil
 }
 
-func persistOrder(ctx context.Context, db *gorm.DB, event orderEvent) error {
+func (s *Service) persistOrder(ctx context.Context, event orderEvent) error {
+	db := s.db
 	order := event.order(statusConfirmed)
+	started := time.Now()
 	existing, err := loadOrder(ctx, db, order.ID)
+	lookupOutcome := operationOutcome(err)
+	if errors.Is(err, errOrderNotFound) {
+		lookupOutcome = "missing"
+	}
+	s.metrics.observeStep(started, "mysql_order_lookup", lookupOutcome)
 	if err == nil {
 		return matchFinalOrder(existing, order)
 	}
 	if !errors.Is(err, errOrderNotFound) {
 		return err
 	}
+	started = time.Now()
 	activity, err := findInventoryLayout(ctx, db, order.VoucherID)
+	s.metrics.observeStep(started, "mysql_layout_lookup", operationOutcome(err))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return errInventoryMismatch
 	}
@@ -119,25 +128,23 @@ func persistOrder(ctx context.Context, db *gorm.DB, event orderEvent) error {
 	if orderShard(event.ID) != activity.RedisShard {
 		return errOrderConflict
 	}
+	started = time.Now()
+	var commitStarted time.Time
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if activity.StockBuckets > 0 {
-			return persistBucketOrder(tx, order, activity.StockBuckets)
-		}
-		// Take the activity lock first, matching cancellation and the order foreign key.
-		update := tx.Table("seckill_activities").Where("id = ? AND remaining_stock > 0", order.VoucherID).
-			UpdateColumn("remaining_stock", gorm.Expr("remaining_stock - 1"))
-		if update.Error != nil {
-			return update.Error
-		}
-		if update.RowsAffected == 0 {
-			return errInventoryMismatch
-		}
-		if err := tx.Table("seckill_orders").Create(&order).Error; err != nil {
+		s.metrics.observeStep(started, "mysql_begin", "ok")
+		if err := s.writeOrder(tx, order, activity.StockBuckets); err != nil {
 			return err
 		}
-		// A duplicate claim rolls back the order and stock change above.
-		return insertOrderClaim(tx, order)
+		// GORM commits immediately after this callback returns successfully.
+		commitStarted = time.Now()
+		return nil
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if !commitStarted.IsZero() {
+		s.metrics.observeStep(commitStarted, "mysql_commit", operationOutcome(err))
+		if err == nil {
+			s.metrics.observeAge(event.CreatedAt, "reservation_to_confirmed")
+		}
+	}
 	if !duplicateKey(err) && !errors.Is(err, errInventoryMismatch) {
 		return err
 	}
@@ -165,6 +172,28 @@ func persistOrder(ctx context.Context, db *gorm.DB, event orderEvent) error {
 		return errOrderConflict
 	}
 	return nil
+}
+
+func (s *Service) writeOrder(tx *gorm.DB, order Order, buckets uint8) error {
+	if buckets > 0 {
+		return s.persistBucketOrder(tx, order, buckets)
+	}
+	// Take the activity lock first, matching cancellation and the order foreign key.
+	started := time.Now()
+	update := tx.Table("seckill_activities").Where("id = ? AND remaining_stock > 0", order.VoucherID).
+		UpdateColumn("remaining_stock", gorm.Expr("remaining_stock - 1"))
+	s.metrics.observeStep(started, "mysql_stock_update", stockUpdateOutcome(update))
+	if update.Error != nil {
+		return update.Error
+	}
+	if update.RowsAffected == 0 {
+		return errInventoryMismatch
+	}
+	if err := s.insertOrder(tx, &order); err != nil {
+		return err
+	}
+	// A duplicate claim rolls back the order and stock change above.
+	return s.insertOrderClaim(tx, order)
 }
 
 func matchFinalOrder(stored, incoming Order) error {

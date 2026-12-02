@@ -18,6 +18,8 @@ const (
 
 type metrics struct {
 	operations     *prometheus.HistogramVec
+	steps          *prometheus.HistogramVec
+	ages           *prometheus.HistogramVec
 	retries        *prometheus.CounterVec
 	workers        *prometheus.GaugeVec
 	queues         *prometheus.GaugeVec
@@ -36,6 +38,14 @@ func (s *Service) RegisterMetrics(reg prometheus.Registerer, withWorkers bool) {
 			Name: "hmdp_seckill_operation_duration_seconds", Help: "Seconds spent on each seckill operation, by outcome.",
 			Buckets: []float64{.001, .005, .01, .025, .05, .1, .25, .5, 1, 2, 5},
 		}, []string{"operation", "outcome"}),
+		steps: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "hmdp_seckill_step_duration_seconds", Help: "Worker step duration in seconds, by outcome.",
+			Buckets: []float64{.0001, .00025, .0005, .001, .002, .004, .008, .012, .016, .024, .032, .048, .064, .096, .128, .192, .256, .384, .512, .768, 1, 2, 5},
+		}, []string{"step", "outcome"}),
+		ages: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "hmdp_seckill_order_age_seconds", Help: "Elapsed wall time in seconds between order processing milestones.",
+			Buckets: []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2, 3, 5, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1800, 3600, 7200},
+		}, []string{"milestone"}),
 		retries: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "hmdp_seckill_retries_total", Help: "Failed worker attempts scheduled for retry.",
 		}, []string{"operation"}),
@@ -72,7 +82,7 @@ func (s *Service) RegisterMetrics(reg prometheus.Registerer, withWorkers bool) {
 	if !withWorkers {
 		return
 	}
-	reg.MustRegister(m.retries, m.workers, m.queues, m.shardQueues, m.shardDelay, m.shardUp, m.outboxDueDelay, m.lag, m.fresh, m.audits)
+	reg.MustRegister(m.steps, m.ages, m.retries, m.workers, m.queues, m.shardQueues, m.shardDelay, m.shardUp, m.outboxDueDelay, m.lag, m.fresh, m.audits)
 	for _, source := range []string{"redis", "kafka", "inventory"} {
 		m.fresh.WithLabelValues(source).Set(0)
 	}
@@ -85,6 +95,20 @@ func (s *Service) RegisterMetrics(reg prometheus.Registerer, withWorkers bool) {
 func (s *Service) observe(start time.Time, operation, outcome string) {
 	if s.metrics != nil {
 		s.metrics.operations.WithLabelValues(operation, outcome).Observe(time.Since(start).Seconds())
+	}
+}
+
+func (m *metrics) observeStep(start time.Time, step, outcome string) {
+	if m != nil {
+		m.steps.WithLabelValues(step, outcome).Observe(time.Since(start).Seconds())
+	}
+}
+
+func (m *metrics) observeAge(start time.Time, milestone string) {
+	if m != nil && !start.IsZero() {
+		if age := time.Since(start); age >= 0 {
+			m.ages.WithLabelValues(milestone).Observe(age.Seconds())
+		}
 	}
 }
 

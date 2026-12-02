@@ -135,18 +135,27 @@ func (s *Service) pollQueues(ctx context.Context, cursor *atomic.Uint64, poll fu
 func (s *Service) publishOnShard(ctx context.Context, writer *kafka.Writer, shard redisShard) (publishErr error) {
 	// Leave time to try another shard if this slot's primary is unavailable.
 	claimCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	started := time.Now()
 	id, err := claimDue.Run(claimCtx, s.redisFor(shard), []string{shard.outbox()}, 15000).Text()
 	cancel()
+	outcome := operationOutcome(err)
+	if errors.Is(err, redis.Nil) {
+		outcome = "empty"
+	}
+	s.metrics.observeStep(started, "relay_claim", outcome)
 	if err != nil {
 		return err
 	}
+	started = time.Now()
 	event, payload, err := s.reservation(ctx, id)
+	s.metrics.observeStep(started, "relay_load_reservation", operationOutcome(err))
 	if errors.Is(err, errUnreadableReservation) {
 		return s.retireUnreadableReservation(ctx, shard, id)
 	}
 	if err != nil {
 		return fmt.Errorf("load outbox event %s: %w", id, err)
 	}
+	s.metrics.observeAge(event.CreatedAt, "reservation_to_relay")
 	ctx, span := observe.StartSpan(observe.RestoreTrace(ctx, event.TraceHeaders), "outbox.publish", trace.SpanKindProducer)
 	defer func() {
 		if publishErr != nil {
@@ -157,18 +166,22 @@ func (s *Service) publishOnShard(ctx context.Context, writer *kafka.Writer, shar
 	if span.IsRecording() {
 		span.SetAttributes(attribute.String("order.id", id), attribute.String("messaging.destination.name", orderTopic))
 	}
-	message := kafka.Message{Topic: orderTopic, Key: []byte(id), Value: payload}
+	// Use the enqueue time so the age at consumption also includes producer batching.
+	message := kafka.Message{Topic: orderTopic, Key: []byte(id), Value: payload, Time: time.Now()}
 	for key, value := range observe.TraceHeaders(ctx) {
 		message.Headers = append(message.Headers, kafka.Header{Key: key, Value: []byte(value)})
 	}
-	started := time.Now()
+	started = time.Now()
 	err = writer.WriteMessages(ctx, message)
 	s.observe(started, "kafka_publish", operationOutcome(err))
 	if err != nil {
 		return fmt.Errorf("publish order %s: %w", id, err)
 	}
 	// If the broker accepted the event but removal fails, a later claim republishes it.
-	return s.redisFor(shard).ZRem(ctx, shard.outbox(), id).Err()
+	started = time.Now()
+	err = s.redisFor(shard).ZRem(ctx, shard.outbox(), id).Err()
+	s.metrics.observeStep(started, "relay_remove", operationOutcome(err))
+	return err
 }
 
 func (s *Service) expireReservations(ctx context.Context, cursor *atomic.Uint64) {
@@ -262,7 +275,9 @@ func (s *Service) reconcileResolutions(ctx context.Context) {
 
 func (s *Service) consume(ctx context.Context, reader *kafka.Reader, writer *kafka.Writer) {
 	for ctx.Err() == nil {
+		started := time.Now()
 		message, err := reader.FetchMessage(ctx)
+		s.metrics.observeStep(started, "kafka_fetch", operationOutcome(err))
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -271,6 +286,7 @@ func (s *Service) consume(ctx context.Context, reader *kafka.Reader, writer *kaf
 			wait(ctx, time.Second)
 			continue
 		}
+		s.metrics.observeAge(message.Time, "kafka_record_to_consumer")
 		if !s.retry(ctx, "process order", func(operation context.Context) error {
 			return s.processMessage(operation, writer, message)
 		}) {
@@ -317,7 +333,7 @@ func (s *Service) processMessage(ctx context.Context, writer *kafka.Writer, mess
 			span.SetAttributes(attribute.String("order.id", event.ID))
 		}
 		dbCtx, dbSpan := observe.StartSpan(ctx, "mysql.persist_order", trace.SpanKindClient)
-		err := persistOrder(dbCtx, s.db, event)
+		err := s.persistOrder(dbCtx, event)
 		if err != nil {
 			dbSpan.SetStatus(codes.Error, "order transaction failed")
 		}
