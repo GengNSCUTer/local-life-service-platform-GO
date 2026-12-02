@@ -105,8 +105,12 @@ func (m *metrics) observeStep(start time.Time, step, outcome string) {
 }
 
 func (m *metrics) observeAge(start time.Time, milestone string) {
+	m.observeAgeAt(start, time.Now(), milestone)
+}
+
+func (m *metrics) observeAgeAt(start, observedAt time.Time, milestone string) {
 	if m != nil && !start.IsZero() {
-		if age := time.Since(start); age >= 0 {
+		if age := observedAt.Sub(start); age >= 0 {
 			m.ages.WithLabelValues(milestone).Observe(age.Seconds())
 		}
 	}

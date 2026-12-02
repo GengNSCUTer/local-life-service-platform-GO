@@ -401,7 +401,7 @@ func (s *Service) consume(ctx context.Context, reader *kafka.Reader, writer *kaf
 	}
 }
 
-func (s *Service) processMessage(ctx context.Context, writer *kafka.Writer, message kafka.Message) (processErr error) {
+func startOrderMessageSpan(ctx context.Context, message kafka.Message) (context.Context, trace.Span) {
 	var headers map[string]string
 	for _, header := range message.Headers {
 		if (header.Key != "traceparent" && header.Key != "tracestate") || len(header.Value) > 512 {
@@ -413,15 +413,20 @@ func (s *Service) processMessage(ctx context.Context, writer *kafka.Writer, mess
 		headers[header.Key] = string(header.Value)
 	}
 	ctx, span := observe.StartSpan(observe.RestoreTrace(ctx, headers), "kafka.process_order", trace.SpanKindConsumer)
+	if span.IsRecording() {
+		span.SetAttributes(attribute.Int("messaging.destination.partition.id", message.Partition), attribute.Int64("messaging.kafka.offset", message.Offset))
+	}
+	return ctx, span
+}
+
+func (s *Service) processMessage(ctx context.Context, writer *kafka.Writer, message kafka.Message) (processErr error) {
+	ctx, span := startOrderMessageSpan(ctx, message)
 	defer func() {
 		if processErr != nil {
 			span.SetStatus(codes.Error, "order processing failed")
 		}
 		span.End()
 	}()
-	if span.IsRecording() {
-		span.SetAttributes(attribute.Int("messaging.destination.partition.id", message.Partition), attribute.Int64("messaging.kafka.offset", message.Offset))
-	}
 	var event orderEvent
 	reason := reasonInvalidEvent
 	if err := json.Unmarshal(message.Value, &event); err == nil && event.valid(string(message.Key)) {
