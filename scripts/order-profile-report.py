@@ -75,10 +75,12 @@ def histogram_delta(metrics, previous, family):
     for labels, buckets in buckets_by_label.items():
         buckets.sort()
         count = buckets[-1][1]
-        if count <= 0:
+        if count <= 0 or any(n < 0 for _, n in buckets):
             continue
         key = family + "_sum{" + labels + "}"
         total = metrics[key] - previous.get(key, 0)
+        if total < 0 or any((b - a) < 0 for (_, a), (_, b) in zip(buckets, buckets[1:])):
+            continue
         p95, p99 = (next(bound for bound, n in buckets if n >= count * q) for q in (.95, .99))
         yield labels, int(count), total / count, p95, p99
 
@@ -105,7 +107,8 @@ def write_breakdown(work, times, stages):
         writer.writerow(["window", "from_seconds", "to_seconds", "series", "samples",
                          "mean_ms", "p95_bucket_ms", "p99_bucket_ms"])
         for name, first, last in windows:
-            if not snapshots[first] or not snapshots[last]:
+            if (not snapshots[first] or not snapshots[last] or
+                    snapshots[first].get("process_start_time_seconds") != snapshots[last].get("process_start_time_seconds")):
                 continue
             for metric in (family, "hmdp_seckill_order_age_seconds", "hmdp_seckill_operation_duration_seconds"):
                 for labels, count, mean, p95, p99 in histogram_delta(snapshots[last], snapshots[first], metric):

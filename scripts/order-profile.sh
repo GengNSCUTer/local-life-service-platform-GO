@@ -5,6 +5,8 @@ order_test_profile() {
     local interval=10 began=$SECONDS lock_waits lock_ms elapsed next=0
     local confirmed cancelled outbox pending lag progress queues benchmark_exit=0
     local sent=-1 status=timeout drained_seconds=-1
+    local restart_at=${ORDER_TEST_RESTART_WORKER_AT:-0} restarted=0
+    [[ "$restart_at" =~ ^(0|[1-9][0-9]*)$ ]]
     read -r lock_waits lock_ms < <(order_test_lock_stats)
     mkdir -p "$work/metrics"
     "$work/seckill-bench" -target "http://$HTTP_ADDR" -voucher-id "$first" -vouchers "$activities" \
@@ -38,6 +40,15 @@ order_test_profile() {
         lag=$lag_sample
         printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$elapsed" "$confirmed" "$cancelled" "$outbox" "$pending" "$lag" \
             "$((waits - lock_waits))" "$((wait_ms - lock_ms))" | tee -a "$work/orders-progress.tsv"
+        if (( restart_at > 0 && restarted == 0 && elapsed >= restart_at && pending > 0 && confirmed > 0 )); then
+            printf 'elapsed_s\tconfirmed\toutbox\tpending\tkafka_lag\n%s\t%s\t%s\t%s\t%s\n' \
+                "$elapsed" "$confirmed" "$outbox" "$pending" "$lag" > "$work/orders-worker-restart.tsv"
+            kill -KILL "$worker_pid"
+            wait "$worker_pid" 2>/dev/null || true
+            worker_pid=
+            start_worker
+            restarted=1
+        fi
         if (( sent >= 0 && outbox == 0 && pending == 0 )) && [[ "$lag" == 0 ]]; then
             status=drained
             drained_seconds=$elapsed
@@ -54,6 +65,10 @@ order_test_profile() {
     if [[ -n "$benchmark_pid" ]]; then stop "$benchmark_pid" || true; benchmark_pid=; fi
     order_test_profile_audit "$first" "$users" "$activities" "$partitions"
     python3 scripts/order-profile-report.py "$work"
+    if (( restart_at > 0 && restarted == 0 )); then
+        printf 'Worker restart was not exercised\n' >&2
+        return 1
+    fi
 }
 
 order_test_metrics() {
