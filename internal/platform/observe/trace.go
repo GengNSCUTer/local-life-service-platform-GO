@@ -58,8 +58,8 @@ func TraceSeckill(c *gin.Context) {
 	}
 }
 
-func StartSpan(ctx context.Context, name string, kind trace.SpanKind) (context.Context, trace.Span) {
-	return otel.Tracer("hmdp-go/seckill").Start(ctx, name, trace.WithSpanKind(kind))
+func StartSpan(ctx context.Context, name string, kind trace.SpanKind, options ...trace.SpanStartOption) (context.Context, trace.Span) {
+	return otel.Tracer("hmdp-go/seckill").Start(ctx, name, append(options, trace.WithSpanKind(kind))...)
 }
 
 func TraceHeaders(ctx context.Context) map[string]string {

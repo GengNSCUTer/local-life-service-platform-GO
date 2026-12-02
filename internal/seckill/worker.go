@@ -404,7 +404,7 @@ func (s *Service) consume(ctx context.Context, reader *kafka.Reader, writer *kaf
 	}
 }
 
-func startOrderMessageSpan(ctx context.Context, message kafka.Message) (context.Context, trace.Span) {
+func startOrderMessageSpan(ctx context.Context, message kafka.Message, options ...trace.SpanStartOption) (context.Context, trace.Span) {
 	var headers map[string]string
 	for _, header := range message.Headers {
 		if (header.Key != "traceparent" && header.Key != "tracestate") || len(header.Value) > 512 {
@@ -415,7 +415,7 @@ func startOrderMessageSpan(ctx context.Context, message kafka.Message) (context.
 		}
 		headers[header.Key] = string(header.Value)
 	}
-	ctx, span := observe.StartSpan(observe.RestoreTrace(ctx, headers), "kafka.process_order", trace.SpanKindConsumer)
+	ctx, span := observe.StartSpan(observe.RestoreTrace(ctx, headers), "kafka.process_order", trace.SpanKindConsumer, options...)
 	if span.IsRecording() {
 		span.SetAttributes(attribute.Int("messaging.destination.partition.id", message.Partition), attribute.Int64("messaging.kafka.offset", message.Offset))
 	}

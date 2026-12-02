@@ -11,6 +11,7 @@ import (
 	"github.com/segmentio/kafka-go"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 )
 
@@ -29,6 +30,7 @@ func (s *Service) processMySQLOrderBatch(ctx context.Context, messages []kafka.M
 	operation, cancel := context.WithTimeout(ctx, 5*time.Second)
 	started := time.Now()
 	written, err := s.persistOrderBatch(operation, events)
+	confirmedAt := time.Now()
 	cancel()
 	if !written && err == nil {
 		return false
@@ -42,7 +44,8 @@ func (s *Service) processMySQLOrderBatch(ctx context.Context, messages []kafka.M
 		if ctx.Err() != nil {
 			return false
 		}
-		messageCtx, span := startOrderMessageSpan(ctx, messages[i])
+		messageCtx, span := startOrderMessageSpan(ctx, messages[i], trace.WithTimestamp(started))
+		span.AddEvent("mysql.confirmed", trace.WithTimestamp(confirmedAt))
 		span.SetAttributes(attribute.String("order.id", event.ID), attribute.Int("seckill.mysql_batch_size", len(events)))
 		ok := s.retry(messageCtx, "finalize batch order", func(operation context.Context) error {
 			return s.finalizeOrderMessage(operation, event.ID)
