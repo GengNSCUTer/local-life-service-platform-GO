@@ -41,7 +41,7 @@ func CreateTopics(ctx context.Context, client *kafka.Client) error {
 
 // RunWorkers returns after all loops and their Kafka clients have stopped.
 func (s *Service) RunWorkers(ctx context.Context, brokers []string, client *kafka.Client, transport *kafka.Transport,
-	relayWorkers, consumerWorkers, relayBatch, commitBatch int, started func()) error {
+	relayWorkers, consumerWorkers, relayBatch, commitBatch, orderConcurrency int, started func()) error {
 	var workers sync.WaitGroup
 	s.refreshRoutes(ctx)
 	workers.Go(func() { s.watchRoutes(ctx) })
@@ -70,6 +70,12 @@ func (s *Service) RunWorkers(ctx context.Context, brokers []string, client *kafk
 		workers.Go(func() { s.measuredWorker("relay", func() { s.relay(ctx, writer, &relayCursor, max(relayBatch, 1)) }) })
 	}
 	for i := 0; i < consumerWorkers; i++ {
+		if orderConcurrency > 0 {
+			workers.Go(func() {
+				s.measuredWorker("consumer", func() { s.consumeOrderGroup(ctx, brokers, writer, orderConcurrency) })
+			})
+			continue
+		}
 		reader := kafka.NewReader(kafka.ReaderConfig{
 			Brokers: brokers, Topic: orderTopic, GroupID: orderGroup,
 			StartOffset: kafka.FirstOffset, MaxWait: 500 * time.Millisecond,

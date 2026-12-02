@@ -56,6 +56,7 @@ type Config struct {
 	KafkaRelayBatch        int
 	KafkaConsumerWorkers   int
 	KafkaOrderCommitBatch  int
+	KafkaOrderConcurrency  int
 	SeckillPendingTimeout  time.Duration
 
 	SocialNotificationRedisAddr     string
@@ -148,6 +149,7 @@ func Load() Config {
 		KafkaRelayBatch:        min(positiveIntEnv("KAFKA_RELAY_BATCH", 1), 64),
 		KafkaConsumerWorkers:   positiveIntEnv("KAFKA_CONSUMER_WORKERS", 3),
 		KafkaOrderCommitBatch:  min(positiveIntEnv("KAFKA_ORDER_COMMIT_BATCH", 1), 64),
+		KafkaOrderConcurrency:  min(positiveIntEnv("KAFKA_ORDER_PROCESS_CONCURRENCY", 0), 4),
 		SeckillPendingTimeout:  durationEnv("SECKILL_PENDING_TIMEOUT", 15*time.Minute),
 
 		SocialNotificationRedisAddr:     env("SOCIAL_NOTIFICATION_REDIS_ADDR", ""),
