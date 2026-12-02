@@ -41,7 +41,7 @@ func CreateTopics(ctx context.Context, client *kafka.Client) error {
 
 // RunWorkers returns after all loops and their Kafka clients have stopped.
 func (s *Service) RunWorkers(ctx context.Context, brokers []string, client *kafka.Client, transport *kafka.Transport,
-	relayWorkers, consumerWorkers int, started func()) error {
+	relayWorkers, consumerWorkers, commitBatch int, started func()) error {
 	var workers sync.WaitGroup
 	s.refreshRoutes(ctx)
 	workers.Go(func() { s.watchRoutes(ctx) })
@@ -75,7 +75,7 @@ func (s *Service) RunWorkers(ctx context.Context, brokers []string, client *kafk
 			StartOffset: kafka.FirstOffset, MaxWait: 500 * time.Millisecond,
 		})
 		readers = append(readers, reader)
-		workers.Go(func() { s.measuredWorker("consumer", func() { s.consume(ctx, reader, writer) }) })
+		workers.Go(func() { s.measuredWorker("consumer", func() { s.consume(ctx, reader, writer, commitBatch) }) })
 	}
 	dlqReader := kafka.NewReader(kafka.ReaderConfig{
 		Brokers: brokers, Topic: deadLetterTopic, GroupID: dlqGroup,
@@ -273,32 +273,71 @@ func (s *Service) reconcileResolutions(ctx context.Context) {
 	}
 }
 
-func (s *Service) consume(ctx context.Context, reader *kafka.Reader, writer *kafka.Writer) {
-	for ctx.Err() == nil {
+func (s *Service) consume(ctx context.Context, reader *kafka.Reader, writer *kafka.Writer, batchSize int) {
+	const flushInterval = 20 * time.Millisecond
+	batchSize = max(batchSize, 1)
+	batch := make([]kafka.Message, 0, batchSize)
+	var deadline time.Time
+	commit := func(operation context.Context) error {
 		started := time.Now()
-		message, err := reader.FetchMessage(ctx)
-		s.metrics.observeStep(started, "kafka_fetch", operationOutcome(err))
+		err := reader.CommitMessages(operation, batch...)
+		s.observe(started, "kafka_commit", operationOutcome(err))
+		if err == nil {
+			clear(batch)
+			batch = batch[:0]
+		}
+		return err
+	}
+	flush := func() bool {
+		return len(batch) == 0 || s.retry(ctx, "commit offset", commit)
+	}
+	defer func() {
+		if len(batch) == 0 {
+			return
+		}
+		operation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := commit(operation); err != nil {
+			s.retryMetric("final offset commit")
+			s.logger.Warn("final seckill offset commit failed", "error", err)
+		}
+	}()
+
+	for ctx.Err() == nil {
+		fetchCtx := ctx
+		cancel := func() {}
+		if len(batch) > 0 {
+			fetchCtx, cancel = context.WithDeadline(ctx, deadline)
+		}
+		started := time.Now()
+		message, err := reader.FetchMessage(fetchCtx)
+		cancel()
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || !flush() {
 				return
 			}
+			if errors.Is(err, context.DeadlineExceeded) && fetchCtx != ctx {
+				s.metrics.observeStep(started, "kafka_fetch", "flush_deadline")
+				continue
+			}
+			s.metrics.observeStep(started, "kafka_fetch", "error")
 			s.logger.Warn("seckill fetch will retry", "error", err)
 			wait(ctx, time.Second)
 			continue
 		}
+		s.metrics.observeStep(started, "kafka_fetch", "ok")
 		s.metrics.observeAge(message.Time, "kafka_record_to_consumer")
 		if !s.retry(ctx, "process order", func(operation context.Context) error {
 			return s.processMessage(operation, writer, message)
 		}) {
 			return
 		}
-		// Reading and committing sequentially keeps a later offset from skipping this message.
-		if !s.retry(ctx, "commit offset", func(operation context.Context) error {
-			started := time.Now()
-			err := reader.CommitMessages(operation, message)
-			s.observe(started, "kafka_commit", operationOutcome(err))
-			return err
-		}) {
+		// Only fully processed messages enter the batch, in partition order.
+		if len(batch) == 0 {
+			deadline = time.Now().Add(flushInterval)
+		}
+		batch = append(batch, message)
+		if (len(batch) == batchSize || !time.Now().Before(deadline)) && !flush() {
 			return
 		}
 	}
