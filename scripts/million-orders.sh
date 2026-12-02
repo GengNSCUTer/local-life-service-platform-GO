@@ -7,7 +7,7 @@ run_million_orders() {
     [[ "$sample_seconds" =~ ^[1-9][0-9]*$ && ${ORDER_TEST_DURABLE:-0} =~ ^[01]$ ]]
     local total=$((users * activities))
     (( total <= 1000000 && users <= 100000 && activities <= 100 ))
-    "${mysql[@]}" -BN -e 'SELECT @@GLOBAL.innodb_flush_log_at_trx_commit, @@GLOBAL.sync_binlog, @@GLOBAL.log_bin' > "$work/orders-mysql-settings.tsv"
+    "${mysql[@]}" -BN -e 'SELECT @@GLOBAL.innodb_flush_log_at_trx_commit, @@GLOBAL.sync_binlog, @@GLOBAL.log_bin, @@GLOBAL.innodb_redo_log_capacity' > "$work/orders-mysql-settings.tsv"
     export KAFKA_CONSUMER_WORKERS=$partitions KAFKA_RELAY_WORKERS=56 MYSQL_MAX_OPEN_CONNS=56
     export SECKILL_PENDING_TIMEOUT=2h SECKILL_AUDIT_INTERVAL=10m
     "$KAFKA_BIN_DIR/kafka-topics.sh" --bootstrap-server "$KAFKA_BROKERS" --create \

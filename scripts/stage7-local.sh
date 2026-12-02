@@ -143,6 +143,10 @@ run_mysql() {
     if [[ "$mode" == orders || "$mode" == worker-scale || "$mode" == social-hot ]]; then
         options+=(--innodb-buffer-pool-size=1G)
         if [[ "$mode" == social-hot ]]; then options+=(--innodb-redo-log-capacity=512M); fi
+        if [[ "$mode" == orders && -n ${ORDER_TEST_REDO_CAPACITY:-} ]]; then
+            [[ "$ORDER_TEST_REDO_CAPACITY" =~ ^[1-9][0-9]*$ ]] || return 2
+            options+=(--innodb-redo-log-capacity="$ORDER_TEST_REDO_CAPACITY")
+        fi
         if [[ "$mode" == social-hot || ( "$mode" == orders && ${ORDER_TEST_DURABLE:-0} == 1 ) ]]; then
             options+=(--innodb-flush-log-at-trx-commit=1 --sync-binlog=1)
         else
