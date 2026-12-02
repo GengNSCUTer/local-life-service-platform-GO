@@ -42,7 +42,7 @@ def write_timeline(work, progress):
                "lock_wait_ms", "redis_reserve_p99_bucket_ms", "kafka_publish_p99_bucket_ms",
                "mysql_persist_p99_bucket_ms", "kafka_commit_p99_bucket_ms", "redis_finalize_p99_bucket_ms",
                "mysql_open_connections", "mysql_in_use_connections",
-               "mysql_pool_wait_count", "worker_retries_total", "kafka_sample_timestamp"]
+               "mysql_pool_wait_count", "worker_retries_total", "kafka_sample_timestamp", "max_pending_age_s"]
     with (work / "orders-timeline.tsv").open("w") as stream:
         writer = csv.DictWriter(stream, columns, delimiter="\t")
         writer.writeheader()
@@ -50,6 +50,9 @@ def write_timeline(work, progress):
             second = row["elapsed"]
             api = read_metrics(work / f"metrics/{second}-api.prom")
             worker = read_metrics(work / f"metrics/{second}-worker.prom")
+            pending_ages = [value for key, value in worker.items()
+                            if key.startswith("hmdp_seckill_shard_pending_age_seconds{")
+                            and worker.get(key.replace("pending_age_seconds", "queue_sample_up")) == 1]
             writer.writerow({**row,
                              "redis_reserve_p99_bucket_ms": duration_p99(api, previous_api, "redis_reserve", "accepted"),
                              "kafka_publish_p99_bucket_ms": duration_p99(worker, previous_worker, "kafka_publish", "ok"),
@@ -61,7 +64,8 @@ def write_timeline(work, progress):
                              "mysql_pool_wait_count": worker.get('go_sql_wait_count_total{db_name="hmdp"}', ""),
                              "worker_retries_total": sum(value for key, value in worker.items()
                                                          if key.startswith("hmdp_seckill_retries_total{")),
-                             "kafka_sample_timestamp": worker.get('hmdp_seckill_monitor_last_success_timestamp_seconds{source="kafka"}', "")})
+                             "kafka_sample_timestamp": worker.get('hmdp_seckill_monitor_last_success_timestamp_seconds{source="kafka"}', ""),
+                             "max_pending_age_s": max(pending_ages, default="")})
             previous_api, previous_worker = api, worker
 
 
