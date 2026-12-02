@@ -265,8 +265,9 @@ wait_confirmed() {
     return 1
 }
 wait_empty() {
+    local expected=${1:-4} attempt
     for attempt in $(seq 1 120); do
-        if curl -fsS "http://127.0.0.1:$((port+7))/metrics" | awk '
+        if curl -fsS --max-time 3 "http://127.0.0.1:$((port+7))/metrics" | awk -v expected="$expected" '
             /^hmdp_seckill_kafka_lag\{/ {lag += $2; n++}
             /^hmdp_seckill_queue_size\{/ {size += $2; queues++}
             END {exit !(n==expected && queues==2 && lag==0 && size==0)}'; then return; fi
