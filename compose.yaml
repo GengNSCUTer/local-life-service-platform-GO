@@ -3,6 +3,7 @@ name: hmdp-go
 services:
   mysql:
     image: mysql:8.4
+    command: ["--innodb-redo-log-capacity=${MYSQL_REDO_LOG_CAPACITY:-104857600}"]
     environment:
       MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
       MYSQL_DATABASE: ${MYSQL_DATABASE:-hmdp}
