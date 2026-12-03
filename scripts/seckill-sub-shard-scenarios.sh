@@ -1,5 +1,7 @@
 # Sourced only by the local order fixture.
 run_sub_shard_scenarios() {
+    set -E
+    trap 'printf "Sub-shard scenario failed at line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
     local starts ends payload rc primary replica primary_id replica_id slot target target_id key redis_port=$((port+8))
     local pending purchase replay expired replacement legacy
     local -a redis_local=("$redis_bin/redis-cli" --raw -e)
@@ -166,6 +168,28 @@ run_sub_shard_scenarios() {
     wait_confirmed 4
     [[ $(status 3 "$before_switch") == confirmed && $(status 4 "$after_switch") == confirmed ]]
     printf '%s\t%s\t%s\t%s\t%s\n' "$slot" "$primary_id" "$replica_id" "$before_switch" "$after_switch" > "$work/sub-shard-failover.tsv"
+    # Replay a confirmed ID and a cancelled ID after the same user has bought again.
+    python3 - "$replay" "$purchase" <<'PY_REPLAY' | "$KAFKA_BIN_DIR/kafka-console-producer.sh" \
+        --bootstrap-server "$KAFKA_BROKERS" --topic hmdp.seckill.order.v1 --property parse.key=true \
+        > "$work/sub-shard-replay.log" 2>&1
+import datetime, json, sys
+for order in sys.argv[1:]:
+    print(order + '\t' + json.dumps(dict(schema_version=1, order_id=order, voucher_id=1, user_id=1,
+        occurred_at=datetime.datetime.now(datetime.timezone.utc).isoformat())))
+PY_REPLAY
+    # Broker end offsets must be committed on all 24 partitions after replay.
+    local offsets
+    for attempt in {1..12}; do
+        offsets=$(timeout 20 "$KAFKA_BIN_DIR/kafka-consumer-groups.sh" --bootstrap-server "$KAFKA_BROKERS" \
+            --describe --group hmdp-seckill-orders-v1 2>/dev/null)
+        if awk '$2=="hmdp.seckill.order.v1" { n++; if ($6!="0" && !($4=="-" && $5=="0" && $6=="-")) pending++ }
+                END {exit !(n==24 && !pending)}' <<< "$offsets"; then break; fi
+        sleep .5
+    done
+    awk '$2=="hmdp.seckill.order.v1" { n++; if ($6!="0" && !($4=="-" && $5=="0" && $6=="-")) pending++ }
+         END {exit !(n==24 && !pending)}' <<< "$offsets"
+    printf '%s\n' "$offsets" > "$work/sub-shard-replay-offsets.txt"
+    [[ $(status 1 "$replay") == confirmed && $(status 1 "$purchase") == cancelled ]]
     python3 scripts/sub-shard-demand.py "http://$HTTP_ADDR" 9901 9902 "$users" > "$work/sub-shard-demand.tsv"
     voucher_id=9901
     wait_confirmed 40
@@ -186,5 +210,6 @@ for voucher, confirmed, remaining in [(1, 4, 36), (9901, 40, 0), (9902, 15, 25),
     assert all(row['confirmedOrders'] == row['redisBuyers'] and row['status'] == 'consistent'
                for row in audit.get('redisSubShards', [])), audit
 PY
-    printf 'PASS V3 partial initialization, idempotent create and cancel, expiry, slot migration, replica promotion, skew and inventory reconciliation\n'
+    [[ $("${mysql[@]}" -BN "$MYSQL_DATABASE" -e 'SELECT (SELECT COUNT(*) FROM seckill_dead_letters) + (SELECT COUNT(*) FROM seckill_reservation_anomalies)') == 0 ]]
+    printf 'PASS V3 partial initialization, idempotent creation and cancellation, expiry, Kafka replay, slot migration, replica promotion, skew and inventory reconciliation\n'
 }
