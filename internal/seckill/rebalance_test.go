@@ -3,6 +3,7 @@ package seckill
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -52,7 +53,7 @@ func TestRedisSubShardRebalance(t *testing.T) {
 		if err := db.Exec("DELETE r FROM seckill_order_resolutions r JOIN seckill_orders o ON o.id = r.order_id WHERE o.voucher_id = ?", activity.ID).Error; err != nil {
 			t.Error(err)
 		}
-		for _, table := range []string{"seckill_inventory_audits", "seckill_order_claims", "seckill_orders", transferTable, "seckill_stock_buckets"} {
+		for _, table := range []string{"seckill_inventory_audits", "seckill_order_claims", "seckill_orders", transferTable, "seckill_redis_transfers_archive", "seckill_stock_buckets"} {
 			if err := db.Exec("DELETE FROM "+table+" WHERE voucher_id = ?", activity.ID).Error; err != nil {
 				t.Error(err)
 			}
@@ -97,11 +98,21 @@ func TestRedisSubShardRebalance(t *testing.T) {
 		return result
 	}
 	var retry []uint64
+	hotAccepted := 0
 	for _, user := range users {
 		switch result := reserve(user); result[0] {
 		case "stock_rebalancing":
 			retry = append(retry, user)
 		case "accepted":
+			if activity.subShardIndex(user) == 0 {
+				hotAccepted++
+			}
+			if activity.subShardIndex(user) == 0 && hotAccepted == 8 {
+				key := activity.subShard(0).activity(activity.ID)
+				if value, err := cache.HGet(ctx, key, "rebalance_until").Int64(); err != nil || value <= time.Now().UnixMilli() {
+					t.Fatalf("low-water signal before sell-out: value=%d err=%v", value, err)
+				}
+			}
 		default:
 			t.Fatalf("unexpected response: %v", result)
 		}
@@ -131,6 +142,9 @@ func TestRedisSubShardRebalance(t *testing.T) {
 		})
 	}
 	workers.Wait()
+	if os.Getenv("HMDP_SECKILL_CLUSTER_TEST_FAILOVER") == "true" {
+		verifyInFlightQuotaFailover(t, ctx, service, activity, job.Source, job.Destination)
+	}
 	var jobCursor, activityCursor uint64
 	for round := 0; len(orders) < 40 && round < 32; round++ {
 		if err := service.pollStockTransfers(ctx, &jobCursor, &activityCursor); err != nil {
@@ -193,62 +207,25 @@ func TestRedisSubShardRebalance(t *testing.T) {
 	t.Logf("95/3/1/1: 15 initial confirmations, 40 after %d completed transfers, cancelled order repurchased", done)
 	if os.Getenv("HMDP_SECKILL_CLUSTER_TEST_FAILOVER") == "true" {
 		verifyQuotaFailover(t, ctx, service, activity, job.Source, users)
+		if _, err := service.planStockTransfer(ctx, activity); err != nil {
+			t.Fatal(err)
+		}
 	}
+	assertAudit(40)
+	verifyQuotaArchive(t, ctx, service, activity, job)
+	assertAudit(40)
 }
 
 func verifyQuotaFailover(t *testing.T, ctx context.Context, service *Service, activity Activity, index uint8, users []uint64) {
 	t.Helper()
 	cache := service.shardRedis
-	shard := activity.subShard(index)
-	key := shard.activity(activity.ID)
-	slot, err := cache.ClusterKeySlot(ctx, key).Result()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ranges, err := cache.ClusterSlots(ctx).Result()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var replica string
-	for _, item := range ranges {
-		if int(slot) >= item.Start && int(slot) <= item.End && len(item.Nodes) > 1 {
-			replica = item.Nodes[1].Addr
-			break
-		}
-	}
-	if replica == "" {
-		t.Fatal("slot has no replica for failover test")
-	}
+	key := activity.subShard(index).activity(activity.ID)
 	projection, err := service.readStockTransferProjection(ctx, activity)
 	if err != nil || projection.receipts[index] == 0 {
 		t.Fatalf("donor has no transfer receipt: %+v %v", projection, err)
 	}
 	marker := "transfer:" + strconv.FormatUint(projection.receipts[index], 10)
-	replicaClient := redis.NewClient(&redis.Options{Addr: replica})
-	defer replicaClient.Close()
-	if err := replicaClient.ClusterFailover(ctx).Err(); err != nil {
-		t.Fatal(err)
-	}
-	for {
-		owner, err := cache.ClusterSlots(ctx).Result()
-		if err != nil {
-			t.Fatal(err)
-		}
-		promoted := false
-		for _, item := range owner {
-			if int(slot) >= item.Start && int(slot) <= item.End && len(item.Nodes) > 0 && item.Nodes[0].Addr == replica {
-				promoted = true
-				break
-			}
-		}
-		if promoted {
-			cache.ReloadState(ctx)
-			break
-		}
-		if !wait(ctx, 50*time.Millisecond) {
-			t.Fatal(ctx.Err())
-		}
-	}
+	replica := promoteQuotaReplica(t, ctx, cache, key)
 	var user uint64
 	for _, id := range users {
 		if activity.subShardIndex(id) == index {
@@ -301,4 +278,175 @@ func verifyQuotaFailover(t *testing.T, ctx context.Context, service *Service, ac
 		t.Fatalf("verified donor did not resume: %v %v", result, err)
 	}
 	t.Logf("replica %s promoted, rolled-back donor stayed fenced, verified donor resumed", replica)
+}
+
+func promoteQuotaReplica(t *testing.T, ctx context.Context, cache *redis.ClusterClient, key string) string {
+	t.Helper()
+	slot, err := cache.ClusterKeySlot(ctx, key).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ranges, err := cache.ClusterSlots(ctx).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var replica string
+	for _, item := range ranges {
+		if int(slot) >= item.Start && int(slot) <= item.End && len(item.Nodes) > 1 {
+			replica = item.Nodes[1].Addr
+			break
+		}
+	}
+	if replica == "" {
+		t.Fatal("slot has no replica for failover test")
+	}
+	replicaClient := redis.NewClient(&redis.Options{Addr: replica})
+	defer replicaClient.Close()
+	if err := replicaClient.ClusterFailover(ctx).Err(); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		owner, err := cache.ClusterSlots(ctx).Result()
+		if err != nil {
+			t.Fatal(err)
+		}
+		promoted := false
+		for _, item := range owner {
+			if int(slot) >= item.Start && int(slot) <= item.End && len(item.Nodes) > 0 && item.Nodes[0].Addr == replica {
+				promoted = true
+				break
+			}
+		}
+		if promoted {
+			cache.ReloadState(ctx)
+			break
+		}
+		if !wait(ctx, 50*time.Millisecond) {
+			t.Fatal(ctx.Err())
+		}
+	}
+	return replica
+}
+
+func verifyInFlightQuotaFailover(t *testing.T, ctx context.Context, service *Service, activity Activity, source, destination uint8) {
+	t.Helper()
+	// Use one still-available donor. A completed transfer can drain its donor.
+	for i := range activity.RedisSubShards {
+		if i == source || i == destination {
+			continue
+		}
+		key := activity.subShard(i).activity(activity.ID)
+		stock, err := service.shardRedis.HGet(ctx, key, "stock").Int64()
+		if err == nil && stock > 2 {
+			source = i
+			break
+		}
+	}
+	cache := service.shardRedis
+	donor := activity.subShard(source).activity(activity.ID)
+	receiver := activity.subShard(destination).activity(activity.ID)
+	job := stockTransfer{VoucherID: activity.ID, Source: source, Destination: destination, Quantity: 1, State: transferPending}
+	if err := service.db.Table(transferTable).Create(&job).Error; err != nil {
+		t.Fatal(err)
+	}
+	marker := "transfer:" + strconv.FormatUint(job.ID, 10)
+	status, err := changeQuota.Run(ctx, cache, []string{donor, donor + ":buyers"}, strconv.FormatUint(job.ID, 10), -1).Text()
+	if err != nil || status != "applied" {
+		t.Fatalf("initial debit: %s %v", status, err)
+	}
+	if err := service.db.Table(transferTable).Where("id = ?", job.ID).UpdateColumn("state", transferDebited).Error; err != nil {
+		t.Fatal(err)
+	}
+	replica := promoteQuotaReplica(t, ctx, cache, donor)
+	if deleted := cache.HDel(ctx, donor, marker); deleted.Err() != nil || deleted.Val() != 1 {
+		t.Fatalf("remove committed receipt: %v", deleted.Err())
+	}
+	if result, err := service.ReconcileStockTransfers(ctx, activity.ID, true); !errors.Is(err, errTransferReview) || result.Status != "manual_review" {
+		t.Fatalf("missing debit must require review: %+v %v", result, err)
+	}
+	if seen := cache.HExists(ctx, receiver, marker); seen.Err() != nil || seen.Val() {
+		t.Fatalf("recipient was credited without verified debit: %v", seen.Err())
+	}
+	if err := cache.HSet(ctx, donor, marker, "applied").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := service.ReconcileStockTransfers(ctx, activity.ID, true); err != nil || result.Status != transferDone {
+		t.Fatalf("retry after restoring verified receipt: %+v %v", result, err)
+	}
+	t.Logf("in-flight debit survived coordinated promotion of %s and resumed after verifying its receipt", replica)
+
+	// A promotion with the destination credit already persisted but SQL still
+	// in the debited state must replay without granting a second unit.
+	job = stockTransfer{VoucherID: activity.ID, Source: source, Destination: destination, Quantity: 1, State: transferPending}
+	if err := service.db.Table(transferTable).Create(&job).Error; err != nil {
+		t.Fatal(err)
+	}
+	id := strconv.FormatUint(job.ID, 10)
+	for _, step := range []struct {
+		key      string
+		quantity int
+	}{{donor, -1}, {receiver, 1}} {
+		if result, err := changeQuota.Run(ctx, cache, []string{step.key, step.key + ":buyers"}, id, step.quantity).Text(); err != nil || result != "applied" {
+			t.Fatalf("write Redis stage without SQL acknowledgement: %s %v", result, err)
+		}
+	}
+	if err := service.db.Table(transferTable).Where("id = ?", job.ID).UpdateColumn("state", transferDebited).Error; err != nil {
+		t.Fatal(err)
+	}
+	before := cache.HGet(ctx, receiver, "stock").Val()
+	promoteQuotaReplica(t, ctx, cache, receiver)
+	if result, err := service.ReconcileStockTransfers(ctx, activity.ID, true); err != nil || result.Status != transferDone {
+		t.Fatalf("credit recovery: %+v %v", result, err)
+	}
+	if after := cache.HGet(ctx, receiver, "stock").Val(); after != before {
+		t.Fatalf("destination received duplicate credit: %s -> %s", before, after)
+	}
+}
+
+func verifyQuotaArchive(t *testing.T, ctx context.Context, service *Service, activity Activity, job stockTransfer) {
+	t.Helper()
+	db := service.db.WithContext(ctx)
+	if preview, err := service.ArchiveStockTransfers(ctx, activity.ID, false); err != nil || preview.Eligible != 0 {
+		t.Fatalf("live activity archive preview: %+v %v", preview, err)
+	}
+	aged := time.Now().UTC().Add(-8 * 24 * time.Hour).Truncate(time.Millisecond)
+	if err := db.Exec("UPDATE seckill_activities SET ends_at = ? WHERE id = ?", aged, activity.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	for index := range activity.RedisSubShards {
+		key := activity.subShard(index).activity(activity.ID)
+		if err := service.shardRedis.HSet(ctx, key, "ends_at", aged.UTC().Truncate(time.Millisecond).UnixMilli()).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Exec("UPDATE seckill_redis_transfers SET updated_at = ? WHERE voucher_id = ?", aged, activity.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	before, err := service.readStockTransferProjection(ctx, activity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := service.ArchiveStockTransfers(ctx, activity.ID, false)
+	if err != nil || preview.Eligible < 2 || preview.Archived != 0 {
+		t.Fatalf("archive dry run: %+v %v", preview, err)
+	}
+	archive, err := service.ArchiveStockTransfers(ctx, activity.ID, true)
+	if err != nil || archive.Archived != preview.Eligible {
+		t.Fatalf("archive: %+v %v", archive, err)
+	}
+	if err := service.applyStockTransfer(ctx, job); err != nil {
+		t.Fatalf("stale job replay after archive: %v", err)
+	}
+	after, err := service.readStockTransferProjection(ctx, activity)
+	if err != nil || before != after {
+		t.Fatalf("archive changed projection: %+v -> %+v (%v)", before, after, err)
+	}
+	key := activity.subShard(job.Destination).activity(activity.ID)
+	result, err := changeQuota.Run(ctx, service.shardRedis, []string{key, key + ":buyers"}, strconv.FormatUint(job.ID, 10), 1).Text()
+	if err != nil || result != "archived" {
+		t.Fatalf("Redis must reject a stale archived marker: %s %v", result, err)
+	}
+	if repeat, err := service.ArchiveStockTransfers(ctx, activity.ID, true); err != nil || repeat.Archived != 0 {
+		t.Fatalf("archive replay: %+v %v", repeat, err)
+	}
 }

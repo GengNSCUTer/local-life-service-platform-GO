@@ -65,6 +65,25 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		result, err := app.RepairSeckill(ctx, cfg, logger, *id, *apply)
 		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(result))
 	}
+	if args[0] == "reconcile-seckill-transfers" || args[0] == "archive-seckill-transfers" {
+		flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+		id := flags.Uint64("voucher-id", 0, "positive activity ID")
+		apply := flags.Bool("apply", false, "run the transfer operation")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *id == 0 || flags.NArg() != 0 {
+			return errors.New("provide a positive voucher ID")
+		}
+		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		if args[0] == "reconcile-seckill-transfers" {
+			result, err := app.ReconcileSeckillTransfers(ctx, cfg, logger, *id, *apply)
+			return errors.Join(err, json.NewEncoder(os.Stdout).Encode(result))
+		}
+		result, err := app.ArchiveSeckillTransfers(ctx, cfg, logger, *id, *apply)
+		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(result))
+	}
 	if args[0] != "prepare-seckill" {
 		return fmt.Errorf("unknown command %q", args[0])
 	}

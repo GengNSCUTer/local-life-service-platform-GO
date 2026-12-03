@@ -163,3 +163,21 @@ func RepairSeckill(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	defer func() { repairErr = errors.Join(repairErr, deps.close()) }()
 	return deps.seckillService(cfg, logger).RepairCompensation(ctx, id, apply)
 }
+
+func ReconcileSeckillTransfers(ctx context.Context, cfg config.Config, logger *slog.Logger, id uint64, apply bool) (_ seckill.StockTransferReconciliation, runErr error) {
+	deps, err := openClients(cfg, false)
+	if err != nil {
+		return seckill.StockTransferReconciliation{}, err
+	}
+	defer func() { runErr = errors.Join(runErr, deps.close()) }()
+	return deps.seckillService(cfg, logger).ReconcileStockTransfers(ctx, id, apply)
+}
+
+func ArchiveSeckillTransfers(ctx context.Context, cfg config.Config, logger *slog.Logger, id uint64, apply bool) (_ seckill.StockTransferArchive, runErr error) {
+	deps, err := openClients(cfg, false)
+	if err != nil {
+		return seckill.StockTransferArchive{}, err
+	}
+	defer func() { runErr = errors.Join(runErr, deps.close()) }()
+	return deps.seckillService(cfg, logger).ArchiveStockTransfers(ctx, id, apply)
+}

@@ -60,7 +60,19 @@ if ARGV[5] then redis.call('HSET', KEYS[1], 'quota_fence', (quota_epoch())) end
 return 1
 `)
 
-var reserveStock = redis.NewScript(redisQuotaFenceLua + `
+const redisRebalanceDemandLua = `
+local function rebalance_watermark(quota)
+    return math.min(8192, math.max(1, math.floor(quota / 4)))
+end
+local function request_rebalance(key, now)
+    local requested = tonumber(redis.call('HGET', key, 'rebalance_until')) or 0
+    if requested < now + 1250 then
+        redis.call('HSET', key, 'rebalance_until', now + 2500)
+    end
+end
+`
+
+var reserveStock = redis.NewScript(redisQuotaFenceLua + redisRebalanceDemandLua + `
 if ARGV[8] and redis.call('HGET', KEYS[1], 'quota_fence') ~= quota_epoch() then
     return {'stock_fenced', ''}
 end
@@ -68,7 +80,7 @@ local previous = redis.call('HGET', KEYS[2], ARGV[1])
 if previous then
     return {'duplicate', previous}
 end
-local activity = redis.call('HMGET', KEYS[1], 'stock', 'starts_at', 'ends_at')
+local activity = redis.call('HMGET', KEYS[1], 'stock', 'starts_at', 'ends_at', 'quota')
 if not activity[1] then
     return {'missing', ''}
 end
@@ -79,10 +91,7 @@ if now < tonumber(activity[2]) or now >= tonumber(activity[3]) then
 end
 if tonumber(activity[1]) <= 0 then
     if ARGV[8] and (tonumber(redis.call('HGET', KEYS[1], 'sold_out_until')) or 0) <= now then
-        local requested = tonumber(redis.call('HGET', KEYS[1], 'rebalance_until')) or 0
-        if requested < now + 5000 then
-            redis.call('HSET', KEYS[1], 'rebalance_until', now + 10000)
-        end
+        request_rebalance(KEYS[1], now)
         return {'stock_rebalancing', ''}
     end
     return {'sold_out', ''}
@@ -106,6 +115,13 @@ end
 local payload = string.sub(ARGV[3], 1, -2) .. ',"accepted_at_ms":' .. string.format('%.0f', now) .. '}'
 if redis.call('EXISTS', KEYS[3]) == 1 then
     return redis.error_reply('order ID collision')
+end
+if ARGV[8] then
+    local quota = tonumber(activity[4])
+    if not quota then return redis.error_reply('Redis activity quota is invalid') end
+    if tonumber(activity[1]) - 1 <= rebalance_watermark(quota) then
+        request_rebalance(KEYS[1], now)
+    end
 end
 redis.call('HINCRBY', KEYS[1], 'stock', -1)
 redis.call('HSET', KEYS[2], ARGV[1], ARGV[2])

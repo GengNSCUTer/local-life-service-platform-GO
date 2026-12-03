@@ -2,12 +2,15 @@ package seckill
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strconv"
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const transferTable = "seckill_redis_transfers"
@@ -19,13 +22,13 @@ const (
 	transferSkipped = "skipped"
 )
 
-var readRebalanceStock = redis.NewScript(redisQuotaFenceLua + `
-local stock = redis.call('HMGET', KEYS[1], 'stock', 'rebalance_until', 'quota_fence')
-if not stock[1] then return {-1, 0} end
-if stock[3] ~= quota_epoch() then return {-1, 1} end
+var readRebalanceStock = redis.NewScript(redisQuotaFenceLua + redisRebalanceDemandLua + `
+local stock = redis.call('HMGET', KEYS[1], 'stock', 'rebalance_until', 'quota_fence', 'quota')
+if not stock[1] then return {-1, 0, 0} end
+if stock[3] ~= quota_epoch() then return {-1, 1, 0} end
 local t = redis.call('TIME')
 local now = t[1] * 1000 + math.floor(t[2] / 1000)
-return {tonumber(stock[1]), (tonumber(stock[2]) or 0) > now and 1 or 0}
+return {tonumber(stock[1]), (tonumber(stock[2]) or 0) > now and 1 or 0, rebalance_watermark(tonumber(stock[4]))}
 `)
 
 var markRebalanceSoldOut = redis.NewScript(`
@@ -38,12 +41,13 @@ return 1
 
 // Transfer IDs stay strings so Lua preserves all 64 bits. Each slot commits its
 // marker and stock change in the same Redis command.
-var changeQuota = redis.NewScript(redisQuotaFenceLua + `
+var changeQuota = redis.NewScript(redisQuotaFenceLua + redisTransferIDLua + `
 local key = KEYS[1]
 local marker = 'transfer:' .. ARGV[1]
-local fields = redis.call('HMGET', key, 'stock', 'quota', 'quota_fence', marker, 'rebalance_until')
+local fields = redis.call('HMGET', key, 'stock', 'quota', 'quota_fence', marker, 'rebalance_until', 'transfer_floor')
 if fields[3] ~= quota_epoch() then return 'fenced' end
 if fields[4] then return fields[4] end
+if fields[6] and id_at_most(ARGV[1], fields[6]) then return 'archived' end
 local stock = tonumber(fields[1])
 local quota = tonumber(fields[2])
 local quantity = tonumber(ARGV[2])
@@ -59,7 +63,7 @@ if quantity < 0 then
     end
 end
 redis.call('HSET', key, 'stock', stock + quantity, 'quota', quota + quantity, marker, 'applied')
-if quantity > 0 then redis.call('HDEL', key, 'rebalance_until', 'sold_out_until') end
+if quantity > 0 then redis.call('HDEL', key, 'sold_out_until') end
 return 'applied'
 `)
 
@@ -146,6 +150,7 @@ func (s *Service) pollStockTransfers(ctx context.Context, jobCursor, activityCur
 func (s *Service) planStockTransfer(ctx context.Context, activity Activity) (stockTransfer, error) {
 	var source, destination, available int64 = -1, -1, 0
 	var fenced, soldOut []uint8
+	var destinationStock int64
 	allEmpty := true
 	for index := range activity.RedisSubShards {
 		key := activity.subShard(index).activity(activity.ID)
@@ -153,7 +158,7 @@ func (s *Service) planStockTransfer(ctx context.Context, activity Activity) (sto
 		if err != nil {
 			return stockTransfer{}, err
 		}
-		if len(fields) != 2 {
+		if len(fields) != 3 {
 			return stockTransfer{}, errors.New("unexpected Redis transfer stock snapshot")
 		}
 		stock, requested := fields[0], fields[1] == 1
@@ -163,9 +168,9 @@ func (s *Service) planStockTransfer(ctx context.Context, activity Activity) (sto
 		allEmpty = allEmpty && stock == 0
 		if stock == 0 && requested {
 			soldOut = append(soldOut, index)
-			if destination < 0 {
-				destination = int64(index)
-			}
+		}
+		if stock >= 0 && stock <= fields[2] && requested && (destination < 0 || stock < destinationStock) {
+			destination, destinationStock = int64(index), stock
 		}
 		if stock > available && !requested {
 			source, available = int64(index), stock
@@ -181,8 +186,14 @@ func (s *Service) planStockTransfer(ctx context.Context, activity Activity) (sto
 		return stockTransfer{}, nil
 	}
 	quantity := available
-	if available > 16 {
-		quantity = min(available/2, 1024)
+	if available > 512 {
+		quantity = min(available/2, 8192)
+	}
+	if destinationStock > 0 {
+		if available <= 1 {
+			return stockTransfer{}, nil
+		}
+		quantity = min(quantity, available/2)
 	}
 	job := stockTransfer{VoucherID: activity.ID, Source: uint8(source), Destination: uint8(destination),
 		Quantity: uint32(quantity), State: transferPending}
@@ -195,7 +206,7 @@ func (s *Service) planStockTransfer(ctx context.Context, activity Activity) (sto
 
 func (s *Service) runStockTransfer(ctx context.Context, job stockTransfer) {
 	started := time.Now()
-	operation, cancel := context.WithTimeout(ctx, time.Second)
+	operation, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	err := s.applyStockTransfer(operation, job)
 	s.observe(started, "redis_stock_transfer", operationOutcome(err))
@@ -205,40 +216,91 @@ func (s *Service) runStockTransfer(ctx context.Context, job stockTransfer) {
 }
 
 func (s *Service) applyStockTransfer(ctx context.Context, job stockTransfer) error {
+	for range 2 {
+		nextStage := false
+		err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var current stockTransfer
+			err := tx.Table(transferTable).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&current, "id = ?", job.ID).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil // A terminal transfer may have been archived.
+			}
+			if err != nil || current.State == transferDone || current.State == transferSkipped {
+				return err
+			}
+			state, err := s.applyStockTransferStage(ctx, tx, current)
+			if err != nil {
+				return err
+			}
+			nextStage = state == transferDebited
+			return tx.Table(transferTable).Where("id = ?", current.ID).UpdateColumn("state", state).Error
+		}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+		if err != nil || !nextStage {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) applyStockTransferStage(ctx context.Context, tx *gorm.DB, job stockTransfer) (string, error) {
 	activity := Activity{ID: job.VoucherID}
 	apply := func(index uint8, quantity int64) (string, error) {
 		key := activity.subShard(index).activity(activity.ID)
 		return changeQuota.Run(ctx, s.shardRedis, []string{key, key + ":buyers"}, strconv.FormatUint(job.ID, 10), quantity).Text()
 	}
-	advance := func(from, to string) error {
-		return s.db.WithContext(ctx).Table(transferTable).Where("id = ? AND state = ?", job.ID, from).UpdateColumn("state", to).Error
-	}
 	if job.State == transferPending {
 		outcome, err := apply(job.Source, -int64(job.Quantity))
+		if err == nil && outcome == "fenced" {
+			err = s.recoverTransferShard(ctx, tx, job, job.Source)
+			if err == nil {
+				outcome, err = apply(job.Source, -int64(job.Quantity))
+			}
+		}
 		if err != nil {
-			return err
+			return "", err
 		}
 		switch outcome {
 		case "skipped":
-			return advance(transferPending, transferSkipped)
+			return transferSkipped, nil
 		case "applied":
-			if err := advance(transferPending, transferDebited); err != nil {
-				return err
-			}
+			return transferDebited, nil
 		default:
-			return fmt.Errorf("source quota transfer %s", outcome)
+			return "", fmt.Errorf("source quota transfer %s", outcome)
 		}
-	} else if job.State != transferDebited {
-		return errors.New("Redis stock transfer is not active")
+	}
+
+	// Recheck the debit on the current primary even when SQL was committed on
+	// a previous attempt. A rolled-back debit must never fund a destination.
+	source := activity.subShard(job.Source).activity(activity.ID)
+	status, err := inspectTransferReceipt.Run(ctx, s.shardRedis, []string{source}, strconv.FormatUint(job.ID, 10)).Text()
+	if err != nil {
+		return "", err
+	}
+	if status == "fenced" {
+		if err := s.recoverTransferShard(ctx, tx, job, job.Source); err != nil {
+			return "", err
+		}
+		status, err = inspectTransferReceipt.Run(ctx, s.shardRedis, []string{source}, strconv.FormatUint(job.ID, 10)).Text()
+		if err != nil {
+			return "", err
+		}
+	}
+	if status != "applied" {
+		return "", fmt.Errorf("%w: source debit receipt is %s", errTransferReview, status)
 	}
 	outcome, err := apply(job.Destination, int64(job.Quantity))
+	if err == nil && outcome == "fenced" {
+		err = s.recoverTransferShard(ctx, tx, job, job.Destination)
+		if err == nil {
+			outcome, err = apply(job.Destination, int64(job.Quantity))
+		}
+	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	if outcome != "applied" {
-		return fmt.Errorf("destination quota transfer %s", outcome)
+		return "", fmt.Errorf("destination quota transfer %s", outcome)
 	}
-	return advance(transferDebited, transferDone)
+	return transferDone, nil
 }
 
 type stockTransferProjection struct {
@@ -249,17 +311,22 @@ type stockTransferProjection struct {
 }
 
 func (s *Service) readStockTransferProjection(ctx context.Context, activity Activity) (stockTransferProjection, error) {
+	return readStockTransferProjection(ctx, s.db, activity)
+}
+
+func readStockTransferProjection(ctx context.Context, db *gorm.DB, activity Activity) (stockTransferProjection, error) {
 	var rows []struct {
 		Source, Destination                       uint8
 		LastID, SourceReceipt, DestinationReceipt uint64
 		InFlight, Net                             int64
 	}
-	err := s.db.WithContext(ctx).Table(transferTable).
-		Select(`source, destination, MAX(id) AS last_id,
+	err := db.WithContext(ctx).Raw(`SELECT source, destination, MAX(id) AS last_id,
 			MAX(IF(state IN ('done', 'skipped'), id, 0)) AS source_receipt,
 			MAX(IF(state = 'done', id, 0)) AS destination_receipt,
-			SUM(state IN ('pending', 'debited')) AS in_flight, SUM(IF(state = 'done', quantity, 0)) AS net`).
-		Where("voucher_id = ?", activity.ID).Group("source, destination").Scan(&rows).Error
+			SUM(state IN ('pending', 'debited')) AS in_flight, SUM(IF(state = 'done', quantity, 0)) AS net
+		FROM (SELECT id, source, destination, state, quantity FROM seckill_redis_transfers WHERE voucher_id = ?
+			UNION ALL SELECT id, source, destination, state, quantity FROM seckill_redis_transfers_archive WHERE voucher_id = ?) entries
+		GROUP BY source, destination`, activity.ID, activity.ID).Scan(&rows).Error
 	var result stockTransferProjection
 	if err != nil {
 		return result, err

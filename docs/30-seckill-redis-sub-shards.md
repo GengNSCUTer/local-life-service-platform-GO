@@ -95,3 +95,34 @@ HMDP_SECKILL_CLUSTER_TEST_ADDRS=127.0.0.1:7000,127.0.0.1:7001,127.0.0.1:7002 \
 HMDP_SECKILL_CLUSTER_TEST_FAILOVER=true \
   go test ./internal/seckill -run '^TestRedisSubShardRebalance$' -v
 ```
+
+## 低水位补货与十万笔端到端验证
+
+预占成功后，余量低于或等于当前配额的四分之一时，Lua 记录短时补货需求。低水位最少为 1 张，最多为 8,192 张。Worker 从近期没有补货需求的片调拨。目标片仍有库存时，供给片至少保留一半余量。目标片已经空仓，且供给片余量不超过 512 张时，可一次调完。大额调拨每批最多 8,192 张。
+
+2026 年 12 月 3 日在隔离的本机 Redis 7.2 三主三副本、MySQL 8.4.10、Kafka 4.3.1 上，给每张券配置 100,000 张库存和 32 个 MySQL 桶。100,000 个不同用户按 `95 / 3 / 1 / 1` 固定路由，先按 2,000 请求/秒提交 20 秒，再按 4,000 请求/秒提交 15 秒。503 按 `Retry-After` 加少量抖动重试。每组各运行一次。
+
+| 指标 | 售罄后调拨 | 低水位调拨 |
+| --- | ---: | ---: |
+| 首轮 HTTP 503 | 15,047 | 2,314 |
+| 累计 HTTP 503 | 21,730 | 10,338 |
+| 首轮 HTTP P99 | 47.64 ms | 25.33 ms |
+| 客户端完成 | 67.06 秒 | 51.41 秒 |
+| 采样到全部确认 | 第 69 秒 | 第 53 秒 |
+| 完成调拨数 | 88 | 21 |
+| 最终确认 | 100,000 | 100,000 |
+
+两组均逐笔比对 HTTP 受理与 MySQL 确认的订单 ID、券 ID 和用户 ID，Redis 余量、MySQL 余量与最终采样 Kafka lag 均为零。低水位策略的峰值采样 Kafka lag 为 42，基线为 62。Kafka 指标按 10 秒刷新，短时峰值可能高于表中采样。部分请求仍在尾部等待调拨。压测脚本在无会话时可先用 `--seed` 输出 RESP，再用 `--port`、`--voucher` 和 `--accepted-ids` 指定隔离环境。HTTP 模式依赖 `aiohttp`。
+
+### 切主恢复和归档
+
+升级先应用迁移 `020_seckill_transfer_archive.sql`，再同步更新 API 和 Worker。MySQL 调拨行锁串行化同一任务的各阶段。新的 Worker 发送调入指令前，从当前调出片主节点核验扣减凭证。切主时根据复制链路、已结算配额、调拨凭证和确认订单数量检查在途阶段。凭证完整的调拨可自动续跑。流水已记为扣减、Redis 却找不到扣减凭证时继续暂停。此时用审计结果与独立的 Redis 持久化副本核对，确认原扣减及其他预占均已恢复后，再用 `--apply` 重试。Redis 异步复制仍可能丢失已回应的写入。
+
+```bash
+./api reconcile-seckill-transfers -voucher-id 550032
+./api reconcile-seckill-transfers -voucher-id 550032 -apply
+./api archive-seckill-transfers -voucher-id 550032
+./api archive-seckill-transfers -voucher-id 550032 -apply
+```
+
+归档命令默认预览。活动结束且终态流水超过 7 天、同时无在途调拨时，每次最多移走 256 条，原始记录保留在 MySQL 归档表，审计读取热表和归档表。Redis 每片保留最近一条核验凭证并记录清理到的流水 ID。旧任务重放时先检查 MySQL 的当前状态，已清理 ID 也会被 Redis 拒绝。隔离演练覆盖了在途扣减与在途入账时的协调切主、缺失凭证时暂停、归档后重复执行和库存对账。
