@@ -1,7 +1,7 @@
 # Sourced only by the local order fixture.
 run_sub_shard_scenarios() {
-    local starts ends payload rc primary replica primary_id replica_id slot target target_id old_id key redis_port=$((port+8))
-    local initial rejected pending purchase replay expired replacement legacy begin near_end
+    local starts ends payload rc primary replica primary_id replica_id slot target target_id key redis_port=$((port+8))
+    local pending purchase replay expired replacement legacy
     local -a redis_local=("$redis_bin/redis-cli" --raw -e)
     local -a cluster=("${redis_local[@]}" -c -p "$redis_port")
     [[ ${ORDER_TEST_REDIS_SUB_SHARDS:-0} == 4 && "$cluster_replicas" == 1 ]]
@@ -35,6 +35,7 @@ run_sub_shard_scenarios() {
     "$work/api" prepare-seckill -voucher-id 9901 -stock 40 -redis-sub-shards 4 -starts-at "$starts" -ends-at "$ends"
     "$work/api" prepare-seckill -voucher-id 9902 -stock 40 -redis-sub-shards 4 -starts-at "$starts" -ends-at "$ends"
     "$work/api" prepare-seckill -voucher-id 9903 -stock 10 -starts-at "$starts" -ends-at "$ends"
+    "$work/api" prepare-seckill -voucher-id 9904 -stock 40 -redis-sub-shards 4 -starts-at "$starts" -ends-at "$ends"
     while (( $(date +%s) < $(date -d "$starts" +%s) )); do sleep .2; done
     local voucher_id=1
     stop "$worker_pid"; worker_pid=
@@ -84,6 +85,39 @@ run_sub_shard_scenarios() {
     legacy=$(submit "$HTTP_ADDR" 1)
     wait_confirmed 1
     [[ "$legacy" =~ ^V2- && $(status 1 "$legacy") == confirmed ]]
+    voucher_id=9904
+    local lock_name="sub-shard-confirm-$port" race_id lock_pid index_wait lease
+    "${mysql[@]}" -BN "$MYSQL_DATABASE" -e "START TRANSACTION;
+        SELECT bucket FROM seckill_stock_buckets WHERE voucher_id=9904 FOR UPDATE;
+        SELECT GET_LOCK('$lock_name',1); DO SLEEP(8); COMMIT" > "$work/sub-shard-confirm-lock.tsv" &
+    lock_pid=$!
+    for attempt in {1..40}; do
+        if [[ $("${mysql[@]}" -BN -e "SELECT IS_FREE_LOCK('$lock_name')") == 0 ]]; then break; fi
+        sleep .1
+    done
+    [[ $("${mysql[@]}" -BN -e "SELECT IS_FREE_LOCK('$lock_name')") == 0 ]]
+    race_id=$(submit "$HTTP_ADDR" 5)
+    for attempt in {1..40}; do
+        index_wait=$("${mysql[@]}" -BN -e "SELECT COUNT(*) FROM performance_schema.data_lock_waits w
+            JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID
+            WHERE l.OBJECT_SCHEMA='$MYSQL_DATABASE' AND l.OBJECT_NAME='seckill_stock_buckets'")
+        if (( index_wait > 0 )); then break; fi
+        sleep .1
+    done
+    (( index_wait > 0 ))
+    key="seckill:{orders:v3:${race_id:3:2}}:"
+    "${cluster[@]}" ZADD "${key}timeouts" 1 "$race_id" >/dev/null
+    for attempt in {1..40}; do
+        lease=$("${cluster[@]}" ZSCORE "${key}timeouts" "$race_id")
+        if [[ "$lease" =~ ^[0-9]+$ ]] && (( lease > 1 )); then break; fi
+        sleep .1
+    done
+    [[ "$lease" =~ ^[0-9]+$ ]] && (( lease > 1 ))
+    [[ $("${mysql[@]}" -BN -e "SELECT IS_FREE_LOCK('$lock_name')") == 0 ]]
+    wait "$lock_pid"
+    wait_confirmed 1
+    [[ $(status 5 "$race_id") == confirmed ]]
+    printf '%s\t%s\t%s\n' "$race_id" "$lease" confirmed > "$work/sub-shard-expiry-race.tsv"
     # Migrate the original route with live buyer keys and existing confirmed orders.
     key="seckill:{orders:v3:${replay:3:2}}:"
     slot=$("${cluster[@]}" CLUSTER KEYSLOT "${key}activity:1")
@@ -138,14 +172,14 @@ run_sub_shard_scenarios() {
     voucher_id=9902
     wait_confirmed 15
     wait_empty 25
-    for voucher_id in 1 9901 9902 9903; do
+    for voucher_id in 1 9901 9902 9903 9904; do
         "$work/api" audit-seckill -voucher-id "$voucher_id" > "$work/sub-shard-audit-$voucher_id.json"
     done
     python3 - "$work" <<'PY'
 import json, sys
 from pathlib import Path
 work = Path(sys.argv[1])
-for voucher, confirmed, remaining in [(1, 4, 36), (9901, 40, 0), (9902, 15, 25), (9903, 1, 9)]:
+for voucher, confirmed, remaining in [(1, 4, 36), (9901, 40, 0), (9902, 15, 25), (9903, 1, 9), (9904, 1, 39)]:
     audit = json.loads((work / f"sub-shard-audit-{voucher}.json").read_text())
     assert audit['status'] == 'consistent' and audit['confirmedOrders'] == audit['mysqlClaims'] == confirmed, audit
     assert audit['redisRemaining'] == audit['mysqlRemaining'] == remaining, audit
