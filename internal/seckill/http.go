@@ -141,7 +141,7 @@ func (s *Service) reserve(ctx context.Context, voucherID, userID uint64) (_ []st
 			return result, err
 		}
 	}
-	if s.db == nil || s.shardRedis == nil {
+	if s.db == nil {
 		return []string{"missing", ""}, nil
 	}
 	activity, err := s.orderInventoryLayout(ctx, voucherID)
@@ -155,6 +155,9 @@ func (s *Service) reserve(ctx context.Context, voucherID, userID uint64) (_ []st
 }
 
 func (s *Service) reserveSubShard(ctx context.Context, activity Activity, userID uint64) ([]string, error) {
+	if s.shardRedis == nil {
+		return nil, errRedisSubShardUnavailable
+	}
 	if !activity.RedisReady {
 		return []string{"missing", ""}, nil
 	}
