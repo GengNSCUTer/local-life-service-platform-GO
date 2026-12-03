@@ -111,7 +111,7 @@ func openClients(cfg config.Config, withKafka bool) (*clients, error) {
 func (c *clients) seckillService(cfg config.Config, logger *slog.Logger) *seckill.Service {
 	return seckill.New(c.mysql, c.redis, logger, cfg.SeckillPendingTimeout,
 		seckill.Admission{OutboxLimit: cfg.SeckillOutboxLimit, PendingLimit: cfg.SeckillPendingLimit, MaxPendingAge: cfg.SeckillMaxPendingAge},
-		seckill.Layout{Sharded: cfg.SeckillRedisSharded, StockBuckets: cfg.SeckillStockBuckets, Cluster: c.seckillRedis, SubShardsEnabled: cfg.SeckillRedisSubShardsEnabled})
+		seckill.Layout{Sharded: cfg.SeckillRedisSharded, StockBuckets: cfg.SeckillStockBuckets, Cluster: c.seckillRedis, SubShardsEnabled: cfg.SeckillRedisSubShards})
 }
 
 func (c *clients) close() error {

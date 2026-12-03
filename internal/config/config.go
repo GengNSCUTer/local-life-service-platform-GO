@@ -10,57 +10,57 @@ import (
 )
 
 type Config struct {
-	HTTPAddr                     string
-	HTTPIdleTimeout              time.Duration
-	WorkerHealthAddr             string
-	ObservabilityAddr            string
-	PprofEnabled                 bool
-	InventoryAuditInterval       time.Duration
-	SeckillOutboxLimit           int
-	SeckillPendingLimit          int
-	SeckillMaxPendingAge         time.Duration
-	SeckillRedisSharded          bool
-	SeckillRedisSubShardsEnabled bool
-	SeckillRedisCluster          []string
-	SeckillStockBuckets          int
-	AuthDevLogCodes              bool
-	ShopAdminUserID              uint64
-	VoucherAdminUserID           uint64
-	MediaEndpoint                string
-	MediaAccessKey               string
-	MediaSecretKey               string
-	MediaBucket                  string
-	MediaPublicURL               string
-	SocialPullMinFollowers       int
-	SocialCounterBuckets         bool
-	SocialDetailCache            bool
-	SocialBoundedFeed            bool
-	SocialWriteLimit             int
-	SocialFanoutWorkers          int
-	MediaUploadLimit             int
-	TraceEndpoint                string
-	TraceSampleRatio             float64
-	AuthCodeIPLimit              int
-	SeckillUserLimit             int
-	ShopBreakerEnabled           bool
-	MySQLAddr                    string
-	MySQLUser                    string
-	MySQLPassword                string
-	MySQLDatabase                string
-	MySQLMaxOpenConns            int
-	RedisAddr                    string
-	RedisPassword                string
-	RedisSentinels               []string
-	RedisSentinelPassword        string
-	RedisMasterName              string
-	KafkaBrokers                 []string
-	KafkaRelayWorkers            int
-	KafkaRelayBatch              int
-	KafkaConsumerWorkers         int
-	KafkaOrderCommitBatch        int
-	KafkaOrderConcurrency        int
-	KafkaOrderMySQLBatch         bool
-	SeckillPendingTimeout        time.Duration
+	HTTPAddr               string
+	HTTPIdleTimeout        time.Duration
+	WorkerHealthAddr       string
+	ObservabilityAddr      string
+	PprofEnabled           bool
+	InventoryAuditInterval time.Duration
+	SeckillOutboxLimit     int
+	SeckillPendingLimit    int
+	SeckillMaxPendingAge   time.Duration
+	SeckillRedisSharded    bool
+	SeckillRedisSubShards  bool
+	SeckillRedisCluster    []string
+	SeckillStockBuckets    int
+	AuthDevLogCodes        bool
+	ShopAdminUserID        uint64
+	VoucherAdminUserID     uint64
+	MediaEndpoint          string
+	MediaAccessKey         string
+	MediaSecretKey         string
+	MediaBucket            string
+	MediaPublicURL         string
+	SocialPullMinFollowers int
+	SocialCounterBuckets   bool
+	SocialDetailCache      bool
+	SocialBoundedFeed      bool
+	SocialWriteLimit       int
+	SocialFanoutWorkers    int
+	MediaUploadLimit       int
+	TraceEndpoint          string
+	TraceSampleRatio       float64
+	AuthCodeIPLimit        int
+	SeckillUserLimit       int
+	ShopBreakerEnabled     bool
+	MySQLAddr              string
+	MySQLUser              string
+	MySQLPassword          string
+	MySQLDatabase          string
+	MySQLMaxOpenConns      int
+	RedisAddr              string
+	RedisPassword          string
+	RedisSentinels         []string
+	RedisSentinelPassword  string
+	RedisMasterName        string
+	KafkaBrokers           []string
+	KafkaRelayWorkers      int
+	KafkaRelayBatch        int
+	KafkaConsumerWorkers   int
+	KafkaOrderCommitBatch  int
+	KafkaOrderConcurrency  int
+	KafkaOrderMySQLBatch   bool
+	SeckillPendingTimeout  time.Duration
 
 	SocialNotificationRedisAddr     string
 	SocialNotificationRedisPassword string
@@ -108,57 +108,57 @@ func Load() Config {
 	socialCache, _ := strconv.ParseBool(env("SOCIAL_DETAIL_CACHE", "true"))
 	socialFeed, _ := strconv.ParseBool(env("SOCIAL_BOUNDED_FEED", "false"))
 	return Config{
-		HTTPAddr:                     env("HTTP_ADDR", "127.0.0.1:8080"),
-		HTTPIdleTimeout:              durationEnv("HTTP_IDLE_TIMEOUT", time.Minute),
-		WorkerHealthAddr:             env("WORKER_HEALTH_ADDR", "127.0.0.1:8081"),
-		ObservabilityAddr:            env("OBSERVABILITY_ADDR", ""),
-		PprofEnabled:                 pprofEnabled,
-		InventoryAuditInterval:       durationEnv("SECKILL_AUDIT_INTERVAL", time.Minute),
-		SeckillOutboxLimit:           positiveIntEnv("SECKILL_OUTBOX_LIMIT", 0),
-		SeckillPendingLimit:          positiveIntEnv("SECKILL_PENDING_LIMIT", 0),
-		SeckillMaxPendingAge:         durationEnv("SECKILL_MAX_PENDING_AGE", 0),
-		SeckillRedisSharded:          seckillSharded,
-		SeckillRedisSubShardsEnabled: seckillSubShardsEnabled,
-		SeckillRedisCluster:          seckillCluster,
-		SeckillStockBuckets:          positiveIntEnv("SECKILL_STOCK_BUCKETS", 1),
-		AuthDevLogCodes:              authDevLogCodes,
-		ShopAdminUserID:              shopAdminUserID,
-		VoucherAdminUserID:           voucherAdminUserID,
-		MediaEndpoint:                env("MEDIA_S3_ENDPOINT", ""),
-		MediaAccessKey:               env("MEDIA_S3_ACCESS_KEY", ""),
-		MediaSecretKey:               env("MEDIA_S3_SECRET_KEY", ""),
-		MediaBucket:                  env("MEDIA_S3_BUCKET", ""),
-		MediaPublicURL:               env("MEDIA_PUBLIC_URL", ""),
-		SocialPullMinFollowers:       nonNegativeIntEnv("SOCIAL_PULL_MIN_FOLLOWERS", 10000),
-		SocialCounterBuckets:         socialBuckets,
-		SocialDetailCache:            socialCache,
-		SocialBoundedFeed:            socialFeed,
-		SocialWriteLimit:             nonNegativeIntEnv("SOCIAL_WRITE_CONCURRENCY", 12),
-		SocialFanoutWorkers:          min(positiveIntEnv("SOCIAL_FANOUT_WORKERS", 2), 8),
-		MediaUploadLimit:             positiveIntEnv("MEDIA_UPLOAD_CONCURRENCY", 2),
-		TraceEndpoint:                env("TRACE_OTLP_ENDPOINT", ""),
-		TraceSampleRatio:             traceRatio,
-		AuthCodeIPLimit:              nonNegativeIntEnv("AUTH_CODE_IP_LIMIT", 20),
-		SeckillUserLimit:             nonNegativeIntEnv("SECKILL_USER_LIMIT", 0),
-		ShopBreakerEnabled:           shopBreaker,
-		MySQLAddr:                    env("MYSQL_ADDR", localAddr("MYSQL_PORT", "23306")),
-		MySQLUser:                    env("MYSQL_USER", "hmdp"),
-		MySQLPassword:                env("MYSQL_PASSWORD", "hmdp_dev_mysql"),
-		MySQLDatabase:                env("MYSQL_DATABASE", "hmdp"),
-		MySQLMaxOpenConns:            positiveIntEnv("MYSQL_MAX_OPEN_CONNS", 20),
-		RedisAddr:                    env("REDIS_ADDR", localAddr("REDIS_PORT", "26379")),
-		RedisPassword:                env("REDIS_PASSWORD", "hmdp_dev_redis"),
-		RedisSentinels:               sentinels,
-		RedisSentinelPassword:        env("REDIS_SENTINEL_PASSWORD", ""),
-		RedisMasterName:              env("REDIS_MASTER_NAME", "hmdp-master"),
-		KafkaBrokers:                 brokers,
-		KafkaRelayWorkers:            positiveIntEnv("KAFKA_RELAY_WORKERS", 4),
-		KafkaRelayBatch:              min(positiveIntEnv("KAFKA_RELAY_BATCH", 1), 64),
-		KafkaConsumerWorkers:         positiveIntEnv("KAFKA_CONSUMER_WORKERS", 3),
-		KafkaOrderCommitBatch:        min(positiveIntEnv("KAFKA_ORDER_COMMIT_BATCH", 1), 64),
-		KafkaOrderConcurrency:        min(positiveIntEnv("KAFKA_ORDER_PROCESS_CONCURRENCY", 0), 4),
-		KafkaOrderMySQLBatch:         orderMySQLBatch,
-		SeckillPendingTimeout:        durationEnv("SECKILL_PENDING_TIMEOUT", 15*time.Minute),
+		HTTPAddr:               env("HTTP_ADDR", "127.0.0.1:8080"),
+		HTTPIdleTimeout:        durationEnv("HTTP_IDLE_TIMEOUT", time.Minute),
+		WorkerHealthAddr:       env("WORKER_HEALTH_ADDR", "127.0.0.1:8081"),
+		ObservabilityAddr:      env("OBSERVABILITY_ADDR", ""),
+		PprofEnabled:           pprofEnabled,
+		InventoryAuditInterval: durationEnv("SECKILL_AUDIT_INTERVAL", time.Minute),
+		SeckillOutboxLimit:     positiveIntEnv("SECKILL_OUTBOX_LIMIT", 0),
+		SeckillPendingLimit:    positiveIntEnv("SECKILL_PENDING_LIMIT", 0),
+		SeckillMaxPendingAge:   durationEnv("SECKILL_MAX_PENDING_AGE", 0),
+		SeckillRedisSharded:    seckillSharded,
+		SeckillRedisSubShards:  seckillSubShardsEnabled,
+		SeckillRedisCluster:    seckillCluster,
+		SeckillStockBuckets:    positiveIntEnv("SECKILL_STOCK_BUCKETS", 1),
+		AuthDevLogCodes:        authDevLogCodes,
+		ShopAdminUserID:        shopAdminUserID,
+		VoucherAdminUserID:     voucherAdminUserID,
+		MediaEndpoint:          env("MEDIA_S3_ENDPOINT", ""),
+		MediaAccessKey:         env("MEDIA_S3_ACCESS_KEY", ""),
+		MediaSecretKey:         env("MEDIA_S3_SECRET_KEY", ""),
+		MediaBucket:            env("MEDIA_S3_BUCKET", ""),
+		MediaPublicURL:         env("MEDIA_PUBLIC_URL", ""),
+		SocialPullMinFollowers: nonNegativeIntEnv("SOCIAL_PULL_MIN_FOLLOWERS", 10000),
+		SocialCounterBuckets:   socialBuckets,
+		SocialDetailCache:      socialCache,
+		SocialBoundedFeed:      socialFeed,
+		SocialWriteLimit:       nonNegativeIntEnv("SOCIAL_WRITE_CONCURRENCY", 12),
+		SocialFanoutWorkers:    min(positiveIntEnv("SOCIAL_FANOUT_WORKERS", 2), 8),
+		MediaUploadLimit:       positiveIntEnv("MEDIA_UPLOAD_CONCURRENCY", 2),
+		TraceEndpoint:          env("TRACE_OTLP_ENDPOINT", ""),
+		TraceSampleRatio:       traceRatio,
+		AuthCodeIPLimit:        nonNegativeIntEnv("AUTH_CODE_IP_LIMIT", 20),
+		SeckillUserLimit:       nonNegativeIntEnv("SECKILL_USER_LIMIT", 0),
+		ShopBreakerEnabled:     shopBreaker,
+		MySQLAddr:              env("MYSQL_ADDR", localAddr("MYSQL_PORT", "23306")),
+		MySQLUser:              env("MYSQL_USER", "hmdp"),
+		MySQLPassword:          env("MYSQL_PASSWORD", "hmdp_dev_mysql"),
+		MySQLDatabase:          env("MYSQL_DATABASE", "hmdp"),
+		MySQLMaxOpenConns:      positiveIntEnv("MYSQL_MAX_OPEN_CONNS", 20),
+		RedisAddr:              env("REDIS_ADDR", localAddr("REDIS_PORT", "26379")),
+		RedisPassword:          env("REDIS_PASSWORD", "hmdp_dev_redis"),
+		RedisSentinels:         sentinels,
+		RedisSentinelPassword:  env("REDIS_SENTINEL_PASSWORD", ""),
+		RedisMasterName:        env("REDIS_MASTER_NAME", "hmdp-master"),
+		KafkaBrokers:           brokers,
+		KafkaRelayWorkers:      positiveIntEnv("KAFKA_RELAY_WORKERS", 4),
+		KafkaRelayBatch:        min(positiveIntEnv("KAFKA_RELAY_BATCH", 1), 64),
+		KafkaConsumerWorkers:   positiveIntEnv("KAFKA_CONSUMER_WORKERS", 3),
+		KafkaOrderCommitBatch:  min(positiveIntEnv("KAFKA_ORDER_COMMIT_BATCH", 1), 64),
+		KafkaOrderConcurrency:  min(positiveIntEnv("KAFKA_ORDER_PROCESS_CONCURRENCY", 0), 4),
+		KafkaOrderMySQLBatch:   orderMySQLBatch,
+		SeckillPendingTimeout:  durationEnv("SECKILL_PENDING_TIMEOUT", 15*time.Minute),
 
 		SocialNotificationRedisAddr:     env("SOCIAL_NOTIFICATION_REDIS_ADDR", ""),
 		SocialNotificationRedisPassword: env("SOCIAL_NOTIFICATION_REDIS_PASSWORD", ""),

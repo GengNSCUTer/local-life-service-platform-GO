@@ -33,22 +33,17 @@ func New(db *gorm.DB, logger *slog.Logger, adminID uint64, activities *seckill.S
 
 func (s *Service) create(ctx context.Context, item Voucher, activity *seckill.Activity, key string) (uint64, error) {
 	var fingerprint [32]byte
-	if activity != nil && activity.RedisSubShards != 0 {
-		// Keep the historical fingerprint when the optional layout is absent.
-		layout, err := json.Marshal(struct {
+	if key != "" {
+		var subShards uint8
+		if activity != nil {
+			subShards = activity.RedisSubShards
+		}
+		// Omitting the optional layout preserves fingerprints from earlier versions.
+		payload, err := json.Marshal(struct {
 			Voucher        Voucher
 			Activity       *seckill.Activity
-			RedisSubShards uint8
-		}{item, activity, activity.RedisSubShards})
-		if err != nil {
-			return 0, err
-		}
-		fingerprint = sha256.Sum256(layout)
-	} else if key != "" {
-		payload, err := json.Marshal(struct {
-			Voucher  Voucher
-			Activity *seckill.Activity
-		}{item, activity})
+			RedisSubShards uint8 `json:",omitempty"`
+		}{item, activity, subShards})
 		if err != nil {
 			return 0, err
 		}

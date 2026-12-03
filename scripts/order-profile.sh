@@ -143,12 +143,12 @@ order_test_diagnostics() {
         local prefix id
         local -a cluster_redis=("$redis_bin/redis-cli" --raw -c -p "$((port+8))")
         while read -r prefix; do
-        id=$("${cluster_redis[@]}" ZRANGE "${prefix}outbox" 0 0)
-        if [[ -n "$id" ]]; then
-            "${cluster_redis[@]}" GET "${prefix}order:$id" |
-                python3 -c 'import datetime,json,sys; s=sys.stdin.read().strip(); print((datetime.datetime.now(datetime.timezone.utc)-datetime.datetime.fromisoformat(json.loads(s)["occurred_at"])).total_seconds()) if s else None' \
-                > "$work/metrics/$elapsed-${prefix##*v[23]:}-outbox-head-age-s.txt"
-        fi
+            id=$("${cluster_redis[@]}" ZRANGE "${prefix}outbox" 0 0)
+            if [[ -n "$id" ]]; then
+                "${cluster_redis[@]}" GET "${prefix}order:$id" |
+                    python3 -c 'import datetime,json,sys; s=sys.stdin.read().strip(); print((datetime.datetime.now(datetime.timezone.utc)-datetime.datetime.fromisoformat(json.loads(s)["occurred_at"])).total_seconds()) if s else None' \
+                    > "$work/metrics/$elapsed-${prefix##*v[23]:}-outbox-head-age-s.txt"
+            fi
         done < <(order_test_shard_prefixes "$first")
     fi
 }

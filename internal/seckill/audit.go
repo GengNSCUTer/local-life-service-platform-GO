@@ -199,7 +199,7 @@ func (s *Service) confirmedSubShards(ctx context.Context, voucherID uint64) (map
 	}
 	counts := make(map[redisShard]int64, len(rows))
 	for _, row := range rows {
-		decoded := orderShard(row.Route + "AAAAAAAAAAAAAAAAAAAAAAAAAA")
+		decoded := parseOrderRoute(row.Route)
 		counts[decoded] += row.Orders
 	}
 	return counts, nil
@@ -220,7 +220,10 @@ func auditSubShardInventory(result *InventoryAudit, activity Activity, snapshots
 	}
 	aggregate := redisInventory{startsAt: startsAt, endsAt: endsAt, valid: true, present: true}
 	var mismatch bool
-	var routed int64
+	var routed, confirmedSample int64
+	for _, count := range confirmed {
+		confirmedSample += count
+	}
 	for index, snapshot := range snapshots {
 		shard := activity.subShard(uint8(index))
 		quota := int64(activity.subShardQuota(uint8(index)))
@@ -239,9 +242,9 @@ func auditSubShardInventory(result *InventoryAudit, activity Activity, snapshots
 		result.RedisSubShards = append(result.RedisSubShards, part)
 	}
 	setInventoryAudit(result, aggregate, startsAt, endsAt)
-	if routed != result.ConfirmedOrders {
+	if confirmedSample != result.ConfirmedOrders {
 		result.Status, result.Detail = auditBlocked, "redis_sub_shard_order_sample_changed"
-	} else if mismatch {
+	} else if mismatch || routed != confirmedSample {
 		result.Status, result.Detail = auditManual, "redis_sub_shard_inventory_mismatch"
 	}
 }

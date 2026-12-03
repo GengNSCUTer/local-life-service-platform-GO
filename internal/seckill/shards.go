@@ -50,11 +50,18 @@ func orderShard(id string) redisShard {
 	if len(id) != 32 {
 		return 0
 	}
-	n, err := strconv.ParseUint(id[3:5], 10, 8)
+	return parseOrderRoute(id[:6])
+}
+
+func parseOrderRoute(prefix string) redisShard {
+	if len(prefix) != 6 || prefix[5] != '-' {
+		return 0
+	}
+	n, err := strconv.ParseUint(prefix[3:5], 10, 8)
 	if err != nil || n == 0 || n > shardCount {
 		return 0
 	}
-	switch id[:3] {
+	switch prefix[:3] {
 	case "V2-":
 		return redisShard(n)
 	case "V3-":
@@ -71,8 +78,14 @@ func (a Activity) routeFor(userID uint64) redisShard {
 	if a.RedisSubShards == 0 {
 		return a.RedisShard
 	}
-	hash := sha256.Sum256(binary.BigEndian.AppendUint64(nil, userID))
-	return a.subShard(uint8(binary.BigEndian.Uint64(hash[:8]) % uint64(a.RedisSubShards)))
+	return a.subShard(a.subShardIndex(userID))
+}
+
+func (a Activity) subShardIndex(userID uint64) uint8 {
+	var user [8]byte
+	binary.BigEndian.PutUint64(user[:], userID)
+	hash := sha256.Sum256(user[:])
+	return uint8(binary.BigEndian.Uint64(hash[:8]) % uint64(a.RedisSubShards))
 }
 
 func (a Activity) accepts(event orderEvent) bool {
@@ -92,8 +105,7 @@ func (a Activity) quotaFor(userID uint64) uint32 {
 	if a.RedisSubShards == 0 {
 		return a.TotalStock
 	}
-	index := (a.routeFor(userID) - a.subShard(0) + shardCount) % shardCount
-	return a.subShardQuota(uint8(index))
+	return a.subShardQuota(a.subShardIndex(userID))
 }
 
 func (s *Service) redisFor(shard redisShard) redis.Cmdable {

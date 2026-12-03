@@ -190,7 +190,7 @@ order_test_lock_stats() {
 }
 
 order_test_queues() {
-    local first=$1 activities=$2 offset shard prefix queue count total
+    local first=$1 activities=$2 offset prefix queue count total
     local -a prefixes=('seckill:{orders}:') command=("${redis[@]}")
     local -A seen=()
     if [[ ${SECKILL_REDIS_SHARDED:-false} == true ]]; then
