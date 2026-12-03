@@ -74,7 +74,7 @@ func (s *Service) persistOrderBatch(ctx context.Context, events []orderEvent) (b
 	counts := make(map[stockKey]int, len(events))
 	for i, event := range events {
 		activity, err := s.orderInventoryLayout(ctx, event.VoucherID)
-		if err != nil || activity.StockBuckets == 0 || activity.RedisShard != orderShard(event.ID) {
+		if err != nil || activity.StockBuckets == 0 || !activity.accepts(event) {
 			return false, err
 		}
 		bucket := uint8(event.UserID % uint64(activity.StockBuckets))

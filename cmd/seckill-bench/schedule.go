@@ -76,7 +76,7 @@ type scheduleReport struct {
 	Seconds []secondStats `json:"perSecond"`
 }
 
-func runSchedule(client *http.Client, stages []stage, endpoints, tokens []string, workers int) scheduleReport {
+func runSchedule(client *http.Client, stages []stage, endpoints, tokens []string, workers int, orderIDs []string) scheduleReport {
 	var report scheduleReport
 	measurements := make([]stageMeasurements, len(stages))
 	for i, spec := range stages {
@@ -125,6 +125,9 @@ func runSchedule(client *http.Client, stages []stage, endpoints, tokens []string
 					result, message := send(client, endpoints[requestIndex%len(endpoints)], tokens[requestIndex/len(endpoints)])
 					ended := time.Now()
 					if result == accepted {
+						if orderIDs != nil {
+							orderIDs[requestIndex] = message
+						}
 						seconds[second(ended)].accepted.Add(1)
 					} else if result == timedOut || result == systemError {
 						m.firstError.Do(func() { m.stats.FirstError = message })

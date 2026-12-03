@@ -108,12 +108,15 @@ func (s *Service) RepairCompensation(ctx context.Context, id string, apply bool)
 		return result, err
 	}
 	shard := orderShard(id)
-	if claims != 0 || activity.RedisShard != shard {
+	if claims != 0 || !activity.accepts(order.event()) {
 		result.Status, result.Reason = "manual_review", "inconsistent_order_facts"
 		return result, nil
 	}
+	if shard >= subShardStart && s.shardRedis == nil {
+		return result, errRedisSubShardUnavailable
+	}
 	key := shard.activity(order.VoucherID)
-	stockTotal := strconv.FormatUint(uint64(activity.TotalStock), 10)
+	stockTotal := strconv.FormatUint(uint64(activity.quotaFor(order.UserID)), 10)
 	outcome, err := previewCompensation.Run(ctx, s.redisFor(shard), []string{key, key + ":buyers", shard.prefix() + "resolution:" + id},
 		strconv.FormatUint(order.UserID, 10), id, stockTotal).Text()
 	if redis.HasErrorPrefix(err, "WRONGTYPE") {

@@ -33,7 +33,7 @@ type cancellationResult struct {
 
 func (s *Service) cancelOrder(ctx context.Context, event orderEvent, reason string) (Order, error) {
 	activity, err := findInventoryLayout(ctx, s.db, event.VoucherID)
-	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && activity.RedisShard != orderShard(event.ID)) {
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && !activity.accepts(event)) {
 		return Order{}, errOrderNotFound
 	}
 	if err != nil {
@@ -131,7 +131,16 @@ func (s *Service) syncResolutionWithGuard(ctx context.Context, event orderEvent,
 		return state.Reason, nil
 	}
 	stockLimit := ""
-	if state.Reason == reasonInventoryMismatch {
+	if orderShard(event.ID) >= subShardStart {
+		activity, err := s.orderInventoryLayout(ctx, event.VoucherID)
+		if err != nil {
+			return state.Reason, err
+		}
+		if !activity.accepts(event) || state.Reason == reasonInventoryMismatch {
+			return state.Reason, errReservationMismatch
+		}
+		totalStock = strconv.FormatUint(uint64(activity.quotaFor(event.UserID)), 10)
+	} else if state.Reason == reasonInventoryMismatch {
 		var activity Activity
 		if err := s.db.WithContext(ctx).Table("seckill_activities AS a").Select(BucketRemainingSQL+" AS remaining_stock").
 			Take(&activity, "a.id = ?", event.VoucherID).Error; err != nil {
@@ -169,6 +178,7 @@ func (s *Service) pendingResolutions(ctx context.Context, limit int) ([]orderEve
 		Select("1 AS version, o.id, o.voucher_id, o.user_id, o.created_at").
 		Joins("JOIN seckill_orders AS o ON o.id = r.order_id").
 		Where("r.redis_synced = FALSE AND o.status = ?", statusCancelled).
+		Where("NOT (r.reason = ? AND o.id LIKE 'V3-%')", reasonInventoryMismatch).
 		Order("r.updated_at ASC").Limit(limit).Find(&events).Error
 	return events, err
 }

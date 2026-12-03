@@ -19,15 +19,16 @@ import (
 var keyPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
 type writeRequest struct {
-	ShopID      uint64    `json:"shopId" binding:"required"`
-	Title       string    `json:"title" binding:"required,max=255"`
-	SubTitle    *string   `json:"subTitle" binding:"omitempty,max=255"`
-	Rules       *string   `json:"rules" binding:"omitempty,max=1024"`
-	PayValue    uint64    `json:"payValue"`
-	ActualValue int64     `json:"actualValue" binding:"gte=0"`
-	Stock       uint32    `json:"stock"`
-	BeginTime   time.Time `json:"beginTime"`
-	EndTime     time.Time `json:"endTime"`
+	ShopID         uint64    `json:"shopId" binding:"required"`
+	Title          string    `json:"title" binding:"required,max=255"`
+	SubTitle       *string   `json:"subTitle" binding:"omitempty,max=255"`
+	Rules          *string   `json:"rules" binding:"omitempty,max=1024"`
+	PayValue       uint64    `json:"payValue"`
+	ActualValue    int64     `json:"actualValue" binding:"gte=0"`
+	Stock          uint32    `json:"stock"`
+	RedisSubShards uint8     `json:"redisSubShards"`
+	BeginTime      time.Time `json:"beginTime"`
+	EndTime        time.Time `json:"endTime"`
 }
 
 func (s *Service) Register(router *gin.Engine, requireLogin gin.HandlerFunc) {
@@ -69,6 +70,7 @@ func (s *Service) createHandler(kind uint8) gin.HandlerFunc {
 				httpx.Respond(c, http.StatusBadRequest, err.Error(), nil)
 				return
 			}
+			config.RedisSubShards = request.RedisSubShards
 			activity = &config
 		}
 		item := Voucher{
@@ -125,7 +127,7 @@ func (s *Service) listByShop(c *gin.Context) {
 
 func (s *Service) respond(c *gin.Context, operation string, err error, data any) {
 	switch {
-	case errors.Is(err, errInvalidWindow):
+	case errors.Is(err, errInvalidWindow), errors.Is(err, seckill.ErrRedisSubShards):
 		httpx.Respond(c, http.StatusBadRequest, err.Error(), data)
 	case errors.Is(err, errUnknownShop), errors.Is(err, gorm.ErrRecordNotFound):
 		httpx.Respond(c, http.StatusNotFound, "shop or voucher activity not found", nil)

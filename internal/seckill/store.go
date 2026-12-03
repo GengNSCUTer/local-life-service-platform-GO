@@ -28,6 +28,8 @@ type Activity struct {
 	EndsAt         time.Time
 	RedisShard     redisShard `json:"-"`
 	StockBuckets   uint8      `json:"-"`
+	RedisSubShards uint8      `json:"-"`
+	RedisReady     bool       `json:"-"`
 }
 
 type Order struct {
@@ -59,7 +61,7 @@ type orderEvent struct {
 
 func (e orderEvent) valid(id string) bool {
 	return e.Version == 1 && e.ID == id && orderIDPattern.MatchString(e.ID) && e.VoucherID > 0 && e.UserID > 0 &&
-		(orderShard(id) == 0 || orderShard(id) == activityShard(e.VoucherID)) &&
+		(orderShard(id) == 0 || orderShard(id) >= subShardStart || orderShard(id) == activityShard(e.VoucherID)) &&
 		e.CreatedAt.UTC().Year() >= 1000 && e.CreatedAt.UTC().Year() <= 9999
 }
 
@@ -80,23 +82,35 @@ func loadOrder(ctx context.Context, db *gorm.DB, id string) (Order, error) {
 	return order, err
 }
 
-func createActivity(ctx context.Context, db *gorm.DB, activity Activity) error {
+func createActivity(ctx context.Context, db *gorm.DB, activity Activity, validate func(Activity) error) error {
+	var validationErr error
 	if activity.StartsAt.After(time.Now()) {
-		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return InsertActivity(tx, activity) })
-		if !duplicateKey(err) {
+		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := validate(activity); err != nil {
+				return err
+			}
+			return InsertActivity(tx, activity)
+		})
+		if errors.Is(err, ErrRedisSubShards) {
+			validationErr = err
+		}
+		if !duplicateKey(err) && validationErr == nil {
 			return err
 		}
 	}
 	var existing Activity
 	err := db.WithContext(ctx).Table("seckill_activities").First(&existing, "id = ?", activity.ID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
+		if validationErr != nil {
+			return validationErr
+		}
 		return ErrStockWindowStarted
 	}
 	if err != nil {
 		return err
 	}
-	if existing.TotalStock != activity.TotalStock || !existing.StartsAt.Equal(activity.StartsAt) || !existing.EndsAt.Equal(activity.EndsAt) {
-		return errors.New("activity ID already has different stock or times")
+	if existing.TotalStock != activity.TotalStock || existing.RedisSubShards != activity.RedisSubShards || !existing.StartsAt.Equal(activity.StartsAt) || !existing.EndsAt.Equal(activity.EndsAt) {
+		return errors.New("activity ID already has different stock, times or Redis sub-shards")
 	}
 	return nil
 }
@@ -124,7 +138,7 @@ func (s *Service) persistOrder(ctx context.Context, event orderEvent) error {
 	if err != nil {
 		return err
 	}
-	if orderShard(event.ID) != activity.RedisShard {
+	if !activity.accepts(event) {
 		return errOrderConflict
 	}
 	started = time.Now()

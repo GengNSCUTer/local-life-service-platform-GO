@@ -38,7 +38,7 @@ func TestScheduleDoesNotRescheduleBlockedRequests(t *testing.T) {
 	for i := range sessions {
 		sessions[i] = fmt.Sprintf("Bearer %d", i)
 	}
-	report := runSchedule(server.Client(), []stage{{Rate: scheduled, Seconds: 1}}, []string{server.URL}, sessions, 1)
+	report := runSchedule(server.Client(), []stage{{Rate: scheduled, Seconds: 1}}, []string{server.URL}, sessions, 1, nil)
 	total := report.Results
 	if total.Scheduled != scheduled || total.Sent == 0 || total.Dropped == 0 || total.Sent+total.Dropped != scheduled || total.Accepted != total.Sent {
 		t.Fatalf("unexpected scheduled totals: %+v", total)

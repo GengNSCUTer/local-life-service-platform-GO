@@ -183,6 +183,11 @@ func (s *Service) sampleQueues(ctx context.Context) error {
 	var sampleErr error
 	for _, shard := range s.routes() {
 		label := strconv.Itoa(int(shard))
+		if shard >= subShardStart && s.shardRedis == nil {
+			s.metrics.shardUp.WithLabelValues(label).Set(0)
+			sampleErr = errors.Join(sampleErr, errRedisSubShardUnavailable)
+			continue
+		}
 		operation, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 		pipe := s.redisFor(shard).TxPipeline()
 		outbox := pipe.ZCard(operation, shard.outbox())

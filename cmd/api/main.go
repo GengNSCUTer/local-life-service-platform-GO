@@ -71,6 +71,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	id := flags.Uint64("voucher-id", 0, "positive activity ID")
 	stock := flags.Uint64("stock", 0, "initial stock")
+	subShards := flags.Uint("redis-sub-shards", 0, "Redis sub-shards for a new activity (0, 4, or 8)")
 	start := flags.String("starts-at", "", "start time (RFC3339)")
 	end := flags.String("ends-at", "", "end time (RFC3339)")
 	if err := flags.Parse(args[1:]); err != nil {
@@ -81,10 +82,13 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	if startErr != nil || endErr != nil || !endsAt.After(startsAt) || *id == 0 || *stock == 0 || *stock > 1<<32-1 || flags.NArg() != 0 {
 		return errors.New("provide a positive voucher ID, stock between 1 and 4294967295, and a valid RFC3339 time range")
 	}
+	if *subShards != 0 && *subShards != 4 && *subShards != 8 {
+		return seckill.ErrRedisSubShards
+	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if err := app.PrepareSeckill(ctx, cfg, logger, seckill.Activity{
-		ID: *id, TotalStock: uint32(*stock), StartsAt: startsAt, EndsAt: endsAt,
+		ID: *id, TotalStock: uint32(*stock), StartsAt: startsAt, EndsAt: endsAt, RedisSubShards: uint8(*subShards),
 	}); err != nil {
 		return err
 	}

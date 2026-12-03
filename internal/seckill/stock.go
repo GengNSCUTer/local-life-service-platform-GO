@@ -20,8 +20,18 @@ type stockBucket struct {
 	RemainingStock uint32
 }
 
+var ErrRedisSubShards = errors.New("Redis sub-shards require 4 or 8 shards, enough stock, and an enabled Redis Cluster")
+
+func (s *Service) ValidateRedisSubShards(activity Activity) error {
+	count := activity.RedisSubShards
+	if count != 0 && ((count != 4 && count != 8) || activity.TotalStock < uint32(count) || !s.layout.SubShardsEnabled || s.shardRedis == nil) {
+		return ErrRedisSubShards
+	}
+	return nil
+}
+
 func (s *Service) ConfigureActivity(activity Activity) Activity {
-	if s.layout.Sharded {
+	if s.layout.Sharded && activity.RedisSubShards == 0 {
 		activity.RedisShard = activityShard(activity.ID)
 	}
 	if s.layout.StockBuckets > 1 && activity.TotalStock > 1 {
@@ -49,23 +59,30 @@ func InsertActivity(tx *gorm.DB, activity Activity) error {
 
 func findInventoryLayout(ctx context.Context, db *gorm.DB, voucherID uint64) (Activity, error) {
 	var activity Activity
-	err := db.WithContext(ctx).Table("seckill_activities").Select("id, redis_shard, stock_buckets").Take(&activity, "id = ?", voucherID).Error
+	err := db.WithContext(ctx).Table("seckill_activities").Select("id, total_stock, redis_shard, stock_buckets, redis_sub_shards, redis_ready").Take(&activity, "id = ?", voucherID).Error
 	return activity, err
 }
 
-// Activity creation persists the layout before publishing Redis stock. The
-// layout is immutable for the life of the activity. Keep only successful reads.
+func (s *Service) cachedLayout(voucherID uint64) (Activity, bool) {
+	entry := s.inventoryLayouts[voucherID%uint64(len(s.inventoryLayouts))].Load()
+	if entry != nil && entry.ID == voucherID {
+		return *entry, true
+	}
+	return Activity{}, false
+}
+
+// Activity creation persists the layout before publishing Redis stock. Cache only
+// immutable layouts, including V3 layouts whose readiness has been recorded.
 func (s *Service) orderInventoryLayout(ctx context.Context, voucherID uint64) (Activity, error) {
-	entry := &s.inventoryLayouts[voucherID%uint64(len(s.inventoryLayouts))]
-	if activity := entry.Load(); activity != nil && activity.ID == voucherID {
+	if activity, ok := s.cachedLayout(voucherID); ok {
 		s.metrics.observeStep(time.Now(), "mysql_layout_lookup", "cached")
-		return *activity, nil
+		return activity, nil
 	}
 	started := time.Now()
 	activity, err := findInventoryLayout(ctx, s.db, voucherID)
 	s.metrics.observeStep(started, "mysql_layout_lookup", operationOutcome(err))
-	if err == nil {
-		entry.Store(&activity)
+	if err == nil && (activity.RedisSubShards == 0 || activity.RedisReady) {
+		s.inventoryLayouts[voucherID%uint64(len(s.inventoryLayouts))].Store(&activity)
 	}
 	return activity, err
 }

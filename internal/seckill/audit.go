@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -19,27 +20,37 @@ const (
 )
 
 var redisInventorySnapshot = redis.NewScript(`
-local activity = redis.call('HMGET', KEYS[1], 'stock', 'starts_at', 'ends_at')
-return {activity[1], activity[2], activity[3], redis.call('HLEN', KEYS[2])}
+local activity = redis.call('HMGET', KEYS[1], 'stock', 'starts_at', 'ends_at', 'quota')
+return {activity[1], activity[2], activity[3], redis.call('HLEN', KEYS[2]), activity[4]}
 `)
 
 type InventoryAudit struct {
-	VoucherID          uint64    `json:"voucherId"`
-	CheckedAt          time.Time `json:"checkedAt"`
-	Status             string    `json:"status"`
-	Detail             string    `json:"detail"`
-	TotalStock         int64     `json:"totalStock"`
-	MySQLRemaining     int64     `json:"mysqlRemaining"`
-	ConfirmedOrders    int64     `json:"confirmedOrders"`
-	MySQLClaims        int64     `json:"mysqlClaims"`
-	PendingResolutions int64     `json:"pendingResolutions"`
-	RedisRemaining     *int64    `json:"redisRemaining"`
-	RedisBuyers        *int64    `json:"redisBuyers"`
+	VoucherID          uint64          `json:"voucherId"`
+	CheckedAt          time.Time       `json:"checkedAt"`
+	Status             string          `json:"status"`
+	Detail             string          `json:"detail"`
+	TotalStock         int64           `json:"totalStock"`
+	MySQLRemaining     int64           `json:"mysqlRemaining"`
+	ConfirmedOrders    int64           `json:"confirmedOrders"`
+	MySQLClaims        int64           `json:"mysqlClaims"`
+	PendingResolutions int64           `json:"pendingResolutions"`
+	RedisRemaining     *int64          `json:"redisRemaining"`
+	RedisBuyers        *int64          `json:"redisBuyers"`
+	RedisSubShards     []SubShardAudit `json:"redisSubShards,omitempty"`
+}
+
+type SubShardAudit struct {
+	Route           uint8  `json:"route"`
+	Quota           int64  `json:"quota"`
+	RedisRemaining  int64  `json:"redisRemaining"`
+	RedisBuyers     int64  `json:"redisBuyers"`
+	ConfirmedOrders int64  `json:"confirmedOrders"`
+	Status          string `json:"status"`
 }
 
 type redisInventory struct {
-	stock, buyers, startsAt, endsAt int64
-	present, valid                  bool
+	stock, buyers, startsAt, endsAt, quota int64
+	present, valid                         bool
 }
 
 func (s *Service) readRedisInventory(ctx context.Context, voucherID uint64, shard redisShard) (redisInventory, error) {
@@ -51,7 +62,7 @@ func (s *Service) readRedisInventory(ctx context.Context, voucherID uint64, shar
 	if err != nil {
 		return redisInventory{}, err
 	}
-	if len(fields) != 4 {
+	if len(fields) != 5 {
 		return redisInventory{}, errors.New("unexpected Redis inventory snapshot")
 	}
 	buyers, ok := fields[3].(int64)
@@ -72,7 +83,16 @@ func (s *Service) readRedisInventory(ctx context.Context, voucherID uint64, shar
 			return redisInventory{buyers: buyers, present: true}, nil
 		}
 	}
-	return redisInventory{stock: values[0], buyers: buyers, startsAt: values[1], endsAt: values[2], present: true, valid: true}, nil
+	snapshot := redisInventory{stock: values[0], buyers: buyers, startsAt: values[1], endsAt: values[2], present: true, valid: true}
+	if shard >= subShardStart {
+		if quota, ok := fields[4].(string); ok {
+			snapshot.quota, err = strconv.ParseInt(quota, 10, 64)
+			snapshot.valid = err == nil && snapshot.quota > 0
+		} else {
+			snapshot.valid = false
+		}
+	}
+	return snapshot, nil
 }
 
 // AuditInventory records the latest observation. The existing resolution worker owns stock repairs.
@@ -82,10 +102,25 @@ func (s *Service) AuditInventory(ctx context.Context, voucherID uint64) (Invento
 	if err != nil {
 		return result, err
 	}
-	readCache := func() (redisInventory, error) {
+	readCache := func() ([]redisInventory, error) {
 		redisCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 		defer cancel()
-		return s.readRedisInventory(redisCtx, voucherID, activity.RedisShard)
+		if activity.RedisSubShards == 0 {
+			snapshot, err := s.readRedisInventory(redisCtx, voucherID, activity.RedisShard)
+			return []redisInventory{snapshot}, err
+		}
+		if s.shardRedis == nil {
+			return nil, errRedisSubShardUnavailable
+		}
+		snapshots := make([]redisInventory, activity.RedisSubShards)
+		for index := range activity.RedisSubShards {
+			snapshot, err := s.readRedisInventory(redisCtx, voucherID, activity.subShard(index))
+			if err != nil {
+				return nil, err
+			}
+			snapshots[index] = snapshot
+		}
+		return snapshots, nil
 	}
 	before, beforeErr := readCache()
 	var row struct {
@@ -116,6 +151,13 @@ func (s *Service) AuditInventory(ctx context.Context, voucherID uint64) (Invento
 	}
 	result.TotalStock, result.MySQLRemaining, result.ConfirmedOrders = row.TotalStock, row.MySQLRemaining, row.ConfirmedOrders
 	result.MySQLClaims, result.PendingResolutions = row.MySQLClaims, row.PendingResolutions
+	var confirmedByRoute map[redisShard]int64
+	if activity.RedisSubShards > 0 && beforeErr == nil {
+		confirmedByRoute, err = s.confirmedSubShards(ctx, voucherID)
+		if err != nil {
+			return result, err
+		}
+	}
 	if activity.StockBuckets > 0 && (row.BucketCount != int64(activity.StockBuckets) || row.BucketTotal != row.TotalStock || row.InvalidBuckets != 0 || row.InvalidAssignments != 0) {
 		result.Status, result.Detail = auditManual, "mysql_stock_bucket_mismatch"
 	} else if beforeErr != nil {
@@ -125,14 +167,15 @@ func (s *Service) AuditInventory(ctx context.Context, voucherID uint64) (Invento
 		switch {
 		case afterErr != nil:
 			result.Status, result.Detail = auditBlocked, "redis_unavailable"
-		case before != after:
+		case !slices.Equal(before, after):
 			result.Status, result.Detail = auditBlocked, "redis_changed_during_check"
 		default:
-			result.RedisBuyers = &after.buyers
-			if after.valid {
-				result.RedisRemaining = &after.stock
+			startsAt, endsAt := row.StartsAt.UnixMilli(), row.EndsAt.UnixMilli()
+			if activity.RedisSubShards == 0 {
+				setInventoryAudit(&result, after[0], startsAt, endsAt)
+			} else {
+				auditSubShardInventory(&result, activity, after, confirmedByRoute, startsAt, endsAt)
 			}
-			result.Status, result.Detail = classifyInventory(result, after, row.StartsAt.UnixMilli(), row.EndsAt.UnixMilli())
 		}
 	}
 	if err := s.saveInventoryAudit(ctx, result); err != nil {
@@ -142,6 +185,65 @@ func (s *Service) AuditInventory(ctx context.Context, voucherID uint64) (Invento
 		s.metrics.audits.WithLabelValues(result.Status).Inc()
 	}
 	return result, nil
+}
+
+func (s *Service) confirmedSubShards(ctx context.Context, voucherID uint64) (map[redisShard]int64, error) {
+	var rows []struct {
+		Route  string
+		Orders int64
+	}
+	err := s.db.WithContext(ctx).Table("seckill_orders").Select("LEFT(id, 6) AS route, COUNT(*) AS orders").
+		Where("voucher_id = ? AND status = ?", voucherID, statusConfirmed).Group("LEFT(id, 6)").Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[redisShard]int64, len(rows))
+	for _, row := range rows {
+		decoded := orderShard(row.Route + "AAAAAAAAAAAAAAAAAAAAAAAAAA")
+		counts[decoded] += row.Orders
+	}
+	return counts, nil
+}
+
+func setInventoryAudit(result *InventoryAudit, snapshot redisInventory, startsAt, endsAt int64) {
+	result.RedisBuyers = &snapshot.buyers
+	if snapshot.valid {
+		result.RedisRemaining = &snapshot.stock
+	}
+	result.Status, result.Detail = classifyInventory(*result, snapshot, startsAt, endsAt)
+}
+
+func auditSubShardInventory(result *InventoryAudit, activity Activity, snapshots []redisInventory, confirmed map[redisShard]int64, startsAt, endsAt int64) {
+	if !activity.RedisReady {
+		result.Status, result.Detail = auditBlocked, "redis_sub_shards_not_ready"
+		return
+	}
+	aggregate := redisInventory{startsAt: startsAt, endsAt: endsAt, valid: true, present: true}
+	var mismatch bool
+	var routed int64
+	for index, snapshot := range snapshots {
+		shard := activity.subShard(uint8(index))
+		quota := int64(activity.subShardQuota(uint8(index)))
+		part := SubShardAudit{Route: uint8(shard - shardCount), Quota: quota, RedisRemaining: snapshot.stock,
+			RedisBuyers: snapshot.buyers, ConfirmedOrders: confirmed[shard], Status: auditConsistent}
+		if !snapshot.present || !snapshot.valid || snapshot.quota != quota || snapshot.startsAt != startsAt ||
+			snapshot.endsAt != endsAt || snapshot.stock < 0 || snapshot.stock > quota ||
+			snapshot.stock+snapshot.buyers != quota || snapshot.buyers < part.ConfirmedOrders {
+			part.Status = auditManual
+			mismatch = true
+		}
+		aggregate.stock += snapshot.stock
+		aggregate.buyers += snapshot.buyers
+		aggregate.valid = aggregate.valid && snapshot.valid
+		routed += part.ConfirmedOrders
+		result.RedisSubShards = append(result.RedisSubShards, part)
+	}
+	setInventoryAudit(result, aggregate, startsAt, endsAt)
+	if routed != result.ConfirmedOrders {
+		result.Status, result.Detail = auditBlocked, "redis_sub_shard_order_sample_changed"
+	} else if mismatch {
+		result.Status, result.Detail = auditManual, "redis_sub_shard_inventory_mismatch"
+	}
 }
 
 func classifyInventory(audit InventoryAudit, snapshot redisInventory, startsAt, endsAt int64) (string, string) {

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -37,6 +38,7 @@ func main() {
 	requests := flag.Int("requests", 1_000_000, "total requests")
 	workers := flag.Int("workers", 256, "maximum concurrent requests")
 	users := flag.Int("users", 16_384, "number of sequentially numbered test sessions")
+	orderIDsPath := flag.String("accepted-ids", "", "optional TSV of accepted order IDs, voucher IDs, and user IDs in schedule mode")
 	prefix := flag.String("token-prefix", "bench-", "prefix of the seeded Redis session tokens")
 	flag.Parse()
 	base, err := url.Parse(*target)
@@ -74,12 +76,25 @@ func main() {
 		if (*requests-1)/len(endpoints) >= len(tokens) {
 			log.Fatal("scheduled runs require a unique user/activity pair for every request")
 		}
-		if err := json.NewEncoder(os.Stdout).Encode(runSchedule(client, stages, endpoints, tokens, *workers)); err != nil {
+		var ids []string
+		if *orderIDsPath != "" {
+			ids = make([]string, *requests)
+		}
+		report := runSchedule(client, stages, endpoints, tokens, *workers, ids)
+		if *orderIDsPath != "" {
+			if err := writeAcceptedIDs(*orderIDsPath, ids, *voucher, len(endpoints)); err != nil {
+				log.Fatal(err)
+			}
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(report); err != nil {
 			log.Fatal(err)
 		}
 		return
 	}
 
+	if *orderIDsPath != "" {
+		log.Fatal("accepted-ids requires schedule mode")
+	}
 	started := time.Now()
 	partials := make(chan counts, *workers)
 	var active sync.WaitGroup
@@ -136,6 +151,24 @@ func main() {
 	}
 }
 
+func writeAcceptedIDs(path string, ids []string, firstVoucher uint64, vouchers int) error {
+	file, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	out := bufio.NewWriter(file)
+	for index, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, err := fmt.Fprintf(out, "%s\t%d\t%d\n", id, firstVoucher+uint64(index%vouchers), index/vouchers+1); err != nil {
+			return err
+		}
+	}
+	return out.Flush()
+}
+
 func (c *counts) send(client *http.Client, endpoint, token string) {
 	outcome, message := send(client, endpoint, token)
 	switch outcome {
@@ -185,7 +218,7 @@ func send(client *http.Client, endpoint, token string) (responseOutcome, string)
 		return requestFailure(err)
 	}
 	if response.StatusCode == http.StatusAccepted && body.Success && body.Data.OrderID != "" {
-		return accepted, ""
+		return accepted, body.Data.OrderID
 	}
 	message := fmt.Sprintf("unexpected HTTP %d %q", response.StatusCode, body.Message)
 	switch {

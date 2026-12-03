@@ -24,12 +24,13 @@ import (
 	"gorm.io/gorm"
 )
 
-var orderIDPattern = regexp.MustCompile(`^(V2-(0[1-9]|1[0-6])-)?[A-Z2-7]{26}$`)
+var orderIDPattern = regexp.MustCompile(`^(V[23]-(0[1-9]|1[0-6])-)?[A-Z2-7]{26}$`)
 
 type Layout struct {
-	Sharded      bool
-	StockBuckets int
-	Cluster      *redis.ClusterClient
+	Sharded          bool
+	SubShardsEnabled bool
+	StockBuckets     int
+	Cluster          *redis.ClusterClient
 }
 
 type Admission struct {
@@ -127,35 +128,62 @@ func (s *Service) reserve(ctx context.Context, voucherID, userID uint64) (_ []st
 		}
 		span.End()
 	}()
-	headers := observe.TraceHeaders(ctx)
+	if activity, ok := s.cachedLayout(voucherID); ok && activity.RedisSubShards > 0 {
+		return s.reserveSubShard(ctx, activity, userID)
+	}
 	shards := [2]redisShard{0, activityShard(voucherID)}
 	if s.layout.Sharded {
 		shards[0], shards[1] = shards[1], shards[0]
 	}
-	var result []string
 	for _, shard := range shards {
-		event := orderEvent{Version: 1, ID: shard.newOrderID(), VoucherID: voucherID, UserID: userID, CreatedAt: time.Now().UTC(), TraceHeaders: headers}
-		payload, err := json.Marshal(event)
-		if err != nil {
-			return nil, err
-		}
-		key := shard.activity(voucherID)
-		keys := []string{key, key + ":buyers", orderKey(event.ID), shard.outbox(), shard.timeouts(), reservationBackupKey(event.ID)}
-		args := []any{strconv.FormatUint(userID, 10), event.ID, payload, s.pendingTimeout.Milliseconds(), s.admission.OutboxLimit, s.admission.PendingLimit, s.admission.MaxPendingAge.Milliseconds()}
-		client := s.redisFor(shard)
-		result, err = reserveStock.Run(ctx, client, keys, args...).StringSlice()
-		// Retry only cluster replies that reject the script before Lua executes.
-		for delay := 100 * time.Millisecond; shard != 0 && s.shardRedis != nil && isReservationRoutingError(err) && delay <= 400*time.Millisecond; delay *= 2 {
-			if !wait(ctx, delay+mathrand.N(delay/2)) {
-				return nil, ctx.Err()
-			}
-			result, err = reserveStock.Run(ctx, client, keys, args...).StringSlice()
-		}
+		result, err := s.reserveOnShard(ctx, shard, voucherID, userID)
 		if err != nil || len(result) != 2 || result[0] != "missing" {
 			return result, err
 		}
 	}
-	return result, nil
+	if s.db == nil || s.shardRedis == nil {
+		return []string{"missing", ""}, nil
+	}
+	activity, err := s.orderInventoryLayout(ctx, voucherID)
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && activity.RedisSubShards == 0) {
+		return []string{"missing", ""}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.reserveSubShard(ctx, activity, userID)
+}
+
+func (s *Service) reserveSubShard(ctx context.Context, activity Activity, userID uint64) ([]string, error) {
+	if !activity.RedisReady {
+		return []string{"missing", ""}, nil
+	}
+	result, err := s.reserveOnShard(ctx, activity.routeFor(userID), activity.ID, userID)
+	if err == nil && len(result) == 2 && result[0] == "missing" {
+		return nil, errors.New("prepared Redis sub-shard is missing")
+	}
+	return result, err
+}
+
+func (s *Service) reserveOnShard(ctx context.Context, shard redisShard, voucherID, userID uint64) ([]string, error) {
+	event := orderEvent{Version: 1, ID: shard.newOrderID(), VoucherID: voucherID, UserID: userID, CreatedAt: time.Now().UTC(), TraceHeaders: observe.TraceHeaders(ctx)}
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return nil, err
+	}
+	key := shard.activity(voucherID)
+	keys := []string{key, key + ":buyers", orderKey(event.ID), shard.outbox(), shard.timeouts(), reservationBackupKey(event.ID)}
+	args := []any{strconv.FormatUint(userID, 10), event.ID, payload, s.pendingTimeout.Milliseconds(), s.admission.OutboxLimit, s.admission.PendingLimit, s.admission.MaxPendingAge.Milliseconds()}
+	client := s.redisFor(shard)
+	result, err := reserveStock.Run(ctx, client, keys, args...).StringSlice()
+	// Retry only cluster replies that reject the script before Lua executes.
+	for delay := 100 * time.Millisecond; shard != 0 && s.shardRedis != nil && isReservationRoutingError(err) && delay <= 400*time.Millisecond; delay *= 2 {
+		if !wait(ctx, delay+mathrand.N(delay/2)) {
+			return nil, ctx.Err()
+		}
+		result, err = reserveStock.Run(ctx, client, keys, args...).StringSlice()
+	}
+	return result, err
 }
 
 func isReservationRoutingError(err error) bool {

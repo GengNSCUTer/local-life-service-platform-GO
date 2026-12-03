@@ -9,6 +9,13 @@ run_million_orders() {
     local max_orders=${ORDER_TEST_MAX_ORDERS:-1000000}
     [[ "$max_orders" =~ ^[1-9][0-9]{0,7}$ ]]
     (( total <= max_orders && max_orders <= 10000000 && users <= 100000 && activities <= 100 ))
+    local sub_shards=${ORDER_TEST_REDIS_SUB_SHARDS:-0} initial_stock=${ORDER_TEST_INITIAL_STOCK:-$users}
+    [[ "$sub_shards" =~ ^[048]$ && "$initial_stock" =~ ^[1-9][0-9]{0,8}$ ]]
+    if (( sub_shards > 0 )); then
+        [[ ${ORDER_TEST_CLUSTER:-0} == 1 && -n "$schedule" ]]
+        export SECKILL_REDIS_SUBSHARDS_ENABLED=true
+    fi
+    if [[ -z "$schedule" ]]; then [[ "$initial_stock" == "$users" ]]; fi
     "${mysql[@]}" -BN -e 'SELECT @@GLOBAL.innodb_flush_log_at_trx_commit, @@GLOBAL.sync_binlog, @@GLOBAL.log_bin, @@GLOBAL.innodb_redo_log_capacity' > "$work/orders-mysql-settings.tsv"
     local worker_pool=${ORDER_TEST_MYSQL_MAX_OPEN_CONNS:-56} relay_workers=${ORDER_TEST_RELAY_WORKERS:-56}
     [[ "$worker_pool" =~ ^[1-9][0-9]*$ && "$relay_workers" =~ ^[1-9][0-9]*$ ]] && (( worker_pool <= 120 )) || return 2
@@ -46,13 +53,13 @@ PY
     starts=$(date -u -d "+$lead seconds" +%FT%TZ)
     ends=$(date -u -d '+2 hours' +%FT%TZ)
     for (( index=0; index<activities; index++ )); do
-        "$work/api" prepare-seckill -voucher-id "$((first+index))" -stock "$users" -starts-at "$starts" -ends-at "$ends"
+        "$work/api" prepare-seckill -voucher-id "$((first+index))" -stock "$initial_stock" -redis-sub-shards "$sub_shards" -starts-at "$starts" -ends-at "$ends"
     done > "$work/prepare.log" 2>&1
     while (( $(date +%s) < $(date -d "$starts" +%s) )); do sleep .5; done
 
     if [[ -n "$schedule" ]]; then
         source scripts/order-profile.sh
-        order_test_profile "$first" "$users" "$activities" "$partitions" "$schedule"
+        order_test_profile "$first" "$users" "$activities" "$partitions" "$schedule" "$initial_stock"
         return
     fi
 
@@ -188,12 +195,12 @@ order_test_queues() {
             command=("$redis_bin/redis-cli" --raw -e -c -h "${seed%:*}" -p "${seed##*:}")
         fi
         for ((offset=0; offset<activities; offset++)); do
-            shard=$(((first+offset)%16+1))
-            if [[ -z ${seen[$shard]:-} ]]; then
-                printf -v prefix 'seckill:{orders:v2:%02d}:' "$shard"
-                prefixes+=("$prefix")
-                seen[$shard]=1
-            fi
+            while read -r prefix; do
+                if [[ -z ${seen[$prefix]:-} ]]; then
+                    prefixes+=("$prefix")
+                    seen[$prefix]=1
+                fi
+            done < <(order_test_shard_prefixes "$((first+offset))")
         done
     fi
     for queue in outbox timeouts; do
@@ -206,4 +213,15 @@ order_test_queues() {
         printf '%d ' "$total"
     done
     printf '\n'
+}
+
+order_test_shard_prefixes() {
+    local voucher=$1 index
+    if (( ${ORDER_TEST_REDIS_SUB_SHARDS:-0} > 0 )); then
+        for ((index=0; index<ORDER_TEST_REDIS_SUB_SHARDS; index++)); do
+            printf 'seckill:{orders:v3:%02d}:\n' "$(((voucher+index)%16+1))"
+        done
+    else
+        printf 'seckill:{orders:v2:%02d}:\n' "$((voucher%16+1))"
+    fi
 }

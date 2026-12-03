@@ -17,15 +17,16 @@ const timeoutKey = keyPrefix + "timeouts"
 const resolutionMarkerTTL = 7 * 24 * time.Hour
 
 var ErrStockWindowStarted = errors.New("Redis stock must be initialized before the activity starts")
+var errRedisSubShardUnavailable = errors.New("Redis sub-shard requires a cluster connection")
 var errReservationMismatch = errors.New("Redis buyer does not match reservation")
 var errUnreadableReservation = errors.New("reservation payload and backup are missing or invalid")
 
 var initActivity = redis.NewScript(`
 local t = redis.call('TIME')
 local now = t[1] * 1000 + math.floor(t[2] / 1000)
-local existing = redis.call('HMGET', KEYS[1], 'stock', 'starts_at', 'ends_at')
+local existing = redis.call('HMGET', KEYS[1], 'stock', 'starts_at', 'ends_at', 'quota')
 if existing[1] then
-    if existing[2] ~= ARGV[2] or existing[3] ~= ARGV[3] then
+    if existing[2] ~= ARGV[2] or existing[3] ~= ARGV[3] or (ARGV[4] and existing[4] ~= ARGV[1]) then
         return redis.error_reply('existing activity window differs')
     end
     return 1
@@ -34,6 +35,7 @@ if now >= tonumber(ARGV[2]) then
     return 0
 end
 redis.call('HSET', KEYS[1], 'stock', ARGV[1], 'starts_at', ARGV[2], 'ends_at', ARGV[3])
+if ARGV[4] then redis.call('HSET', KEYS[1], 'quota', ARGV[1]) end
 return 1
 `)
 
@@ -171,6 +173,9 @@ func orderKey(id string) string { return orderShard(id).prefix() + "order:" + id
 func reservationBackupKey(id string) string { return orderShard(id).prefix() + "reservation:" + id }
 
 func (s *Service) reservation(ctx context.Context, id string) (orderEvent, []byte, error) {
+	if orderShard(id) >= subShardStart && s.shardRedis == nil {
+		return orderEvent{}, nil, errRedisSubShardUnavailable
+	}
 	for _, key := range []string{orderKey(id), reservationBackupKey(id)} {
 		payload, err := s.redisFor(orderShard(id)).Get(ctx, key).Bytes()
 		if errors.Is(err, redis.Nil) || redis.HasErrorPrefix(err, "WRONGTYPE") {
@@ -189,6 +194,9 @@ func (s *Service) reservation(ctx context.Context, id string) (orderEvent, []byt
 
 func (s *Service) compensate(ctx context.Context, event orderEvent, stockLimit, totalStock string) error {
 	shard := orderShard(event.ID)
+	if shard >= subShardStart && s.shardRedis == nil {
+		return errRedisSubShardUnavailable
+	}
 	key := shard.activity(event.VoucherID)
 	result, err := compensateReservation.Run(ctx, s.redisFor(shard),
 		[]string{key, key + ":buyers", shard.prefix() + "resolution:" + event.ID, orderKey(event.ID), shard.outbox(), shard.timeouts(), reservationBackupKey(event.ID)},
@@ -204,6 +212,9 @@ func (s *Service) finalize(ctx context.Context, id string) error {
 }
 
 func (s *Service) finalizeOnShard(ctx context.Context, shard redisShard, id string) error {
+	if shard >= subShardStart && s.shardRedis == nil {
+		return errRedisSubShardUnavailable
+	}
 	return finalizeReservation.Run(ctx, s.redisFor(shard),
 		[]string{shard.prefix() + "order:" + id, shard.outbox(), shard.timeouts(), shard.prefix() + "reservation:" + id}, id).Err()
 }
@@ -215,7 +226,7 @@ func (s *Service) Prepare(ctx context.Context, activity Activity) error {
 		return errors.New("positive voucher ID, positive stock, and a valid activity window are required")
 	}
 	activity.RemainingStock = activity.TotalStock
-	if err := createActivity(ctx, s.db, s.ConfigureActivity(activity)); err != nil {
+	if err := createActivity(ctx, s.db, s.ConfigureActivity(activity), s.ValidateRedisSubShards); err != nil {
 		return fmt.Errorf("prepare MySQL activity: %w", err)
 	}
 	if err := s.db.WithContext(ctx).Table("seckill_activities").Take(&activity, "id = ?", activity.ID).Error; err != nil {
@@ -227,6 +238,9 @@ func (s *Service) Prepare(ctx context.Context, activity Activity) error {
 // InitializeStock prewarms persisted activity stock before sales open.
 // An existing Redis activity keeps its current stock.
 func (s *Service) InitializeStock(ctx context.Context, activity Activity) error {
+	if activity.RedisSubShards > 0 {
+		return s.initializeSubShards(ctx, activity)
+	}
 	shard := activity.RedisShard
 	initialized, err := initActivity.Run(ctx, s.redisFor(shard), []string{shard.activity(activity.ID)},
 		activity.TotalStock, activity.StartsAt.UnixMilli(), activity.EndsAt.UnixMilli()).Int()
@@ -234,6 +248,39 @@ func (s *Service) InitializeStock(ctx context.Context, activity Activity) error 
 		return fmt.Errorf("prepare Redis stock: %w", err)
 	}
 	if initialized == 0 {
+		return ErrStockWindowStarted
+	}
+	return nil
+}
+
+func (s *Service) initializeSubShards(ctx context.Context, activity Activity) error {
+	if s.shardRedis == nil {
+		return errRedisSubShardUnavailable
+	}
+	if activity.RedisReady {
+		return nil
+	}
+	for index := range activity.RedisSubShards {
+		shard := activity.subShard(index)
+		initialized, err := initActivity.Run(ctx, s.shardRedis, []string{shard.activity(activity.ID)},
+			activity.subShardQuota(index), activity.StartsAt.UnixMilli(), activity.EndsAt.UnixMilli(), "sub_shard").Int()
+		if err != nil {
+			return fmt.Errorf("prepare Redis sub-shard %d: %w", shard, err)
+		}
+		if initialized == 0 {
+			return ErrStockWindowStarted
+		}
+	}
+	update := s.db.WithContext(ctx).Table("seckill_activities").
+		Where("id = ? AND NOT redis_ready AND starts_at > UTC_TIMESTAMP(3)", activity.ID).UpdateColumn("redis_ready", true)
+	if update.Error != nil || update.RowsAffected == 1 {
+		return update.Error
+	}
+	layout, err := findInventoryLayout(ctx, s.db, activity.ID)
+	if err != nil {
+		return err
+	}
+	if !layout.RedisReady {
 		return ErrStockWindowStarted
 	}
 	return nil

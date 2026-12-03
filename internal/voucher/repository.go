@@ -59,7 +59,7 @@ func (r repository) listByShop(ctx context.Context, shopID uint64) ([]listing, e
 	return items, err
 }
 
-func (r repository) create(ctx context.Context, item Voucher, activity *seckill.Activity, key string, fingerprint [32]byte, configure func(seckill.Activity) seckill.Activity) (uint64, error) {
+func (r repository) create(ctx context.Context, item Voucher, activity *seckill.Activity, key string, fingerprint [32]byte, configure func(seckill.Activity) seckill.Activity, validate func(seckill.Activity) error) (uint64, error) {
 	var id uint64
 	for {
 		err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -73,8 +73,13 @@ func (r repository) create(ctx context.Context, item Voucher, activity *seckill.
 					return nil
 				}
 			}
-			if activity != nil && !activity.StartsAt.After(time.Now()) {
-				return errInvalidWindow
+			if activity != nil {
+				if !activity.StartsAt.After(time.Now()) {
+					return errInvalidWindow
+				}
+				if err := validate(*activity); err != nil {
+					return err
+				}
 			}
 			var shop struct{ ID uint64 }
 			if err := tx.Table("tb_shop").Select("id").Take(&shop, "id = ?", item.ShopID).Error; err != nil {

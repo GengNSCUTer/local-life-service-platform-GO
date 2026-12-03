@@ -141,6 +141,9 @@ func (s *Service) pollQueues(ctx context.Context, cursor *atomic.Uint64, poll fu
 }
 
 func (s *Service) publishOnShard(ctx context.Context, writer *kafka.Writer, shard redisShard, batchSize int) error {
+	if shard >= subShardStart && s.shardRedis == nil {
+		return errRedisSubShardUnavailable
+	}
 	client := s.redisFor(shard)
 	claimCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	started := time.Now()
@@ -259,11 +262,17 @@ func (s *Service) expireReservations(ctx context.Context, cursor *atomic.Uint64)
 }
 
 func (s *Service) expireOnShard(ctx context.Context, shard redisShard) error {
+	if shard >= subShardStart && s.shardRedis == nil {
+		return errRedisSubShardUnavailable
+	}
 	claimCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	id, err := claimDue.Run(claimCtx, s.redisFor(shard), []string{shard.timeouts()}, 15000).Text()
 	cancel()
 	if err != nil {
 		return err
+	}
+	if orderShard(id) != shard {
+		return s.retireUnreadableReservation(ctx, shard, id)
 	}
 	event, _, err := s.reservation(ctx, id)
 	if errors.Is(err, errUnreadableReservation) {
@@ -279,7 +288,10 @@ func (s *Service) expireOnShard(ctx context.Context, shard redisShard) error {
 	if order.Status == statusConfirmed {
 		return s.finalize(ctx, id)
 	}
-	_, err = s.syncResolution(ctx, event)
+	appliedReason, err := s.syncResolution(ctx, event)
+	if shard >= subShardStart && appliedReason == reasonInventoryMismatch && errors.Is(err, errReservationMismatch) {
+		return s.finalizeOnShard(ctx, shard, id)
+	}
 	return err
 }
 
@@ -559,6 +571,9 @@ func (s *Service) resolveDeadLetterOrder(ctx context.Context, event orderEvent, 
 	}
 	appliedReason, err := s.syncResolution(ctx, event)
 	if errors.Is(err, errReservationMismatch) {
+		if orderShard(event.ID) >= subShardStart && appliedReason == reasonInventoryMismatch {
+			return "manual_review", s.finalize(ctx, event.ID)
+		}
 		return "manual_review", nil
 	}
 	if err != nil {
