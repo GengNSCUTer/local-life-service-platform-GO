@@ -16,7 +16,9 @@ if [[ "$mode" == orders ]]; then
     [[ "$test_cluster" =~ ^[01]$ ]]
     if [[ "$test_cluster" == 1 ]]; then export SECKILL_REDIS_SHARDED=true; fi
 fi
-python3 - "$port" "$test_cluster" <<'PY'
+cluster_replicas=${ORDER_TEST_CLUSTER_REPLICAS:-0}
+[[ "$cluster_replicas" =~ ^[01]$ ]]
+python3 - "$port" "$test_cluster" "$cluster_replicas" <<'PY'
 import socket
 import sys
 
@@ -25,9 +27,11 @@ if not 1024 <= port <= 65525:
     sys.exit('Choose STAGE7_BASE_PORT between 1024 and 65525')
 ports = list(range(port, port + 11))
 if sys.argv[2] == '1':
-    if port > 55525:
-        sys.exit('Choose STAGE7_BASE_PORT below 55526 for the Redis cluster bus')
-    ports.extend(range(port + 10008, port + 10011))
+    nodes = 3 + 3 * int(sys.argv[3])
+    if port + 10007 + nodes > 65535:
+        sys.exit('Choose a lower STAGE7_BASE_PORT for the Redis cluster bus')
+    ports = list(range(port, port + 8 + nodes))
+    ports.extend(range(port + 10008, port + 10008 + nodes))
 for number in ports:
     with socket.socket() as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -201,13 +205,13 @@ start_redis() {
 start_cluster() {
     local offset node addr attempt
     local -a nodes=()
-    for offset in 8 9 10; do
+    for ((offset=8; offset<11+3*cluster_replicas; offset++)); do
         node=$((port+offset))
         addr="127.0.0.1:$node"
         nodes+=("$addr")
         mkdir -p "$work/source/redis-$node"
         "$redis_bin/redis-server" --bind 127.0.0.1 --port "$node" --requirepass "$REDIS_PASSWORD" --masterauth "$REDIS_PASSWORD" \
-            --cluster-enabled yes --cluster-config-file nodes.conf --dir "$work/source/redis-$node" --save '' \
+            --cluster-enabled yes --cluster-node-timeout 3000 --cluster-config-file nodes.conf --dir "$work/source/redis-$node" --save '' \
             --appendonly yes --appendfsync everysec > "$work/redis-$node.log" 2>&1 &
         cluster_pids+=("$!")
         for attempt in $(seq 1 50); do
@@ -216,7 +220,7 @@ start_cluster() {
         done
         "$redis_bin/redis-cli" -p "$node" ping | grep -qx PONG
     done
-    timeout 30 "$redis_bin/redis-cli" --cluster create "${nodes[@]}" --cluster-yes > "$work/redis-cluster-create.log"
+    timeout 30 "$redis_bin/redis-cli" --cluster create "${nodes[@]}" --cluster-replicas "$cluster_replicas" --cluster-yes > "$work/redis-cluster-create.log"
     SECKILL_REDIS_CLUSTER_ADDRS=$(IFS=,; echo "${nodes[*]}")
     export SECKILL_REDIS_CLUSTER_ADDRS
     "$redis_bin/redis-cli" --raw -p "$((port+8))" CLUSTER NODES > "$work/redis-cluster-nodes.txt"
