@@ -12,10 +12,16 @@ import (
 	"gorm.io/gorm"
 )
 
-var previewCompensation = redis.NewScript(`
+var previewCompensation = redis.NewScript(redisQuotaFenceLua + `
 local stock = tonumber(redis.call('HGET', KEYS[1], 'stock'))
 local total = tonumber(ARGV[3])
-if not stock or stock < 0 or stock > total then
+if ARGV[3] == 'dynamic' then
+    if redis.call('HGET', KEYS[1], 'quota_fence') ~= quota_epoch() then
+        return 'redis_quota_fenced'
+    end
+    total = tonumber(redis.call('HGET', KEYS[1], 'quota'))
+end
+if not stock or not total or stock < 0 or stock > total then
     return 'invalid_stock'
 end
 if redis.call('HLEN', KEYS[2]) + stock ~= total then
@@ -117,6 +123,9 @@ func (s *Service) RepairCompensation(ctx context.Context, id string, apply bool)
 	}
 	key := shard.activity(order.VoucherID)
 	stockTotal := strconv.FormatUint(uint64(activity.quotaFor(order.UserID)), 10)
+	if activity.RedisRebalance {
+		stockTotal = "dynamic"
+	}
 	outcome, err := previewCompensation.Run(ctx, s.redisFor(shard), []string{key, key + ":buyers", shard.prefix() + "resolution:" + id},
 		strconv.FormatUint(order.UserID, 10), id, stockTotal).Text()
 	if redis.HasErrorPrefix(err, "WRONGTYPE") {

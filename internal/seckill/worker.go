@@ -48,6 +48,9 @@ func (s *Service) RunWorkers(ctx context.Context, brokers []string, client *kafk
 	var relayCursor, timeoutCursor atomic.Uint64
 	workers.Go(func() { s.measuredWorker("expiration", func() { s.expireReservations(ctx, &timeoutCursor) }) })
 	workers.Go(func() { s.measuredWorker("compensation", func() { s.reconcileResolutions(ctx) }) })
+	if s.shardRedis != nil {
+		workers.Go(func() { s.measuredWorker("redis_rebalance", func() { s.rebalanceStock(ctx) }) })
+	}
 	if !s.retry(ctx, "provision topics", func(operation context.Context) error {
 		return CreateTopics(operation, client)
 	}) {

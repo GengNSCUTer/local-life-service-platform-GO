@@ -62,6 +62,9 @@ type Config struct {
 	KafkaOrderMySQLBatch   bool
 	SeckillPendingTimeout  time.Duration
 
+	SeckillRedisRebalance    bool
+	SeckillStockBucketSpread bool
+
 	SocialNotificationRedisAddr     string
 	SocialNotificationRedisPassword string
 }
@@ -84,6 +87,8 @@ func Load() Config {
 	authDevLogCodes, _ := strconv.ParseBool(env("AUTH_DEV_LOG_CODES", "false"))
 	seckillSharded, _ := strconv.ParseBool(env("SECKILL_REDIS_SHARDED", "false"))
 	seckillSubShardsEnabled, _ := strconv.ParseBool(env("SECKILL_REDIS_SUBSHARDS_ENABLED", "false"))
+	stockBucketSpread, _ := strconv.ParseBool(env("SECKILL_MYSQL_BUCKET_SPREAD", "false"))
+	seckillRedisRebalance, _ := strconv.ParseBool(env("SECKILL_REDIS_REBALANCE", "false"))
 	orderMySQLBatch, _ := strconv.ParseBool(env("KAFKA_ORDER_MYSQL_BATCH", "false"))
 	var seckillCluster []string
 	for _, addr := range strings.Split(env("SECKILL_REDIS_CLUSTER_ADDRS", ""), ",") {
@@ -159,6 +164,9 @@ func Load() Config {
 		KafkaOrderConcurrency:  min(positiveIntEnv("KAFKA_ORDER_PROCESS_CONCURRENCY", 0), 4),
 		KafkaOrderMySQLBatch:   orderMySQLBatch,
 		SeckillPendingTimeout:  durationEnv("SECKILL_PENDING_TIMEOUT", 15*time.Minute),
+
+		SeckillRedisRebalance:    seckillRedisRebalance,
+		SeckillStockBucketSpread: stockBucketSpread,
 
 		SocialNotificationRedisAddr:     env("SOCIAL_NOTIFICATION_REDIS_ADDR", ""),
 		SocialNotificationRedisPassword: env("SOCIAL_NOTIFICATION_REDIS_PASSWORD", ""),

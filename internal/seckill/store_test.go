@@ -17,7 +17,7 @@ import (
 func TestConcurrentConfirmationAndTimeoutKeepStockConsistent(t *testing.T) {
 	dsn := os.Getenv("HMDP_SECKILL_TEST_DSN")
 	if dsn == "" {
-		t.Skip("set HMDP_SECKILL_TEST_DSN to an isolated database with migrations through 010")
+		t.Skip("set HMDP_SECKILL_TEST_DSN to an isolated database with current seckill migrations")
 	}
 	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
@@ -92,7 +92,7 @@ func TestConcurrentConfirmationAndTimeoutKeepStockConsistent(t *testing.T) {
 func TestPersistOrderCanBeReplayedAfterStockReachesZero(t *testing.T) {
 	dsn := os.Getenv("HMDP_SECKILL_TEST_DSN")
 	if dsn == "" {
-		t.Skip("set HMDP_SECKILL_TEST_DSN to an isolated database with migrations through 010")
+		t.Skip("set HMDP_SECKILL_TEST_DSN to an isolated database with current seckill migrations")
 	}
 	db, err := gorm.Open(mysql.Open(dsn))
 	if err != nil {
@@ -151,7 +151,7 @@ func TestPersistOrderCanBeReplayedAfterStockReachesZero(t *testing.T) {
 func TestCancelledOrderCanBeReplayedAndBuyerCanPurchaseAgain(t *testing.T) {
 	dsn := os.Getenv("HMDP_SECKILL_TEST_DSN")
 	if dsn == "" {
-		t.Skip("set HMDP_SECKILL_TEST_DSN to an isolated database with migrations through 010")
+		t.Skip("set HMDP_SECKILL_TEST_DSN to an isolated database with current seckill migrations")
 	}
 	db, err := gorm.Open(mysql.Open(dsn))
 	if err != nil {
@@ -226,7 +226,7 @@ func TestCancelledOrderCanBeReplayedAndBuyerCanPurchaseAgain(t *testing.T) {
 func TestStockBucketFallbackAndRefund(t *testing.T) {
 	dsn := os.Getenv("HMDP_SECKILL_TEST_DSN")
 	if dsn == "" {
-		t.Skip("set HMDP_SECKILL_TEST_DSN to an isolated database with migrations through 010")
+		t.Skip("set HMDP_SECKILL_TEST_DSN to an isolated database with current seckill migrations")
 	}
 	db, err := gorm.Open(mysql.Open(dsn))
 	if err != nil {

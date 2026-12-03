@@ -27,10 +27,12 @@ import (
 var orderIDPattern = regexp.MustCompile(`^(V[23]-(0[1-9]|1[0-6])-)?[A-Z2-7]{26}$`)
 
 type Layout struct {
-	Sharded          bool
-	SubShardsEnabled bool
-	StockBuckets     int
-	Cluster          *redis.ClusterClient
+	Sharded           bool
+	SubShardsEnabled  bool
+	RedisRebalance    bool
+	StockBuckets      int
+	StockBucketSpread bool
+	Cluster           *redis.ClusterClient
 }
 
 type Admission struct {
@@ -95,7 +97,7 @@ func (s *Service) submit(c *gin.Context) {
 	data := gin.H{"orderId": result[1]}
 	outcome := result[0]
 	switch outcome {
-	case "accepted", "duplicate", "missing", "closed", "sold_out", "overloaded", "pending_overloaded", "pending_age_overloaded":
+	case "accepted", "duplicate", "missing", "closed", "sold_out", "overloaded", "pending_overloaded", "pending_age_overloaded", "stock_rebalancing", "stock_fenced":
 	default:
 		outcome = "error"
 	}
@@ -110,7 +112,7 @@ func (s *Service) submit(c *gin.Context) {
 		httpx.Respond(c, http.StatusNotFound, "activity unavailable", nil)
 	case "closed":
 		httpx.Respond(c, http.StatusConflict, "activity is outside its sale window", nil)
-	case "overloaded", "pending_overloaded", "pending_age_overloaded":
+	case "overloaded", "pending_overloaded", "pending_age_overloaded", "stock_rebalancing", "stock_fenced":
 		c.Header("Retry-After", "1")
 		httpx.Respond(c, http.StatusServiceUnavailable, "seckill temporarily overloaded", nil)
 	case "sold_out":
@@ -161,7 +163,7 @@ func (s *Service) reserveSubShard(ctx context.Context, activity Activity, userID
 	if !activity.RedisReady {
 		return []string{"missing", ""}, nil
 	}
-	result, err := s.reserveOnShard(ctx, activity.routeFor(userID), activity.ID, userID)
+	result, err := s.reserveWithLayout(ctx, activity.routeFor(userID), activity.ID, userID, activity.RedisRebalance)
 	if err == nil && len(result) == 2 && result[0] == "missing" {
 		return nil, errors.New("prepared Redis sub-shard is missing")
 	}
@@ -169,6 +171,10 @@ func (s *Service) reserveSubShard(ctx context.Context, activity Activity, userID
 }
 
 func (s *Service) reserveOnShard(ctx context.Context, shard redisShard, voucherID, userID uint64) ([]string, error) {
+	return s.reserveWithLayout(ctx, shard, voucherID, userID, false)
+}
+
+func (s *Service) reserveWithLayout(ctx context.Context, shard redisShard, voucherID, userID uint64, rebalance bool) ([]string, error) {
 	event := orderEvent{Version: 1, ID: shard.newOrderID(), VoucherID: voucherID, UserID: userID, CreatedAt: time.Now().UTC(), TraceHeaders: observe.TraceHeaders(ctx)}
 	payload, err := json.Marshal(event)
 	if err != nil {
@@ -177,6 +183,9 @@ func (s *Service) reserveOnShard(ctx context.Context, shard redisShard, voucherI
 	key := shard.activity(voucherID)
 	keys := []string{key, key + ":buyers", orderKey(event.ID), shard.outbox(), shard.timeouts(), reservationBackupKey(event.ID)}
 	args := []any{strconv.FormatUint(userID, 10), event.ID, payload, s.pendingTimeout.Milliseconds(), s.admission.OutboxLimit, s.admission.PendingLimit, s.admission.MaxPendingAge.Milliseconds()}
+	if rebalance {
+		args = append(args, "rebalance")
+	}
 	client := s.redisFor(shard)
 	result, err := reserveStock.Run(ctx, client, keys, args...).StringSlice()
 	// Retry only cluster replies that reject the script before Lua executes.

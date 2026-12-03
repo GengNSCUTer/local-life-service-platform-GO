@@ -140,6 +140,9 @@ func (s *Service) syncResolutionWithGuard(ctx context.Context, event orderEvent,
 			return state.Reason, errReservationMismatch
 		}
 		totalStock = strconv.FormatUint(uint64(activity.quotaFor(event.UserID)), 10)
+		if activity.RedisRebalance {
+			totalStock = "dynamic"
+		}
 	} else if state.Reason == reasonInventoryMismatch {
 		var activity Activity
 		if err := s.db.WithContext(ctx).Table("seckill_activities AS a").Select(BucketRemainingSQL+" AS remaining_stock").

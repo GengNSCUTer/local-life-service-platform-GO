@@ -67,3 +67,31 @@ ORDER_TEST_USERS=512 ORDER_TEST_SCHEDULE=1@1 ORDER_TEST_CLUSTER_REPLICAS=1 \
 ```
 
 真实落单对照用相同命令切换 `ORDER_TEST_REDIS_SUB_SHARDS=0`、`4`、`8`。另加 `ORDER_TEST_RESTART_WORKER_AT=4` 可验证发压期间重启 Worker。运行目录保留 Redis 拓扑、每档结果、原始采样和订单对账。
+
+## 固定用户路由下的配额调拨
+
+迁移至 `019_seckill_redis_rebalance.sql` 后，同步更新 API 和 Worker。设置 `SECKILL_REDIS_REBALANCE=true` 为随后创建的 V3 活动启用调拨。活动在 MySQL 中保存开关，已创建的活动按持久化设置运行。要求 Redis Cluster 的应用连接能执行 `INFO`。开启调拨的活动需要保留 MySQL 调拨流水和 Redis 同槽调拨标记，供重放和对账使用。
+
+用户继续从原片预占。原片缺货时 Lua 记录短时补货需求，HTTP 返回 `503` 和 `Retry-After: 1`。Worker 每 500 ms 扫描需求，从近期未请求补货的片转移未预占库存。小于等于 16 张时可一次转完，较大批次转移可用库存的一半，每批最多 1,024 张。Worker 确认 MySQL 库存与各片可售库存归零且无在途调拨后，写入短时售罄标记，使请求返回 `409`。
+
+MySQL 每张券最多保存一个在途调拨。Worker 先扣调出片的库存和配额，再给调入片增加相同数量。两个 Lua 分别记录同槽幂等标记。Redis 切主后先暂停旧配额接单。Worker 校验复制链路、配额净额、最近流水标记和买家数量后恢复。有在途调拨、配额异常、流水标记缺失或复制链路无法匹配时继续暂停，`audit-seckill` 可查看 `redis_stock_transfer_in_flight` 或 `redis_quota_fenced`。取消仍退回原片，补偿使用该片当前配额。运行中的活动发生无法核实的回滚或槽迁移时，需要人工核对受影响活动。Redis 使用异步复制，已受理的预占仍受持久化和复制策略影响，MySQL 唯一资格与条件扣减保护最终确认。
+
+### 本机端到端复测
+
+2026 年 12 月 3 日使用隔离的 Redis 7.2 Cluster（三主三副本）、Kafka 4.3.1、MySQL 8.4.10 和真实 API、Worker。每组 40 张库存、100 个不同用户，按 `95 / 3 / 1 / 1` 投到四片。测试客户端按响应头每秒重试。
+
+| 策略 | 最终确认 | 剩余库存 | 可重试响应 | 客户端结束耗时 |
+| --- | ---: | ---: | ---: | ---: |
+| 固定配额 | 15 | 25 | 0 | 0.10 秒 |
+| 动态调拨，每次转半 | 40 | 0 | 901 | 13.78 秒 |
+| 动态调拨，小额一次转完 | 40 | 0 | 288 | 4.27 秒 |
+
+最终版本将 25 张余券分三次调给热片。两组 Redis 库存、MySQL 库存、确认订单和唯一资格均对账通过。耗时包括客户端重试和最终售罄判定，两种调拨配置各跑一组。Redis 集成测试还执行了源片扣减后 Worker 重放、多 Worker 并发重试、取消后重买、真实协调切主及模拟源片调拨记录和扣减回滚。活动出现回滚证据时保持暂停。
+
+```bash
+# 先在隔离实例应用所有迁移。切主开关仅适用于可演练的三主三副本集群。
+HMDP_SECKILL_SKEW_DSN='user:password@tcp(127.0.0.1:3306)/test?parseTime=true' \
+HMDP_SECKILL_CLUSTER_TEST_ADDRS=127.0.0.1:7000,127.0.0.1:7001,127.0.0.1:7002 \
+HMDP_SECKILL_CLUSTER_TEST_FAILOVER=true \
+  go test ./internal/seckill -run '^TestRedisSubShardRebalance$' -v
+```

@@ -34,6 +34,7 @@ func (s *Service) ConfigureActivity(activity Activity) Activity {
 	if s.layout.Sharded && activity.RedisSubShards == 0 {
 		activity.RedisShard = activityShard(activity.ID)
 	}
+	activity.RedisRebalance = activity.RedisSubShards > 0 && s.layout.RedisRebalance
 	if s.layout.StockBuckets > 1 && activity.TotalStock > 1 {
 		activity.StockBuckets = uint8(min(int(activity.TotalStock), s.layout.StockBuckets, 32))
 	}
@@ -59,7 +60,7 @@ func InsertActivity(tx *gorm.DB, activity Activity) error {
 
 func findInventoryLayout(ctx context.Context, db *gorm.DB, voucherID uint64) (Activity, error) {
 	var activity Activity
-	err := db.WithContext(ctx).Table("seckill_activities").Select("id, total_stock, redis_shard, stock_buckets, redis_sub_shards, redis_ready").Take(&activity, "id = ?", voucherID).Error
+	err := db.WithContext(ctx).Table("seckill_activities").Select("id, total_stock, redis_shard, stock_buckets, redis_sub_shards, redis_ready, redis_rebalance").Take(&activity, "id = ?", voucherID).Error
 	return activity, err
 }
 
@@ -109,10 +110,34 @@ func stockUpdateOutcome(update *gorm.DB) string {
 	return operationOutcome(update.Error)
 }
 
+// Mix both low and high bits so patterned user IDs do not all pick the same
+// bucket. The order stores the actual bucket, including after a fallback.
+func stockBucketHash(userID uint64) uint64 {
+	hash := userID + 0x9e3779b97f4a7c15
+	hash = (hash ^ (hash >> 30)) * 0xbf58476d1ce4e5b9
+	hash = (hash ^ (hash >> 27)) * 0x94d049bb133111eb
+	return hash ^ (hash >> 31)
+}
+
+// Each consecutive block of count user IDs visits every bucket once. Mixing
+// the block number also disperses IDs that share the same remainder.
+func (s *Service) preferredStockBucket(userID uint64, count uint8) uint8 {
+	divisor := uint64(count)
+	if !s.layout.StockBucketSpread {
+		return uint8(userID % divisor)
+	}
+	rotation := stockBucketHash(userID/divisor) % divisor
+	return uint8((userID%divisor + rotation) % divisor)
+}
+
 func (s *Service) persistBucketOrder(tx *gorm.DB, order Order, count uint8) error {
 	// Take the order and buyer locks before the inventory lock. Cancellation takes
 	// the same order lock, and confirms across buckets share no exclusive activity lock.
-	start := uint8(order.UserID % uint64(count))
+	start := s.preferredStockBucket(order.UserID, count)
+	fallback := start
+	if s.layout.StockBucketSpread {
+		fallback = uint8((stockBucketHash(order.UserID) >> 32) % uint64(count))
+	}
 	order.StockBucket = &start
 	if err := s.insertOrder(tx, &order); err != nil {
 		return err
@@ -120,8 +145,14 @@ func (s *Service) persistBucketOrder(tx *gorm.DB, order Order, count uint8) erro
 	if err := s.insertOrderClaim(tx, order); err != nil {
 		return err
 	}
-	for offset := range count {
-		bucket := (start + offset) % count
+	for attempt := range count + 1 {
+		bucket := start
+		if attempt > 0 {
+			bucket = (fallback + attempt - 1) % count
+			if bucket == start {
+				continue
+			}
+		}
 		started := time.Now()
 		update := tx.Table("seckill_stock_buckets").Where("voucher_id = ? AND bucket = ? AND remaining_stock > 0", order.VoucherID, bucket).
 			UpdateColumn("remaining_stock", gorm.Expr("remaining_stock - 1"))
@@ -130,7 +161,7 @@ func (s *Service) persistBucketOrder(tx *gorm.DB, order Order, count uint8) erro
 			return update.Error
 		}
 		if update.RowsAffected == 1 {
-			if offset == 0 {
+			if attempt == 0 {
 				return nil
 			}
 			started := time.Now()

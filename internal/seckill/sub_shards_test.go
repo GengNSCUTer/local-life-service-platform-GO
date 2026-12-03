@@ -40,7 +40,7 @@ func TestSubShardAuditRejectsOffsettingInventoryErrors(t *testing.T) {
 		{stock: 10, quota: 10, startsAt: 1, endsAt: 2, present: true, valid: true},
 	}
 	confirmed := map[redisShard]int64{activity.subShard(0): 1, activity.subShard(1): 1}
-	auditSubShardInventory(&audit, activity, snapshots, confirmed, 1, 2)
+	auditSubShardInventory(&audit, activity, snapshots, confirmed, 1, 2, stockTransferProjection{})
 	if audit.Status != auditManual || audit.RedisSubShards[0].Status != auditManual {
 		t.Fatalf("audit passed despite a confirmed order missing from its own shard: %+v", audit)
 	}

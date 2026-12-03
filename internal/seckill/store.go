@@ -30,6 +30,7 @@ type Activity struct {
 	StockBuckets   uint8      `json:"-"`
 	RedisSubShards uint8      `json:"-"`
 	RedisReady     bool       `json:"-"`
+	RedisRebalance bool       `json:"-"`
 }
 
 type Order struct {

@@ -77,7 +77,7 @@ func (s *Service) persistOrderBatch(ctx context.Context, events []orderEvent) (b
 		if err != nil || activity.StockBuckets == 0 || !activity.accepts(event) {
 			return false, err
 		}
-		bucket := uint8(event.UserID % uint64(activity.StockBuckets))
+		bucket := s.preferredStockBucket(event.UserID, activity.StockBuckets)
 		order := event.order(statusConfirmed)
 		order.StockBucket = &bucket
 		orders[i] = order

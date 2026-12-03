@@ -21,13 +21,33 @@ var errRedisSubShardUnavailable = errors.New("Redis sub-shard requires a cluster
 var errReservationMismatch = errors.New("Redis buyer does not match reservation")
 var errUnreadableReservation = errors.New("reservation payload and backup are missing or invalid")
 
-var initActivity = redis.NewScript(`
+// A restarted or promoted primary may have rolled back a donor debit. Redis
+// installs a different replication ID on promotion, even on the same process.
+const redisQuotaFenceLua = `
+local function quota_epoch()
+    local info = redis.call('INFO', 'server', 'replication')
+    local run = string.match(info, 'run_id:([0-9a-f]+)')
+    local repl = string.match(info, 'master_replid:([0-9a-f]+)')
+    if not run or not repl then
+        error('Redis quota epoch is unavailable')
+    end
+    return run .. ':' .. repl, string.match(info, 'master_replid2:([0-9a-f]+)')
+end
+`
+
+var initActivity = redis.NewScript(redisQuotaFenceLua + `
 local t = redis.call('TIME')
 local now = t[1] * 1000 + math.floor(t[2] / 1000)
-local existing = redis.call('HMGET', KEYS[1], 'stock', 'starts_at', 'ends_at', 'quota')
+local existing = redis.call('HMGET', KEYS[1], 'stock', 'starts_at', 'ends_at', 'quota', 'quota_fence')
 if existing[1] then
     if existing[2] ~= ARGV[2] or existing[3] ~= ARGV[3] or (ARGV[4] and existing[4] ~= ARGV[1]) then
         return redis.error_reply('existing activity window differs')
+    end
+    if ARGV[5] and existing[5] ~= quota_epoch() then
+        if now >= tonumber(ARGV[2]) or existing[1] ~= ARGV[1] then
+            return redis.error_reply('Redis quota is fenced')
+        end
+        redis.call('HSET', KEYS[1], 'quota_fence', (quota_epoch()))
     end
     return 1
 end
@@ -36,10 +56,14 @@ if now >= tonumber(ARGV[2]) then
 end
 redis.call('HSET', KEYS[1], 'stock', ARGV[1], 'starts_at', ARGV[2], 'ends_at', ARGV[3])
 if ARGV[4] then redis.call('HSET', KEYS[1], 'quota', ARGV[1]) end
+if ARGV[5] then redis.call('HSET', KEYS[1], 'quota_fence', (quota_epoch())) end
 return 1
 `)
 
-var reserveStock = redis.NewScript(`
+var reserveStock = redis.NewScript(redisQuotaFenceLua + `
+if ARGV[8] and redis.call('HGET', KEYS[1], 'quota_fence') ~= quota_epoch() then
+    return {'stock_fenced', ''}
+end
 local previous = redis.call('HGET', KEYS[2], ARGV[1])
 if previous then
     return {'duplicate', previous}
@@ -54,6 +78,13 @@ if now < tonumber(activity[2]) or now >= tonumber(activity[3]) then
     return {'closed', ''}
 end
 if tonumber(activity[1]) <= 0 then
+    if ARGV[8] and (tonumber(redis.call('HGET', KEYS[1], 'sold_out_until')) or 0) <= now then
+        local requested = tonumber(redis.call('HGET', KEYS[1], 'rebalance_until')) or 0
+        if requested < now + 5000 then
+            redis.call('HSET', KEYS[1], 'rebalance_until', now + 10000)
+        end
+        return {'stock_rebalancing', ''}
+    end
     return {'sold_out', ''}
 end
 local limit = tonumber(ARGV[5]) or 0
@@ -110,9 +141,16 @@ end
 return due
 `)
 
-var compensateReservation = redis.NewScript(`
+var compensateReservation = redis.NewScript(redisQuotaFenceLua + `
 local resolutionKey = KEYS[3]
 local total = tonumber(ARGV[5])
+if ARGV[5] == 'dynamic' then
+    if redis.call('HGET', KEYS[1], 'quota_fence') ~= quota_epoch() then
+        return 2
+    end
+    total = tonumber(redis.call('HGET', KEYS[1], 'quota'))
+    if not total then return 2 end
+end
 if total then
     local stock = tonumber(redis.call('HGET', KEYS[1], 'stock'))
     if not stock or stock < 0 or stock > total then
@@ -262,8 +300,11 @@ func (s *Service) initializeSubShards(ctx context.Context, activity Activity) er
 	}
 	for index := range activity.RedisSubShards {
 		shard := activity.subShard(index)
-		initialized, err := initActivity.Run(ctx, s.shardRedis, []string{shard.activity(activity.ID)},
-			activity.subShardQuota(index), activity.StartsAt.UnixMilli(), activity.EndsAt.UnixMilli(), "sub_shard").Int()
+		args := []any{activity.subShardQuota(index), activity.StartsAt.UnixMilli(), activity.EndsAt.UnixMilli(), "sub_shard"}
+		if activity.RedisRebalance {
+			args = append(args, "rebalance")
+		}
+		initialized, err := initActivity.Run(ctx, s.shardRedis, []string{shard.activity(activity.ID)}, args...).Int()
 		if err != nil {
 			return fmt.Errorf("prepare Redis sub-shard %d: %w", shard, err)
 		}

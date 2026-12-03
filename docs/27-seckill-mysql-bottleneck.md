@@ -89,3 +89,25 @@ STAGE7_BASE_PORT=22500 ORDER_TEST_USERS=10000 ORDER_TEST_SCHEDULE=6250@160 \
 ```
 
 连接池对照使用基线提交 `7d2f618`。缓存、先写后回查、第一轮小批事务分别使用 `e21ec1a`、`c6c15fa` 和 `887e966`。最终代码保留逐笔查重、小批事务和布局缓存。`orders-report.md` 保存发压和对账结论，`orders-breakdown.tsv` 保存阶段耗时，`orders-*-restart.tsv` 保存强杀触发时的状态。开启诊断后，`metrics` 目录额外记录行锁对象、redo 等待、节点 CPU、Lua 延迟和单券 outbox 队首年龄。
+
+## MySQL 库存桶偏斜复测
+
+2026 年 12 月 3 日使用独立的 MySQL 8.4.10，固定 32 桶、24 路并发和每批 4 单。每组从空活动确认 8,000 笔，库存也为 8,000 张。均匀组使用连续用户 ID，偏斜组中 95% 的不同用户在旧路由下映射到同一个桶。对照直接经过生产单笔和批量 MySQL 写入函数，表中是各三轮中位数，P99 统计一批从开始写入到完成回退的耗时。
+
+| 组别 | 确认吞吐 | 窗口 P99 | 批量回退 | 累计行锁等待 |
+| --- | ---: | ---: | ---: | ---: |
+| 原路由，均匀 | 10,920 笔/秒 | 17.8 ms | 0 / 2,000 | 5.21 秒 |
+| 原路由，偏斜 | 155 笔/秒 | 1,171.4 ms | 1,934 / 2,000 | 1,154.33 秒 |
+| 新路由，均匀 | 9,014 笔/秒 | 53.1 ms | 2 / 2,000 | 11.38 秒 |
+| 新路由，偏斜 | 6,647 笔/秒 | 45.6 ms | 136 / 2,000 | 13.84 秒 |
+
+每组均写入 8,000 笔确认订单和 8,000 条唯一资格，库存归零。新策略对每组连续的用户 ID 轮换首选桶，对首选桶耗尽时的探桶起点再做散列。均匀组本机结果有退化，因此增加独立的 `SECKILL_MYSQL_BUCKET_SPREAD` 开关，默认关闭。存量订单取消仍按订单记录的实际扣减桶返还。
+
+```bash
+# 需要隔离 MySQL、完整迁移和 performance_schema.global_status 的读取权限。
+HMDP_SECKILL_SKEW_DSN='user:password@tcp(127.0.0.1:3306)/test?parseTime=true' \
+SECKILL_MYSQL_BUCKET_SPREAD=false \
+  go test ./internal/seckill -run '^TestMySQLStockSkew$' -count=3 -v
+```
+
+将 `SECKILL_MYSQL_BUCKET_SPREAD` 改为 `true` 复测开启组。数据库目录位于容器的 tmpfs。表中吞吐用于比较两种路由，Kafka lag 和生产磁盘吞吐需要在端到端负载中另测。

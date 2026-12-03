@@ -1,0 +1,323 @@
+package seckill
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+)
+
+const transferTable = "seckill_redis_transfers"
+
+const (
+	transferPending = "pending"
+	transferDebited = "debited"
+	transferDone    = "done"
+	transferSkipped = "skipped"
+)
+
+var readRebalanceStock = redis.NewScript(redisQuotaFenceLua + `
+local stock = redis.call('HMGET', KEYS[1], 'stock', 'rebalance_until', 'quota_fence')
+if not stock[1] then return {-1, 0} end
+if stock[3] ~= quota_epoch() then return {-1, 1} end
+local t = redis.call('TIME')
+local now = t[1] * 1000 + math.floor(t[2] / 1000)
+return {tonumber(stock[1]), (tonumber(stock[2]) or 0) > now and 1 or 0}
+`)
+
+var markRebalanceSoldOut = redis.NewScript(`
+if redis.call('HGET', KEYS[1], 'stock') ~= '0' then return 0 end
+local t = redis.call('TIME')
+local now = t[1] * 1000 + math.floor(t[2] / 1000)
+redis.call('HSET', KEYS[1], 'sold_out_until', now + 1500)
+return 1
+`)
+
+// Transfer IDs stay strings so Lua preserves all 64 bits. Each slot commits its
+// marker and stock change in the same Redis command.
+var changeQuota = redis.NewScript(redisQuotaFenceLua + `
+local key = KEYS[1]
+local marker = 'transfer:' .. ARGV[1]
+local fields = redis.call('HMGET', key, 'stock', 'quota', 'quota_fence', marker, 'rebalance_until')
+if fields[3] ~= quota_epoch() then return 'fenced' end
+if fields[4] then return fields[4] end
+local stock = tonumber(fields[1])
+local quota = tonumber(fields[2])
+local quantity = tonumber(ARGV[2])
+if not stock or not quota or stock < 0 or stock + redis.call('HLEN', KEYS[2]) ~= quota then
+    return 'invalid'
+end
+if quantity < 0 then
+    local t = redis.call('TIME')
+    local now = t[1] * 1000 + math.floor(t[2] / 1000)
+    if stock < -quantity or (tonumber(fields[5]) or 0) > now then
+        redis.call('HSET', key, marker, 'skipped')
+        return 'skipped'
+    end
+end
+redis.call('HSET', key, 'stock', stock + quantity, 'quota', quota + quantity, marker, 'applied')
+if quantity > 0 then redis.call('HDEL', key, 'rebalance_until', 'sold_out_until') end
+return 'applied'
+`)
+
+var resumeQuota = redis.NewScript(redisQuotaFenceLua + `
+local current, previous = quota_epoch()
+local fields = redis.call('HMGET', KEYS[1], 'quota_fence', 'stock', 'quota', 'transfer:' .. ARGV[2])
+if fields[1] == current then return 1 end
+if not fields[1] or string.match(fields[1], ':([0-9a-f]+)$') ~= previous then return 0 end
+local stock = tonumber(fields[2])
+local buyers = redis.call('HLEN', KEYS[2])
+if not stock or stock < 0 or tonumber(fields[3]) ~= tonumber(ARGV[1]) or
+   stock + buyers ~= tonumber(ARGV[1]) or buyers < tonumber(ARGV[3]) then return 0 end
+if ARGV[2] ~= '0' and fields[4] ~= 'applied' and fields[4] ~= 'skipped' then return 0 end
+redis.call('HSET', KEYS[1], 'quota_fence', current)
+return 1
+`)
+
+type stockTransfer struct {
+	ID, VoucherID       uint64
+	Source, Destination uint8
+	Quantity            uint32
+	State               string
+}
+
+func (s *Service) rebalanceStock(ctx context.Context) {
+	var jobCursor, activityCursor uint64
+	for ctx.Err() == nil {
+		operation, cancel := context.WithTimeout(ctx, 4*time.Second)
+		err := s.pollStockTransfers(operation, &jobCursor, &activityCursor)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			s.retryMetric("redis_rebalance")
+			s.logger.Warn("poll Redis stock transfers", "error", err)
+		}
+		wait(ctx, 500*time.Millisecond)
+	}
+}
+
+func (s *Service) pollStockTransfers(ctx context.Context, jobCursor, activityCursor *uint64) error {
+	var jobs []stockTransfer
+	err := s.db.WithContext(ctx).Table(transferTable).Where("state IN (?, ?) AND id > ?", transferPending, transferDebited, *jobCursor).
+		Order("id").Limit(32).Find(&jobs).Error
+	if err != nil {
+		return err
+	}
+	if len(jobs) == 0 {
+		*jobCursor = 0
+	}
+	for _, job := range jobs {
+		*jobCursor = job.ID
+		s.runStockTransfer(ctx, job)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+
+	var activities []Activity
+	err = s.db.WithContext(ctx).Table("seckill_activities").
+		Where("redis_rebalance = TRUE AND redis_ready AND starts_at <= UTC_TIMESTAMP(3) AND ends_at > UTC_TIMESTAMP(3) AND id > ?", *activityCursor).
+		Order("id").Limit(32).Find(&activities).Error
+	if err != nil {
+		return err
+	}
+	if len(activities) < 32 {
+		*activityCursor = 0
+	}
+	for _, activity := range activities {
+		if len(activities) == 32 {
+			*activityCursor = activity.ID
+		}
+		job, err := s.planStockTransfer(ctx, activity)
+		if err != nil {
+			s.logger.Warn("plan Redis stock transfer", "voucher_id", activity.ID, "error", err)
+		} else if job.ID != 0 {
+			s.runStockTransfer(ctx, job)
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+func (s *Service) planStockTransfer(ctx context.Context, activity Activity) (stockTransfer, error) {
+	var source, destination, available int64 = -1, -1, 0
+	var fenced, soldOut []uint8
+	allEmpty := true
+	for index := range activity.RedisSubShards {
+		key := activity.subShard(index).activity(activity.ID)
+		fields, err := readRebalanceStock.Run(ctx, s.shardRedis, []string{key}).Int64Slice()
+		if err != nil {
+			return stockTransfer{}, err
+		}
+		if len(fields) != 2 {
+			return stockTransfer{}, errors.New("unexpected Redis transfer stock snapshot")
+		}
+		stock, requested := fields[0], fields[1] == 1
+		if stock < 0 && requested {
+			fenced = append(fenced, index)
+		}
+		allEmpty = allEmpty && stock == 0
+		if stock == 0 && requested {
+			soldOut = append(soldOut, index)
+			if destination < 0 {
+				destination = int64(index)
+			}
+		}
+		if stock > available && !requested {
+			source, available = int64(index), stock
+		}
+	}
+	if len(fenced) > 0 {
+		return stockTransfer{}, s.resumeQuotaShards(ctx, activity, fenced)
+	}
+	if allEmpty && len(soldOut) > 0 {
+		return stockTransfer{}, s.markActivitySoldOut(ctx, activity, soldOut)
+	}
+	if source < 0 || destination < 0 {
+		return stockTransfer{}, nil
+	}
+	quantity := available
+	if available > 16 {
+		quantity = min(available/2, 1024)
+	}
+	job := stockTransfer{VoucherID: activity.ID, Source: uint8(source), Destination: uint8(destination),
+		Quantity: uint32(quantity), State: transferPending}
+	err := s.db.WithContext(ctx).Table(transferTable).Create(&job).Error
+	if duplicateKey(err) {
+		return stockTransfer{}, nil // Another Worker already scheduled this voucher.
+	}
+	return job, err
+}
+
+func (s *Service) runStockTransfer(ctx context.Context, job stockTransfer) {
+	started := time.Now()
+	operation, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	err := s.applyStockTransfer(operation, job)
+	s.observe(started, "redis_stock_transfer", operationOutcome(err))
+	if err != nil && ctx.Err() == nil {
+		s.logger.Warn("Redis stock transfer awaits retry", "transfer_id", job.ID, "voucher_id", job.VoucherID, "error", err)
+	}
+}
+
+func (s *Service) applyStockTransfer(ctx context.Context, job stockTransfer) error {
+	activity := Activity{ID: job.VoucherID}
+	apply := func(index uint8, quantity int64) (string, error) {
+		key := activity.subShard(index).activity(activity.ID)
+		return changeQuota.Run(ctx, s.shardRedis, []string{key, key + ":buyers"}, strconv.FormatUint(job.ID, 10), quantity).Text()
+	}
+	advance := func(from, to string) error {
+		return s.db.WithContext(ctx).Table(transferTable).Where("id = ? AND state = ?", job.ID, from).UpdateColumn("state", to).Error
+	}
+	if job.State == transferPending {
+		outcome, err := apply(job.Source, -int64(job.Quantity))
+		if err != nil {
+			return err
+		}
+		switch outcome {
+		case "skipped":
+			return advance(transferPending, transferSkipped)
+		case "applied":
+			if err := advance(transferPending, transferDebited); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("source quota transfer %s", outcome)
+		}
+	} else if job.State != transferDebited {
+		return errors.New("Redis stock transfer is not active")
+	}
+	outcome, err := apply(job.Destination, int64(job.Quantity))
+	if err != nil {
+		return err
+	}
+	if outcome != "applied" {
+		return fmt.Errorf("destination quota transfer %s", outcome)
+	}
+	return advance(transferDebited, transferDone)
+}
+
+type stockTransferProjection struct {
+	delta    [8]int64
+	receipts [8]uint64
+	last     uint64
+	active   bool
+}
+
+func (s *Service) readStockTransferProjection(ctx context.Context, activity Activity) (stockTransferProjection, error) {
+	var rows []struct {
+		Source, Destination                       uint8
+		LastID, SourceReceipt, DestinationReceipt uint64
+		InFlight, Net                             int64
+	}
+	err := s.db.WithContext(ctx).Table(transferTable).
+		Select(`source, destination, MAX(id) AS last_id,
+			MAX(IF(state IN ('done', 'skipped'), id, 0)) AS source_receipt,
+			MAX(IF(state = 'done', id, 0)) AS destination_receipt,
+			SUM(state IN ('pending', 'debited')) AS in_flight, SUM(IF(state = 'done', quantity, 0)) AS net`).
+		Where("voucher_id = ?", activity.ID).Group("source, destination").Scan(&rows).Error
+	var result stockTransferProjection
+	if err != nil {
+		return result, err
+	}
+	for _, row := range rows {
+		if row.Source >= activity.RedisSubShards || row.Destination >= activity.RedisSubShards {
+			return result, errors.New("invalid shard in Redis quota ledger")
+		}
+		result.last = max(result.last, row.LastID)
+		result.active = result.active || row.InFlight > 0
+		result.receipts[row.Source] = max(result.receipts[row.Source], row.SourceReceipt)
+		result.receipts[row.Destination] = max(result.receipts[row.Destination], row.DestinationReceipt)
+		result.delta[row.Source] -= row.Net
+		result.delta[row.Destination] += row.Net
+	}
+	return result, nil
+}
+
+// Resume only an accounted-for promotion with no transfer in flight. A stale
+// debit, missing receipt, slot migration or unrelated master stays fenced.
+func (s *Service) resumeQuotaShards(ctx context.Context, activity Activity, fenced []uint8) error {
+	projection, err := s.readStockTransferProjection(ctx, activity)
+	if err != nil || projection.active {
+		return err
+	}
+	confirmed, err := s.confirmedSubShards(ctx, activity.ID)
+	if err != nil {
+		return err
+	}
+	for _, index := range fenced {
+		shard := activity.subShard(index)
+		key := shard.activity(activity.ID)
+		quota := int64(activity.subShardQuota(index)) + projection.delta[index]
+		updated, err := resumeQuota.Run(ctx, s.shardRedis, []string{key, key + ":buyers"}, quota,
+			strconv.FormatUint(projection.receipts[index], 10), confirmed[shard]).Int()
+		if err != nil {
+			return err
+		}
+		if updated == 1 {
+			s.logger.Info("resumed Redis stock after verifying quota", "voucher_id", activity.ID, "route", shard)
+		}
+	}
+	return nil
+}
+
+func (s *Service) markActivitySoldOut(ctx context.Context, activity Activity, requested []uint8) error {
+	var final bool
+	err := s.db.WithContext(ctx).Raw(`SELECT COALESCE(`+BucketRemainingSQL+`, 0) = 0 AND
+		NOT EXISTS (SELECT 1 FROM seckill_redis_transfers WHERE active_voucher = a.id)
+		FROM seckill_activities a WHERE a.id = ?`, activity.ID).Row().Scan(&final)
+	if err != nil || !final {
+		return err
+	}
+	for _, index := range requested {
+		key := activity.subShard(index).activity(activity.ID)
+		if err := markRebalanceSoldOut.Run(ctx, s.shardRedis, []string{key}).Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
