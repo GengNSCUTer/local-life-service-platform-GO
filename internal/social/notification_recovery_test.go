@@ -25,7 +25,7 @@ import (
 func TestNotificationRecovery(t *testing.T) {
 	dsn, addr := os.Getenv("HMDP_SOCIAL_TEST_DSN"), os.Getenv("HMDP_SOCIAL_TEST_REDIS_ADDR")
 	if dsn == "" || addr == "" {
-		t.Skip("set isolated MySQL and Redis addresses with migrations through 017")
+		t.Skip("set isolated MySQL and Redis addresses with current social migrations")
 	}
 	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
@@ -40,6 +40,7 @@ func TestNotificationRecovery(t *testing.T) {
 	defer cache.Close()
 	ctx := t.Context()
 	s := New(db, cache, slog.Default())
+	s.ConfigureInboxReads(true)
 	exec := func(query string, args ...any) {
 		t.Helper()
 		if err := db.WithContext(ctx).Exec(query, args...).Error; err != nil {
@@ -97,6 +98,10 @@ func TestNotificationRecovery(t *testing.T) {
 		}
 	}
 	read()
+	if proof, err := cache.Exists(ctx, inboxProofKey(viewer, true)).Result(); err != nil || proof != 1 {
+		t.Fatalf("notification proof missing after authority query: %d %v", proof, err)
+	}
+	read()
 	if err := cache.Del(ctx, key).Err(); err != nil {
 		t.Fatal(err)
 	}
@@ -116,6 +121,22 @@ func TestNotificationRecovery(t *testing.T) {
 	s.ConfigureNotificationCache(closedCache)
 	read()
 	s.ConfigureNotificationCache(cache)
+	assertFeed := func(expected uint64) {
+		t.Helper()
+		items, err := s.inboxPage(ctx, viewer, false)
+		if err != nil || len(items) != pageSize+1 || items[0].ID != expected {
+			t.Fatalf("feed page: expected %d first: %+v %v", expected, items, err)
+		}
+	}
+	assertFeed(pastPost)
+	assertFeed(pastPost)
+	exec("DELETE FROM social_follows WHERE user_id=? AND follow_user_id=?", viewer, ordinary)
+	empty, err := s.inboxPage(ctx, viewer, false)
+	if err != nil || len(empty) != 1 || empty[0].ID != pullPost {
+		t.Fatalf("unfollowed authors still visible: %+v %v", empty, err)
+	}
+	exec("INSERT INTO social_follows (user_id, follow_user_id) VALUES (?, ?)", viewer, ordinary)
+	assertFeed(pastPost)
 
 	// Seed 4,096 followers in ID order, then prove every shard can make independent progress.
 	exec(`INSERT INTO social_follows (user_id, follow_user_id)

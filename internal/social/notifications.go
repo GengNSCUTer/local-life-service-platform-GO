@@ -174,14 +174,18 @@ return inserted
 `)
 
 func (s *Service) loadNotifications(ctx context.Context, viewer uint64) ([]blogView, error) {
+	return notificationHead(s.db.WithContext(ctx), viewer)
+}
+
+func notificationHead(db *gorm.DB, viewer uint64) ([]blogView, error) {
 	items := make([]blogView, 0)
 	// Bound each author's contribution before joining blog bodies and merging the page.
-	head := s.db.WithContext(ctx).Raw(`SELECT recent.id, recent.create_time FROM social_follows AS f
+	head := db.Raw(`SELECT recent.id, recent.create_time FROM social_follows AS f
 		JOIN LATERAL (SELECT b.id, b.create_time FROM tb_blog b FORCE INDEX (idx_blog_author_recent)
 		WHERE b.user_id = f.follow_user_id AND b.create_time >= TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP)
 		ORDER BY b.create_time DESC, b.id DESC LIMIT ?) AS recent ON TRUE
 		WHERE f.user_id = ? ORDER BY recent.create_time DESC, recent.id DESC LIMIT ?`, -int(notificationRetention/time.Second), notificationLimit, viewer, notificationLimit)
-	err := s.blogs(ctx, viewer).
+	err := blogsQuery(db, viewer).
 		Select(blogViewColumns+", b.notification_mode").Joins("JOIN (?) AS head ON head.id = b.id", head).
 		Order("head.create_time DESC, head.id DESC").Find(&items).Error
 	return items, err
@@ -190,6 +194,11 @@ func (s *Service) loadNotifications(ctx context.Context, viewer uint64) ([]blogV
 func (s *Service) notifications(c *gin.Context) {
 	ctx, cancel, viewer := requestContext(c)
 	defer cancel()
+	if s.inboxReads {
+		items, err := s.inboxPage(ctx, viewer, true)
+		s.respond(c, items, err)
+		return
+	}
 	items, err := s.loadNotifications(ctx, viewer)
 	if err == nil {
 		s.repairNotificationCache(ctx, viewer, items)

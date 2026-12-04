@@ -157,6 +157,11 @@ func (s *Service) feed(c *gin.Context) {
 		}
 		before = id
 	}
+	if s.inboxReads && before == 0 {
+		items, err := s.inboxPage(ctx, viewer, false)
+		s.respond(c, makeFeedPage(items), err)
+		return
+	}
 	if s.adaptiveFeedReads {
 		items, err := s.adaptiveFeed(ctx, viewer, before)
 		s.respond(c, makeFeedPage(items), err)

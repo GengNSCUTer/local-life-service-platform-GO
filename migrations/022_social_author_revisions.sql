@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS social_author_revisions (
+    user_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+    revision BIGINT UNSIGNED NOT NULL
+) ENGINE=InnoDB;

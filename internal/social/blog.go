@@ -27,10 +27,10 @@ type Service struct {
 	detailCache        bool
 	boundedFeed        bool
 	adaptiveFeedReads  bool
+	inboxReads         bool
 	writeSlots         chan struct{}
 	detailReads        chan struct{}
 	detailL1           *detailLocalCache
-	personalLikeCache  bool
 	fanoutWorkers      int
 	outboxBatch        int
 	metrics            *metrics
@@ -65,13 +65,14 @@ func (s *Service) ConfigureCounterLayout(count int, hash bool) {
 	s.counterBucketHash = hash
 }
 
+func (s *Service) ConfigureInboxReads(enabled bool) { s.inboxReads = enabled }
+
 func (s *Service) ConfigureAdaptiveFeed(enabled bool) { s.adaptiveFeedReads = enabled }
 
-func (s *Service) ConfigureDetailLayers(local, personal bool) {
+func (s *Service) ConfigureLocalDetailCache(local bool) {
 	if s.detailCache && local {
 		s.detailL1 = &detailLocalCache{}
 	}
-	s.personalLikeCache = s.detailCache && personal
 }
 
 // ConfigureNotificationPull sets the inclusive follower threshold before routes are registered.
@@ -139,6 +140,10 @@ func (s *Service) publish(ctx context.Context, author uint64, input blogInput) (
 		if err := tx.Table("tb_blog").Create(&item).Error; err != nil {
 			return err
 		}
+		if err := tx.Exec(`INSERT INTO social_author_revisions (user_id, revision) VALUES (?, 1)
+			ON DUPLICATE KEY UPDATE revision = revision + 1`, author).Error; err != nil {
+			return err
+		}
 		if item.NotificationMode == notificationPull {
 			return nil
 		}
@@ -164,7 +169,7 @@ func blogsQuery(db *gorm.DB, viewer uint64) *gorm.DB {
 }
 
 func (s *Service) changeLike(ctx context.Context, blogID, viewer uint64, desired bool) error {
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := s.lockBlog(tx, blogID); err != nil {
 			return err
 		}
@@ -193,13 +198,4 @@ func (s *Service) changeLike(ctx context.Context, blogID, viewer uint64, desired
 		}
 		return s.changeCounters(tx, blogID, viewer, delta, 0)
 	})
-	if err == nil && s.personalLikeCache {
-		operation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 75*time.Millisecond)
-		defer cancel()
-		key, lease := likeCacheKeys(blogID, viewer)
-		if err := s.cache.Del(operation, key, lease).Err(); err != nil {
-			s.cacheMetric("like_invalidation_error")
-		}
-	}
-	return err
 }

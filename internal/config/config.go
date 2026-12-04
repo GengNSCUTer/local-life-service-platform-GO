@@ -66,8 +66,8 @@ type Config struct {
 	SocialCounterBucketCount int
 	SocialCounterBucketHash  bool
 	SocialAdaptiveFeed       bool
+	SocialInboxReads         bool
 	SocialOutboxBatch        int
-	SocialPersonalLikeCache  bool
 
 	SeckillRedisRebalance    bool
 	SeckillStockBucketSpread bool
@@ -119,7 +119,6 @@ func Load() Config {
 	socialBuckets, _ := strconv.ParseBool(env("SOCIAL_COUNTER_BUCKETS", "true"))
 	socialCache, _ := strconv.ParseBool(env("SOCIAL_DETAIL_CACHE", "true"))
 	socialDetailL1, _ := strconv.ParseBool(env("SOCIAL_DETAIL_L1", "false"))
-	socialPersonalLike, _ := strconv.ParseBool(env("SOCIAL_PERSONAL_LIKE_CACHE", "false"))
 	socialFeed, _ := strconv.ParseBool(env("SOCIAL_BOUNDED_FEED", "false"))
 	return Config{
 		HTTPAddr:               env("HTTP_ADDR", "127.0.0.1:8080"),
@@ -177,9 +176,9 @@ func Load() Config {
 		SocialDetailL1:           socialDetailL1,
 		SocialCounterBucketCount: positiveIntEnv("SOCIAL_COUNTER_BUCKET_COUNT", 16),
 		SocialCounterBucketHash:  env("SOCIAL_COUNTER_BUCKET_HASH", "false") == "true",
+		SocialInboxReads:         env("SOCIAL_INBOX_READS", "false") == "true",
 		SocialOutboxBatch:        positiveIntEnv("SOCIAL_OUTBOX_BATCH", 32),
 		SocialAdaptiveFeed:       env("SOCIAL_ADAPTIVE_FEED", "false") == "true",
-		SocialPersonalLikeCache:  socialPersonalLike,
 
 		SeckillRedisRebalance:    seckillRedisRebalance,
 		SeckillStockBucketSpread: stockBucketSpread,

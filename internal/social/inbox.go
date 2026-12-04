@@ -1,0 +1,171 @@
+package social
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"strconv"
+	"time"
+
+	"gorm.io/gorm"
+)
+
+const inboxFollowLimit = 2000
+const inboxProofTTL = time.Minute
+
+// Fanout writes one bounded push inbox per viewer. Feed and notifications use
+// separate proofs because their ordering and retention rules differ.
+type inboxProof struct {
+	Version string   `json:"version"`
+	Push    []uint64 `json:"push"`
+	Pull    []uint64 `json:"pull"`
+}
+
+func inboxProofKey(viewer uint64, notifications bool) string {
+	kind := "feed"
+	if notifications {
+		kind = "notifications"
+	}
+	return "social:inbox-proof:" + kind + ":" + strconv.FormatUint(viewer, 10)
+}
+
+func inboxVersion(db *gorm.DB, viewer uint64) (string, error) {
+	var authors []struct{ UserID, Revision uint64 }
+	err := db.Raw(`SELECT f.follow_user_id AS user_id, COALESCE(a.revision, 0) AS revision
+		FROM social_follows f LEFT JOIN social_author_revisions a ON a.user_id = f.follow_user_id
+		WHERE f.user_id = ? ORDER BY f.follow_user_id LIMIT 2001`, viewer).Scan(&authors).Error
+	if err != nil || len(authors) > inboxFollowLimit {
+		return "", err
+	}
+	// The complete author list is itself a membership version. A different
+	// follow set or any committed publication changes this fingerprint.
+	digest := sha256.New()
+	var entry [16]byte
+	for _, author := range authors {
+		binary.BigEndian.PutUint64(entry[:8], author.UserID)
+		binary.BigEndian.PutUint64(entry[8:], author.Revision)
+		digest.Write(entry[:])
+	}
+	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+func inboxAuthoritative(db *gorm.DB, viewer uint64, notifications bool) ([]blogView, error) {
+	if notifications {
+		return notificationHead(db, viewer)
+	}
+	items := make([]blogView, 0, pageSize+1)
+	head := feedPrimaryIDs(db, viewer, 0, 0)
+	err := blogsQuery(db, viewer).Select(blogViewColumns+", b.notification_mode").
+		Joins("JOIN (?) AS head ON head.id = b.id", head).Order("b.id DESC").Find(&items).Error
+	return items, err
+}
+
+func (s *Service) inboxPage(ctx context.Context, viewer uint64, notifications bool) ([]blogView, error) {
+	var refreshed inboxProof
+	var items []blogView
+	key := inboxProofKey(viewer, notifications)
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		version, err := inboxVersion(tx, viewer)
+		if err != nil {
+			return err
+		}
+		if version != "" {
+			if cached, hit := s.readInboxProof(ctx, tx, key, version, viewer, notifications); hit {
+				items = cached
+				s.inboxMetric(notifications, "hit")
+				return nil
+			}
+		}
+		s.inboxMetric(notifications, "authority")
+		items, err = inboxAuthoritative(tx, viewer, notifications)
+		if err == nil && version != "" {
+			refreshed.Version = version
+			for _, item := range items {
+				if item.NotificationMode == notificationPull {
+					refreshed.Pull = append(refreshed.Pull, item.ID)
+				} else {
+					refreshed.Push = append(refreshed.Push, item.ID)
+				}
+			}
+		}
+		return err
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err == nil && refreshed.Version != "" {
+		// The same existing fanout ZSET serves both endpoints. Feed posts that
+		// predate its retention fall back to SQL without polluting notifications.
+		recent := make([]blogView, 0, len(items))
+		cutoff := time.Now().Add(-notificationRetention)
+		for _, row := range items {
+			if !row.CreatedAt.Before(cutoff) {
+				recent = append(recent, row)
+			}
+		}
+		s.repairNotificationCache(ctx, viewer, recent)
+		cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+		payload, _ := json.Marshal(refreshed)
+		_ = s.notificationCache.Set(cacheCtx, key, payload, inboxProofTTL).Err()
+	}
+	return items, err
+}
+
+func (s *Service) readInboxProof(ctx context.Context, tx *gorm.DB, key, version string, viewer uint64, notifications bool) ([]blogView, bool) {
+	cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	payload, err := s.notificationCache.Get(cacheCtx, key).Bytes()
+	var proof inboxProof
+	if err != nil || json.Unmarshal(payload, &proof) != nil || proof.Version != version {
+		return nil, false
+	}
+	limit := pageSize + 1
+	if notifications {
+		limit = notificationLimit
+	}
+	total := len(proof.Push) + len(proof.Pull)
+	if total > limit {
+		return nil, false
+	}
+	if len(proof.Push) > 0 {
+		args := make([]any, 2, 2+len(proof.Push))
+		args[0], args[1] = "ZMSCORE", notificationKey(viewer)
+		for _, id := range proof.Push {
+			args = append(args, strconv.FormatUint(id, 10))
+		}
+		// ZMSCORE returns nil per missing member (including a partial loss).
+		values, err := s.notificationCache.Do(cacheCtx, args...).Slice()
+		if err != nil || len(values) != len(proof.Push) {
+			return nil, false
+		}
+		for _, score := range values {
+			if score == nil {
+				return nil, false
+			}
+		}
+	}
+	items := make([]blogView, 0, total)
+	if total == 0 {
+		return items, true
+	}
+	ids := append(proof.Push, proof.Pull...)
+	query := blogsQuery(tx, viewer).Where("b.id IN ?", ids).
+		Joins("JOIN social_follows f ON f.follow_user_id = b.user_id AND f.user_id = ?", viewer)
+	if notifications {
+		query = query.Where("b.create_time >= TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP)", -int(notificationRetention/time.Second)).Order("b.create_time DESC")
+	}
+	err = query.Order("b.id DESC").Find(&items).Error
+	return items, err == nil && len(items) == total
+}
+
+func (s *Service) inboxMetric(notifications bool, result string) {
+	if s.metrics == nil {
+		return
+	}
+	name := "feed"
+	if notifications {
+		name = "notifications"
+	}
+	s.metrics.notificationCache.WithLabelValues(name + "_" + result).Inc()
+}

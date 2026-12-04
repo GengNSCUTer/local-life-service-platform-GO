@@ -41,7 +41,9 @@ func (s *Service) loadDetail(ctx context.Context, id, viewer uint64) (blogView, 
 	if err != nil || viewer == 0 {
 		return item, err
 	}
-	item.IsLike, err = s.viewerLike(ctx, id, viewer)
+	var liked int64
+	err = s.db.WithContext(ctx).Table("social_blog_likes").Where("blog_id = ? AND user_id = ?", id, viewer).Count(&liked).Error
+	item.IsLike = liked != 0
 	return item, err
 }
 
@@ -180,50 +182,4 @@ func (s *Service) cachedPublicDetail(ctx context.Context, id uint64) (blogView, 
 	close(fill.done)
 	slot.mu.Unlock()
 	return fill.item, fill.err
-}
-
-func likeCacheKeys(id, viewer uint64) (value, lease string) {
-	prefix := "social:blog:{" + strconv.FormatUint(id, 10) + "}:like:" + strconv.FormatUint(viewer, 10)
-	return prefix, prefix + ":fill"
-}
-
-func (s *Service) viewerLike(ctx context.Context, id, viewer uint64) (bool, error) {
-	query := func() (bool, error) {
-		var liked int64
-		err := s.db.WithContext(ctx).Table("social_blog_likes").Where("blog_id = ? AND user_id = ?", id, viewer).Count(&liked).Error
-		return liked != 0, err
-	}
-	if !s.personalLikeCache {
-		return query()
-	}
-	lookup, cancel := context.WithTimeout(ctx, 75*time.Millisecond)
-	key, lease := likeCacheKeys(id, viewer)
-	value, err := s.cache.Get(lookup, key).Result()
-	if err == nil && (value == "0" || value == "1") {
-		cancel()
-		s.cacheMetric("like_hit")
-		return value == "1", nil
-	}
-	if err != nil && !errors.Is(err, redis.Nil) {
-		cancel()
-		return query()
-	}
-	token := rand.Text()
-	locked, lockErr := s.cache.SetNX(lookup, lease, token, time.Second).Result()
-	cancel()
-	liked, queryErr := query()
-	s.cacheMetric("like_mysql")
-	if locked && lockErr == nil {
-		payload := ""
-		if queryErr == nil {
-			payload = "0"
-			if liked {
-				payload = "1"
-			}
-		}
-		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 75*time.Millisecond)
-		_ = finishBlogFill.Run(finish, s.cache, []string{lease, key}, token, payload, 1000).Err()
-		cancel()
-	}
-	return liked, queryErr
 }
