@@ -52,9 +52,12 @@ func inboxVersion(db *gorm.DB, viewer uint64) (string, error) {
 	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
-func inboxAuthoritative(db *gorm.DB, viewer uint64, notifications bool) ([]blogView, error) {
+func (s *Service) inboxAuthoritative(db *gorm.DB, viewer uint64, notifications bool) ([]blogView, error) {
 	if notifications {
 		return notificationHead(db, viewer)
+	}
+	if s.adaptiveFeedReads {
+		return adaptiveFeedPage(db, viewer, 0)
 	}
 	items := make([]blogView, 0, pageSize+1)
 	head := feedPrimaryIDs(db, viewer, 0, 0)
@@ -80,7 +83,7 @@ func (s *Service) inboxPage(ctx context.Context, viewer uint64, notifications bo
 			}
 		}
 		s.inboxMetric(notifications, "authority")
-		items, err = inboxAuthoritative(tx, viewer, notifications)
+		items, err = s.inboxAuthoritative(tx, viewer, notifications)
 		if err == nil && version != "" {
 			refreshed.Version = version
 			for _, item := range items {

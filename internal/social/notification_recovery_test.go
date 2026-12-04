@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -41,6 +42,7 @@ func TestNotificationRecovery(t *testing.T) {
 	ctx := t.Context()
 	s := New(db, cache, slog.Default())
 	s.ConfigureInboxReads(true)
+	s.ConfigureAdaptiveFeed(true)
 	exec := func(query string, args ...any) {
 		t.Helper()
 		if err := db.WithContext(ctx).Exec(query, args...).Error; err != nil {
@@ -85,7 +87,7 @@ func TestNotificationRecovery(t *testing.T) {
 	router := gin.New()
 	users := user.New(db, cache, slog.Default(), false)
 	s.Register(router, users.RequireLogin(), users.OptionalLogin())
-	read := func() {
+	read := func() []blogView {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "/blog/notifications", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -93,11 +95,18 @@ func TestNotificationRecovery(t *testing.T) {
 		router.ServeHTTP(res, req)
 		var payload struct{ Data []blogView }
 		err := json.Unmarshal(res.Body.Bytes(), &payload)
-		if res.Code != 200 || err != nil || len(payload.Data) != 100 || payload.Data[0].ID != pullPost || payload.Data[1].ID != lastPush || payload.Data[99].ID != firstPush+1 {
-			t.Fatalf("unexpected notification page: status=%d len=%d error=%v", res.Code, len(payload.Data), err)
+		if res.Code != 200 || err != nil {
+			t.Fatalf("notification read: status=%d error=%v", res.Code, err)
 		}
+		want, err := s.loadNotifications(ctx, viewer)
+		if err != nil || !slices.EqualFunc(payload.Data, want, func(a, b blogView) bool { return a.ID == b.ID }) {
+			t.Fatalf("notification page disagrees with SQL: status=%d len=%d expected=%d error=%v", res.Code, len(payload.Data), len(want), err)
+		}
+		return payload.Data
 	}
-	read()
+	if items := read(); len(items) != 100 || items[0].ID != pullPost || items[1].ID != lastPush || items[99].ID != firstPush+1 {
+		t.Fatalf("unexpected initial notification page: %+v", items)
+	}
 	if proof, err := cache.Exists(ctx, inboxProofKey(viewer, true)).Result(); err != nil || proof != 1 {
 		t.Fatalf("notification proof missing after authority query: %d %v", proof, err)
 	}
@@ -137,6 +146,28 @@ func TestNotificationRecovery(t *testing.T) {
 	}
 	exec("INSERT INTO social_follows (user_id, follow_user_id) VALUES (?, ?)", viewer, ordinary)
 	assertFeed(pastPost)
+
+	exec("ALTER TABLE tb_blog AUTO_INCREMENT = 9000")
+	exec("INSERT INTO tb_shop_type (id, name) VALUES (71, 'Social fixture')")
+	exec("INSERT INTO tb_shop (id, name, type_id, images, address, x, y) VALUES (71, 'Social fixture', 71, '', '', 0, 0)")
+	newPost, err := s.publish(ctx, ordinary, blogInput{ShopID: 71, Title: "new post", Content: "outbox pending"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := count("SELECT COUNT(*) FROM social_blog_outbox WHERE blog_id = ?", newPost); n != 1 {
+		t.Fatal("push publication has no pending event")
+	}
+	if items := read(); items[0].ID != newPost {
+		t.Fatal("notifications omitted a committed publication awaiting fanout")
+	}
+	assertFeed(newPost)
+	if err := cache.Del(ctx, key, inboxProofKey(viewer, false), inboxProofKey(viewer, true)).Err(); err != nil {
+		t.Fatal(err)
+	}
+	assertFeed(newPost)
+	if items := read(); items[0].ID != newPost {
+		t.Fatal("the repaired notification page omitted the latest publication")
+	}
 
 	// Seed 4,096 followers in ID order, then prove every shard can make independent progress.
 	exec(`INSERT INTO social_follows (user_id, follow_user_id)
@@ -194,6 +225,64 @@ func TestNotificationRecovery(t *testing.T) {
 	}
 	if _, err := pipe.Exec(ctx); err != nil {
 		t.Fatalf("missing notification in a fanout shard: %v", err)
+	}
+	const skewPost, skewAuthor = 8305, 7006
+	// Give one follower a distant ID so equal ID ranges create seven empty shards.
+	exec(`INSERT INTO social_follows (user_id, follow_user_id)
+		SELECT IF(user_id = 14095, 1000000000, user_id), 7006 FROM social_follows WHERE follow_user_id = 7005`)
+	exec("INSERT INTO tb_blog (id, shop_id, user_id, title, images, content) VALUES (?, 71, ?, '', '', '')", skewPost, skewAuthor)
+	s.ConfigureFanoutBalance(true)
+	if err := s.enqueueFanout(ctx, publishedBlog{BlogID: skewPost, AuthorID: skewAuthor, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(`SELECT COUNT(*) FROM social_fanout_shards AS s
+		WHERE s.blog_id = ? AND (SELECT COUNT(*) FROM social_follows AS f
+		WHERE f.follow_user_id = ? AND f.user_id > s.last_follower AND f.user_id <= s.end_follower) = 512`, skewPost, skewAuthor); n != 8 {
+		t.Fatalf("want 8 balanced shards, got %d", n)
+	}
+	for range 8 {
+		if outcome, err := s.fanoutStep(ctx); err != nil || outcome != "success" {
+			t.Fatalf("balanced shard processing: %q, %v", outcome, err)
+		}
+	}
+	if n := count("SELECT COUNT(*) FROM social_fanout_shards WHERE blog_id = ? AND due_at IS NOT NULL", skewPost); n != 0 {
+		t.Fatalf("unfinished balanced shards: %d", n)
+	}
+	pipe = cache.Pipeline()
+	for id := uint64(10000); id < 14095; id++ {
+		pipe.ZScore(ctx, notificationKey(id), fmt.Sprint(skewPost))
+	}
+	pipe.ZScore(ctx, notificationKey(1000000000), fmt.Sprint(skewPost))
+	if _, err := pipe.Exec(ctx); err != nil {
+		t.Fatalf("missing notification after balanced fanout: %v", err)
+	}
+	// Exercise both the paged endpoint and the bounded legacy response.
+	exec(`INSERT INTO tb_user (id, phone, nick_name)
+		SELECT user_id, CONCAT('31', LPAD(user_id,9,'0')), 'Fixture' FROM social_follows
+		WHERE follow_user_id = 7005 ORDER BY user_id LIMIT 2001`)
+	exec(`INSERT INTO social_follows (user_id, follow_user_id)
+		SELECT 7001, id FROM tb_user WHERE id BETWEEN 10000 AND 12000`)
+	exec(`INSERT INTO social_follows (user_id, follow_user_id)
+		SELECT 7002, id FROM tb_user WHERE id BETWEEN 10000 AND 12000`)
+	commonRequest := func(query string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/follow/common/7002"+query, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		return res
+	}
+	if res := commonRequest(""); res.Code != http.StatusBadRequest {
+		t.Fatalf("large common follows should require a cursor: %d", res.Code)
+	}
+	var commonPage struct {
+		Data struct {
+			List        []profile
+			NextAfterID uint64
+		}
+	}
+	res := commonRequest("?afterId=11999&limit=1")
+	if err := json.Unmarshal(res.Body.Bytes(), &commonPage); err != nil || res.Code != http.StatusOK || len(commonPage.Data.List) != 1 || commonPage.Data.List[0].ID != 12000 || commonPage.Data.NextAfterID != 0 {
+		t.Fatalf("invalid last common-follows page: %d %+v %v", res.Code, commonPage.Data, err)
 	}
 	if err := s.enqueueFanout(ctx, publishedBlog{BlogID: expiredPost, AuthorID: 7005, CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)

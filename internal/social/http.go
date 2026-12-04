@@ -300,5 +300,9 @@ func (s *Service) common(c *gin.Context) {
 		return
 	}
 	items, err := s.commonFollows(ctx, viewer, id)
+	if errors.Is(err, errCommonFollowsPageRequired) {
+		httpx.Respond(c, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
 	s.respond(c, items, err)
 }

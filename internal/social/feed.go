@@ -68,54 +68,62 @@ func authorFeedIDs(tx *gorm.DB, authors []uint64, before uint64) ([]uint64, erro
 }
 
 func (s *Service) adaptiveFeed(ctx context.Context, viewer, before uint64) ([]blogView, error) {
-	items := make([]blogView, 0, pageSize+1)
+	var items []blogView
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		followed := tx.Table("social_follows").Where("user_id = ?", viewer).Order("follow_user_id")
-		var authors []uint64
-		if err := followed.Limit(33).Pluck("follow_user_id", &authors).Error; err != nil || len(authors) == 0 {
-			return err
-		}
-		var ids []uint64
-		if len(authors) > 32 {
-			anchor := before
-			if anchor == 0 {
-				if err := tx.Raw("SELECT COALESCE(MAX(id), 0) FROM tb_blog").Scan(&anchor).Error; err != nil {
-					return err
-				}
-			}
-			floor := uint64(0)
-			if anchor > feedProbeSpan {
-				floor = anchor - feedProbeSpan
-			}
-			if err := feedPrimaryIDs(tx, viewer, before, floor).Pluck("candidate.id", &ids).Error; err != nil {
-				return err
-			}
-			if floor != 0 && len(ids) < pageSize+1 {
-				if err := followed.Limit(feedAuthorFallbackLimit+1).Pluck("follow_user_id", &authors).Error; err != nil {
-					return err
-				}
-				if len(authors) <= feedAuthorFallbackLimit {
-					older, err := authorFeedIDs(tx, authors, floor)
-					if err != nil {
-						return err
-					}
-					ids = append(ids, older...)
-					ids = ids[:min(len(ids), pageSize+1)]
-				} else if err := feedPrimaryIDs(tx, viewer, before, 0).Pluck("candidate.id", &ids).Error; err != nil {
-					return err
-				}
-			}
-		} else {
-			var err error
-			ids, err = authorFeedIDs(tx, authors, before)
-			if err != nil {
-				return err
-			}
-		}
-		if len(ids) == 0 {
-			return nil
-		}
-		return blogsQuery(tx, viewer).Where("b.id IN ?", ids).Order("b.id DESC").Find(&items).Error
+		var err error
+		items, err = adaptiveFeedPage(tx, viewer, before)
+		return err
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	return items, err
+}
+
+func adaptiveFeedPage(tx *gorm.DB, viewer, before uint64) ([]blogView, error) {
+	items := make([]blogView, 0, pageSize+1)
+	followed := tx.Table("social_follows").Where("user_id = ?", viewer).Order("follow_user_id")
+	var authors []uint64
+	if err := followed.Limit(33).Pluck("follow_user_id", &authors).Error; err != nil || len(authors) == 0 {
+		return items, err
+	}
+	var ids []uint64
+	if len(authors) > 32 {
+		anchor := before
+		if anchor == 0 {
+			if err := tx.Raw("SELECT COALESCE(MAX(id), 0) FROM tb_blog").Scan(&anchor).Error; err != nil {
+				return nil, err
+			}
+		}
+		floor := uint64(0)
+		if anchor > feedProbeSpan {
+			floor = anchor - feedProbeSpan
+		}
+		if err := feedPrimaryIDs(tx, viewer, before, floor).Pluck("candidate.id", &ids).Error; err != nil {
+			return nil, err
+		}
+		if floor != 0 && len(ids) < pageSize+1 {
+			if err := followed.Limit(feedAuthorFallbackLimit+1).Pluck("follow_user_id", &authors).Error; err != nil {
+				return nil, err
+			}
+			if len(authors) <= feedAuthorFallbackLimit {
+				older, err := authorFeedIDs(tx, authors, floor)
+				if err != nil {
+					return nil, err
+				}
+				ids = append(ids, older...)
+				ids = ids[:min(len(ids), pageSize+1)]
+			} else if err := feedPrimaryIDs(tx, viewer, before, 0).Pluck("candidate.id", &ids).Error; err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		var err error
+		ids, err = authorFeedIDs(tx, authors, before)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(ids) == 0 {
+		return items, nil
+	}
+	err := blogsQuery(tx, viewer).Select(blogViewColumns+", b.notification_mode").Where("b.id IN ?", ids).Order("b.id DESC").Find(&items).Error
 	return items, err
 }

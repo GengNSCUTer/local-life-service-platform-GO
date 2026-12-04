@@ -45,6 +45,8 @@ return redis.call('SINTER', KEYS[1], KEYS[2])
 
 const maxCachedFollows = 2000
 
+var errCommonFollowsPageRequired = errors.New("common follows exceed 2000 entries; use limit and afterId")
+
 func followSetKey(id, revision uint64) string {
 	return fmt.Sprintf("social:{follows}:v1:%d:%d", id, revision)
 }
@@ -75,11 +77,13 @@ func commonProfileQuery(db *gorm.DB) *gorm.DB {
 	return db.Table("tb_user AS u").Select("u.id, COALESCE(u.nick_name, '') AS nick_name, COALESCE(u.icon, '') AS icon")
 }
 
-func commonFollowQuery(db *gorm.DB, viewer, other uint64) *gorm.DB {
-	return commonProfileQuery(db).
-		Joins("JOIN social_follows a ON a.follow_user_id = u.id AND a.user_id = ?", viewer).
-		Joins("JOIN social_follows b ON b.follow_user_id = u.id AND b.user_id = ?", other).
-		Order("u.id")
+func commonFollowPageQuery(db *gorm.DB, viewer, other, after uint64, limit int) *gorm.DB {
+	return db.Table("social_follows AS a").
+		Select("u.id, COALESCE(u.nick_name, '') AS nick_name, COALESCE(u.icon, '') AS icon").
+		Joins("STRAIGHT_JOIN social_follows b ON b.user_id = ? AND b.follow_user_id = a.follow_user_id", other).
+		Joins("STRAIGHT_JOIN tb_user u ON u.id = a.follow_user_id").
+		Where("a.user_id = ? AND a.follow_user_id > ?", viewer, after).
+		Order("a.follow_user_id").Limit(limit + 1)
 }
 
 func (s *Service) commonFollows(ctx context.Context, viewer, other uint64) ([]profile, error) {
@@ -104,13 +108,13 @@ func (s *Service) commonFollows(ctx context.Context, viewer, other uint64) ([]pr
 					ready, err = s.storeFollowSet(cacheCtx, tx, id, keys[i])
 				}
 				if err != nil || !ready {
-					return commonFollowQuery(tx, viewer, other).Find(&items).Error
+					return commonFollowPageQuery(tx, viewer, other, 0, maxCachedFollows).Find(&items).Error
 				}
 			}
 			members, err = commonSets.Run(cacheCtx, s.cache, keys).StringSlice()
 		}
 		if err != nil {
-			return commonFollowQuery(tx, viewer, other).Find(&items).Error
+			return commonFollowPageQuery(tx, viewer, other, 0, maxCachedFollows).Find(&items).Error
 		}
 		ids := make([]uint64, 0, len(members))
 		for _, member := range members {
@@ -123,11 +127,14 @@ func (s *Service) commonFollows(ctx context.Context, viewer, other uint64) ([]pr
 		}
 		return commonProfileQuery(tx).Where("u.id IN ?", ids).Order("u.id").Find(&items).Error
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err == nil && len(items) > maxCachedFollows {
+		return nil, errCommonFollowsPageRequired
+	}
 	return items, err
 }
 
 func (s *Service) commonFollowsPage(ctx context.Context, viewer, other, after uint64, limit int) ([]profile, error) {
 	items := make([]profile, 0, limit+1)
-	err := commonFollowQuery(s.db.WithContext(ctx), viewer, other).Where("u.id > ?", after).Limit(limit + 1).Find(&items).Error
+	err := commonFollowPageQuery(s.db.WithContext(ctx), viewer, other, after, limit).Find(&items).Error
 	return items, err
 }

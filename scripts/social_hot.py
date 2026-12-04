@@ -23,7 +23,17 @@ def seed(blogs, comments):
     insert("social_blog_comments", "id,blog_id,author_id,parent_id,content",
            (f"({i},1,1,{1 if 1 < i <= min(10001, comments) else 'NULL'},'fixture')" for i in range(1, comments + 1)))
     print(f"UPDATE tb_blog SET comments={comments} WHERE id=1;")
-    insert("social_follows", "user_id,follow_user_id", (f"({viewer},{i + 100})" for viewer, count in ((1, 10), (2, 500), (3, 2000)) for i in range(count)))
+    insert("social_follows", "user_id,follow_user_id", (f"({viewer},{i + 100})" for viewer, count in ((1, 10), (2, 500), (3, 2000), (5, 100)) for i in range(count)))
+    print("COMMIT;")
+
+
+def seed_sparse_feed():
+    from catalog_seed import insert
+
+    print("START TRANSACTION;")
+    for author in range(2200, 2210):
+        print(f"UPDATE tb_blog SET user_id={author} WHERE id BETWEEN {(author-2200)*15+10} AND {(author-2200)*15+24};")
+    insert("social_follows", "user_id,follow_user_id", (f"({viewer},{i + 2200})" for viewer, count in ((6, 10), (7, 100), (8, 500), (9, 2000)) for i in range(count)))
     print("COMMIT;")
 
 
@@ -152,16 +162,25 @@ def load(rate, duration, mode, first_user, ports):
             blog = 1 if rng.random() < .9 else rng.randint(2, 33)
             user = first_user + user_stride * rng.randrange(user_count)
             write = mode in ("write", "like", "comment") or (mode == "mixed" and rng.random() < .1)
-            if write and (mode == "like" or (mode != "comment" and rng.random() < .5)):
+            if mode == "publish":
+                args = ("publish", "POST", "/blog", user,
+                        {"shopId": 1, "title": f"Concurrent post {i}", "content": "fanout load"})
+            elif write and (mode == "like" or (mode != "comment" and rng.random() < .5)):
                 method = "PUT" if rng.random() < .5 else "DELETE"
                 path = f"/blog/like/{blog}"
                 args = ("like", method, path + "?liked=true" if method == "PUT" else path, user, None)
             elif write:
                 args = ("comment", "POST", f"/blog/{blog}/comments", user, {"content": "load"})
-            elif mode == "feed":
-                viewer = 1 + i % 3
-                before = "?cursor=900000" if (i // 3) % 2 else ""
-                args = (f"feed_{viewer}", "GET", "/blog/of/follow" + before, viewer, None)
+            elif mode in ("feed", "feed_matrix", "inbox", "notifications"):
+                accounts = (1, 2, 3) if mode == "feed" else (1, 5, 2, 3, 6, 7, 8, 9)
+                viewer = accounts[i % len(accounts)]
+                if mode == "notifications":
+                    args = (f"notifications_{viewer}", "GET", "/blog/notifications", viewer, None)
+                else:
+                    depth = (i // len(accounts)) % 2 if mode != "inbox" else 0
+                    before = "?cursor=900000" if depth else ""
+                    page = f"_{'deep' if depth else 'first'}" if mode == "feed_matrix" else ""
+                    args = (f"feed_{viewer}{page}", "GET", "/blog/of/follow" + before, viewer, None)
             elif mode == "deep_comments":
                 args = ("comment_depth", "GET", "/blog/1/comments?parentId=1&afterId=5000", 0, None)
             elif rng.random() < .25:
@@ -188,6 +207,8 @@ def load(rate, duration, mode, first_user, ports):
 if __name__ == "__main__":
     if sys.argv[1] == "seed":
         seed(*map(int, sys.argv[2:]))
+    elif sys.argv[1] == "seed-sparse-feed":
+        seed_sparse_feed()
     elif sys.argv[1] == "verify":
         verify(*map(int, sys.argv[2:5]), sys.argv[5], int(sys.argv[6]))
     else:
