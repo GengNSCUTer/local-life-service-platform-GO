@@ -276,6 +276,29 @@ func (s *Service) common(c *gin.Context) {
 	}
 	ctx, cancel, viewer := requestContext(c)
 	defer cancel()
+	if c.Query("limit") != "" || c.Query("afterId") != "" {
+		limit, err := strconv.Atoi(c.DefaultQuery("limit", "50"))
+		if err != nil || limit < 1 || limit > 100 {
+			httpx.Respond(c, http.StatusBadRequest, "limit must be between 1 and 100", nil)
+			return
+		}
+		after, err := strconv.ParseUint(c.DefaultQuery("afterId", "0"), 10, 64)
+		if err != nil {
+			httpx.Respond(c, http.StatusBadRequest, "invalid afterId", nil)
+			return
+		}
+		items, err := s.commonFollowsPage(ctx, viewer, id, after, limit)
+		var next uint64
+		if len(items) > limit {
+			items = items[:limit]
+			next = items[limit-1].ID
+		}
+		s.respond(c, struct {
+			List        []profile `json:"list"`
+			NextAfterID uint64    `json:"nextAfterId,omitempty"`
+		}{items, next}, err)
+		return
+	}
 	items, err := s.commonFollows(ctx, viewer, id)
 	s.respond(c, items, err)
 }

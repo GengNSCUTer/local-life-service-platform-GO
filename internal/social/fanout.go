@@ -52,14 +52,35 @@ func (s *Service) enqueueFanout(ctx context.Context, event publishedBlog) error 
 		if bounds.SplitAt != 0 {
 			count = fanoutRangeCount
 		}
+		var ends []uint64
+		if count > 1 && s.balanceFanout {
+			var followers int
+			if err := tx.Raw("SELECT COUNT(*) FROM social_follows FORCE INDEX (idx_followers) WHERE follow_user_id = ?", event.AuthorID).
+				Row().Scan(&followers); err != nil {
+				return err
+			}
+			// Keep the scheduling overhead bounded for authors configured to push
+			// to large audiences. Boundaries are based on indexed follower order.
+			tasks := min(64, (followers+fanoutBatchSize-1)/fanoutBatchSize)
+			step := (followers + tasks - 1) / tasks
+			if err := tx.Raw(`SELECT user_id FROM (
+				SELECT user_id, ROW_NUMBER() OVER (ORDER BY user_id) AS position
+				FROM social_follows FORCE INDEX (idx_followers) WHERE follow_user_id = ?
+			) ordered WHERE MOD(position, ?) = 0 AND user_id < ? ORDER BY user_id`, event.AuthorID, step, bounds.LastFollower).
+				Scan(&ends).Error; err != nil {
+				return err
+			}
+		}
 		start := bounds.FirstFollower - 1
 		width := (bounds.LastFollower - start) / uint64(count)
-		shards := make([]map[string]any, 0, count)
-		for i := range count {
-			end := start + width
-			if i == count-1 {
-				end = bounds.LastFollower
+		if len(ends) == 0 {
+			for i := 1; i < count; i++ {
+				ends = append(ends, start+uint64(i)*width)
 			}
+		}
+		ends = append(ends, bounds.LastFollower)
+		shards := make([]map[string]any, 0, len(ends))
+		for i, end := range ends {
 			shards = append(shards, map[string]any{"blog_id": event.BlogID, "shard": i, "last_follower": start, "end_follower": end})
 			start = end
 		}

@@ -32,6 +32,7 @@ type Service struct {
 	detailReads        chan struct{}
 	detailL1           *detailLocalCache
 	fanoutWorkers      int
+	balanceFanout      bool
 	outboxBatch        int
 	metrics            *metrics
 }
@@ -54,6 +55,8 @@ func (s *Service) ConfigureNotificationCache(cache *redis.Client) {
 		s.notificationCache = cache
 	}
 }
+
+func (s *Service) ConfigureFanoutBalance(enabled bool) { s.balanceFanout = enabled }
 
 func (s *Service) ConfigureOutboxBatch(batch int) { s.outboxBatch = min(64, max(1, batch)) }
 

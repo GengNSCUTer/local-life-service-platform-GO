@@ -90,6 +90,7 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, startWo
 	community.ConfigureInboxReads(cfg.SocialInboxReads)
 	community.ConfigureAdaptiveFeed(cfg.SocialAdaptiveFeed)
 	community.ConfigureLocalDetailCache(cfg.SocialDetailL1)
+	community.ConfigureFanoutBalance(cfg.SocialBalanceFanout)
 	community.ConfigureOutboxBatch(cfg.SocialOutboxBatch)
 	community.RegisterMetrics(registry, startWorkers)
 	community.ConfigureNotificationPull(cfg.SocialPullMinFollowers)
