@@ -40,6 +40,8 @@ Compose 启动本地 MySQL、Redis 主节点、Redis 副本、三个 Redis Senti
 
 多级回复、爆帖分桶计数、详情缓存、榜单快照与持久化通知任务见[社交高并发说明与对照](docs/22-social-hot-workloads.md)。本轮使用迁移 `014` 和 `015`。
 
+多账号 Feed 和通知混压、分片发布版本和评论写入优化见[社交读写容量验收](docs/32-social-inbox-and-comment-load.md)。升级前应用迁移 `023` 和 `024`。
+
 秒杀链路追踪、共享限流、店铺回源熔断和库存补偿命令见[治理和故障演练](docs/21-seckill-governance.md)。手动补偿审计使用迁移 `013`。
 
 [阶段 6 秒杀监控与对账](docs/12-seckill-operations.md)记录 Prometheus、pprof、库存审计、Kafka 高可用配置和故障演练结果。

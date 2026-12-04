@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strconv"
 	"sync"
 	"time"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/httpx"
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 	"github.com/segmentio/kafka-go"
@@ -18,6 +20,8 @@ const blogTopic = "hmdp.social.blog-published.v1"
 const notificationPull = 1
 const notificationLimit = 100
 const notificationRetention = 30 * 24 * time.Hour
+
+var errNotificationRebuildBusy = errors.New("notification rebuild temporarily overloaded")
 
 type publishedBlog struct {
 	BlogID    uint64    `json:"blogId"`
@@ -177,14 +181,39 @@ func (s *Service) loadNotifications(ctx context.Context, viewer uint64) ([]blogV
 	return notificationHead(s.db.WithContext(ctx), viewer)
 }
 
+// When this bounded slice of the global timeline fills a page, all older
+// publications can be skipped. Sparse feeds use the author index instead.
+func notificationRecentWindow(db *gorm.DB, viewer uint64, window int) ([]blogView, error) {
+	items := make([]blogView, 0, notificationLimit)
+	head := db.Raw(`SELECT recent.id, recent.create_time FROM (
+		SELECT id, create_time, user_id FROM tb_blog FORCE INDEX (idx_blog_recent)
+		WHERE create_time >= TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP)
+		ORDER BY create_time DESC, id DESC LIMIT ?
+	) recent STRAIGHT_JOIN social_follows f ON f.user_id = ? AND f.follow_user_id = recent.user_id
+	ORDER BY recent.create_time DESC, recent.id DESC LIMIT ?`, -int(notificationRetention/time.Second), window, viewer, notificationLimit)
+	err := blogsQuery(db, viewer).Select(blogViewColumns+", b.notification_mode").
+		Joins("JOIN (?) AS head ON head.id = b.id", head).Order("head.create_time DESC, head.id DESC").Find(&items).Error
+	return items, err
+}
+
 func notificationHead(db *gorm.DB, viewer uint64) ([]blogView, error) {
+	return notificationHeadForAuthors(db, viewer, nil)
+}
+
+func notificationHeadForAuthors(db *gorm.DB, viewer uint64, authors []uint64) ([]blogView, error) {
 	items := make([]blogView, 0)
 	// Bound each author's contribution before joining blog bodies and merging the page.
-	head := db.Raw(`SELECT recent.id, recent.create_time FROM social_follows AS f
+	candidates := `SELECT recent.id, recent.create_time FROM social_follows AS f
 		JOIN LATERAL (SELECT b.id, b.create_time FROM tb_blog b FORCE INDEX (idx_blog_author_recent)
 		WHERE b.user_id = f.follow_user_id AND b.create_time >= TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP)
 		ORDER BY b.create_time DESC, b.id DESC LIMIT ?) AS recent ON TRUE
-		WHERE f.user_id = ? ORDER BY recent.create_time DESC, recent.id DESC LIMIT ?`, -int(notificationRetention/time.Second), notificationLimit, viewer, notificationLimit)
+		WHERE f.user_id = ?`
+	args := []any{-int(notificationRetention / time.Second), notificationLimit, viewer}
+	if len(authors) > 0 {
+		candidates += " AND f.follow_user_id IN ?"
+		args = append(args, authors)
+	}
+	head := db.Raw(candidates+" ORDER BY recent.create_time DESC, recent.id DESC LIMIT ?", append(args, notificationLimit)...)
 	err := blogsQuery(db, viewer).
 		Select(blogViewColumns+", b.notification_mode").Joins("JOIN (?) AS head ON head.id = b.id", head).
 		Order("head.create_time DESC, head.id DESC").Find(&items).Error
@@ -196,6 +225,11 @@ func (s *Service) notifications(c *gin.Context) {
 	defer cancel()
 	if s.inboxReads {
 		items, err := s.inboxPage(ctx, viewer, true)
+		if errors.Is(err, errNotificationRebuildBusy) {
+			c.Header("Retry-After", "1")
+			httpx.Respond(c, http.StatusServiceUnavailable, err.Error(), nil)
+			return
+		}
 		s.respond(c, items, err)
 		return
 	}

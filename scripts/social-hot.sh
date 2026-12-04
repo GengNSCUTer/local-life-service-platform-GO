@@ -18,7 +18,24 @@ run_social_hot() {
     if [[ "$workload" == feed_matrix || "$workload" == inbox || "$workload" == notifications ]]; then
         python3 scripts/social_hot.py seed-sparse-feed | "${mysql[@]}" "$MYSQL_DATABASE"
     fi
-    seed_sessions "$((stock+4096))" > "$work/sessions.log"
+    local sessions=$((stock+4096))
+    if [[ "$workload" == inbox_mix || "$workload" == combined ]]; then
+        python3 scripts/social_hot.py seed-inbox "${SOCIAL_HOT_INBOX_VIEWERS:-1200}" | "${mysql[@]}" "$MYSQL_DATABASE"
+        if ((sessions < 12000)); then sessions=12000; fi
+    fi
+    seed_sessions "$sessions" > "$work/sessions.log"
+    if [[ ${SOCIAL_HOT_INTEGRATION:-0} == 1 ]]; then
+        # The recovery suite writes its own fixtures and must use a separate database.
+        local test_db migration
+        for test_db in hmdp_stage7_social_tests hmdp_stage7_outbox_tests; do
+            "${mysql[@]}" -e "CREATE DATABASE $test_db; GRANT ALL ON $test_db.* TO '$MYSQL_USER'@'127.0.0.1';"
+            for migration in migrations/*.sql; do "${mysql[@]}" "$test_db" < "$migration"; done
+        done
+        HMDP_SOCIAL_TEST_DSN="$MYSQL_USER:$MYSQL_PASSWORD@tcp($MYSQL_ADDR)/hmdp_stage7_social_tests?parseTime=true" \
+            HMDP_SOCIAL_OUTBOX_TEST_DSN="$MYSQL_USER:$MYSQL_PASSWORD@tcp($MYSQL_ADDR)/hmdp_stage7_outbox_tests?parseTime=true" \
+            HMDP_SOCIAL_TEST_REDIS_ADDR="$REDIS_ADDR" HMDP_SOCIAL_TEST_REDIS_PASSWORD="$REDIS_PASSWORD" \
+            HMDP_SOCIAL_TEST_REDIS_DB=1 go test -race -count=1 -v ./internal/social > "$work/social-integration.log"
+    fi
     python3 scripts/social_hot.py verify "$port" "$((port+8))" "$api_count" "$workload" "$(( ${SOCIAL_HOT_BLOGS:-1000000} + 1 ))" | tee "$work/social-smoke.log"
     if [[ "$workload" == matrix || "$workload" == sweep ]]; then
         social_hot_matrix
@@ -42,7 +59,15 @@ run_social_hot() {
         python3 scripts/seckill-soak.py --port "$port" --voucher "$voucher_id" --seconds "$duration" --rate "$order_rate" --prefix stage7- --measure-confirmation > "$work/seckill-soak.jsonl" & benchmark_pid=$!
     fi
     social_hot_snapshot before
+    if [[ "$workload" == combined ]]; then
+        social_hot_sample_loop > "$work/social-samples.tsv" & social_sampler_pid=$!
+    fi
     python3 scripts/social_hot.py load "$rate" "$duration" "$workload" "$((stock+1))" "${targets[@]}" | tee "$work/social-hot.json"
+    if [[ -n "$social_sampler_pid" ]]; then
+        stop "$social_sampler_pid" || printf 'Resource sampler exited early\n' >&2
+        social_sampler_pid=
+    fi
+    social_hot_snapshot load-end
     if ((order_rate > 0)); then
         wait "$benchmark_pid"
         benchmark_pid=
@@ -50,6 +75,14 @@ run_social_hot() {
         wait_empty
         assert_inventory "$stock"
         tail -1 "$work/seckill-soak.jsonl"
+    fi
+    social_hot_assert_counters
+    if [[ "$workload" == inbox_mix || "$workload" == combined ]]; then
+        social_hot_audit_inbox "${targets[@]}"
+    fi
+    printf 'counter mismatches: 0\n' | tee "$work/social-counter-audit.txt"
+    social_hot_snapshot after
+    if ((order_rate > 0)); then
         python3 - "$work/social-hot.json" <<'PY'
 import json, sys
 with open(sys.argv[1]) as report:
@@ -59,9 +92,54 @@ planned = data['offered_rps'] * data['seconds']
 assert missed * 1000 <= planned, data
 PY
     fi
-    social_hot_assert_counters
-    printf 'counter mismatches: 0\n' | tee "$work/social-counter-audit.txt"
-    social_hot_snapshot after
+}
+
+social_hot_audit_inbox() {
+    local attempt pending expected first_unseeded=$(( ${SOCIAL_HOT_BLOGS:-1000000} + 1 ))
+    expected=$("${mysql[@]}" -N "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM tb_blog
+        WHERE id >= $first_unseeded AND notification_mode=0 AND title LIKE 'Concurrent post %'")
+    for attempt in {1..120}; do
+        pending=$("${mysql[@]}" -N "$MYSQL_DATABASE" -e "SELECT COUNT(DISTINCT blog_id) FROM social_fanout_shards
+            WHERE due_at IS NULL AND failed_at IS NULL")
+        [[ "$pending" == "$expected" ]] && break
+        sleep .5
+    done
+    "${mysql[@]}" -N "$MYSQL_DATABASE" -e 'SELECT
+        (SELECT COUNT(*) FROM social_blog_outbox),
+        (SELECT COUNT(*) FROM social_fanout_shards WHERE due_at IS NOT NULL),
+        (SELECT COUNT(*) FROM social_fanout_shards WHERE failed_at IS NOT NULL),
+        (SELECT COUNT(DISTINCT blog_id) FROM social_fanout_shards WHERE due_at IS NULL AND failed_at IS NULL)' |
+        tee "$work/social-fanout-audit.tsv"
+    [[ $(cat "$work/social-fanout-audit.tsv") == $'0\t0\t0\t'"$expected" ]]
+    local viewer
+    for ((viewer=8001; viewer<8001+${SOCIAL_HOT_INBOX_VIEWERS:-1200} && viewer<8009; viewer++)); do
+        "${mysql[@]}" -N "$MYSQL_DATABASE" -e "SELECT 'feed', b.id FROM social_follows f
+            JOIN tb_blog b ON b.user_id=f.follow_user_id WHERE f.user_id=$viewer ORDER BY b.id DESC LIMIT 10;
+            SELECT 'notifications', b.id FROM social_follows f JOIN tb_blog b ON b.user_id=f.follow_user_id
+            WHERE f.user_id=$viewer AND b.create_time >= CURRENT_TIMESTAMP - INTERVAL 30 DAY
+            ORDER BY b.create_time DESC, b.id DESC LIMIT 100;" |
+            python3 scripts/social_hot.py audit-inbox "$viewer" "$@"
+    done
+}
+
+social_hot_sample_loop() {
+    local sample_wait=
+    trap 'if [[ -n "$sample_wait" ]]; then kill "$sample_wait" 2>/dev/null || true; wait "$sample_wait" 2>/dev/null || true; fi; exit 0' TERM
+    printf 'unix_time\toutbox\tfanout_pending\tapi_rss_kib\tapi_second_rss_kib\tworker_rss_kib\tredis_memory_bytes\n'
+    while true; do
+        local queues api_rss second_rss worker_rss redis_memory
+        queues=$(timeout 5 "${mysql[@]}" -N "$MYSQL_DATABASE" -e 'SELECT (SELECT COUNT(*) FROM social_blog_outbox),
+            (SELECT COUNT(*) FROM social_fanout_shards WHERE due_at IS NOT NULL)') || queues=$'NA\tNA'
+        api_rss=$(ps -o rss= -p "$api_pid" | tr -d ' ') || api_rss=NA
+        second_rss=NA
+        if [[ -n "$second_pid" ]]; then second_rss=$(ps -o rss= -p "$second_pid" | tr -d ' ') || second_rss=NA; fi
+        worker_rss=$(ps -o rss= -p "$worker_pid" | tr -d ' ') || worker_rss=NA
+        redis_memory=$(timeout 5 "${redis[@]}" INFO memory | awk -F '[:\r]' '$1 == "used_memory" { print $2 }') || redis_memory=NA
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$queues" "$api_rss" "$second_rss" "$worker_rss" "$redis_memory"
+        sleep 30 & sample_wait=$!
+        wait "$sample_wait"
+        sample_wait=
+    done
 }
 
 social_hot_legacy_base() {
@@ -137,10 +215,13 @@ social_hot_matrix() {
 }
 
 social_hot_assert_counters() {
+    local dirty
     for attempt in {1..60}; do
-        if [[ $("${mysql[@]}" -N "$MYSQL_DATABASE" -e 'SELECT COUNT(*) FROM social_blog_counter_buckets WHERE dirty_since IS NOT NULL') == 0 ]]; then break; fi
+        dirty=$("${mysql[@]}" -N "$MYSQL_DATABASE" -e 'SELECT COUNT(*) FROM social_blog_counter_buckets WHERE dirty_since IS NOT NULL')
+        if [[ "$dirty" == 0 ]]; then break; fi
         sleep .25
     done
+    [[ "$dirty" == 0 ]] || return 1
     local failures
     failures=$("${mysql[@]}" -N "$MYSQL_DATABASE" -e 'SELECT COUNT(*) FROM tb_blog AS b WHERE b.id <= 33 AND
         (b.liked != (SELECT COUNT(*) FROM social_blog_likes l WHERE l.blog_id = b.id) OR
@@ -190,7 +271,7 @@ social_hot_cache_failure() {
 
 social_hot_snapshot() {
     "${mysql[@]}" -N "$MYSQL_DATABASE" -e "SELECT VARIABLE_NAME, VARIABLE_VALUE FROM performance_schema.global_status
-        WHERE VARIABLE_NAME IN ('Innodb_row_lock_time','Innodb_row_lock_waits','Innodb_rows_read','Com_select','Com_commit');
+        WHERE VARIABLE_NAME IN ('Innodb_row_lock_time','Innodb_row_lock_waits','Innodb_rows_read','Com_select','Com_commit','Threads_connected');
         SELECT d.DIGEST_TEXT, d.COUNT_STAR, d.SUM_ROWS_EXAMINED FROM performance_schema.events_statements_summary_by_digest d
         WHERE d.SCHEMA_NAME=DATABASE() AND (d.DIGEST_TEXT LIKE 'SELECT%' OR d.DIGEST_TEXT='COMMIT');" > "$work/social-mysql-$1.tsv"
     "${redis[@]}" INFO commandstats cpu memory > "$work/social-redis-$1.txt"

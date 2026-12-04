@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -37,11 +38,16 @@ func TestNotificationRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	cache := redis.NewClient(&redis.Options{Addr: addr, ContextTimeoutEnabled: true})
+	redisDB, err := strconv.Atoi(os.Getenv("HMDP_SOCIAL_TEST_REDIS_DB"))
+	if err != nil && os.Getenv("HMDP_SOCIAL_TEST_REDIS_DB") != "" {
+		t.Fatal(err)
+	}
+	cache := redis.NewClient(&redis.Options{Addr: addr, Password: os.Getenv("HMDP_SOCIAL_TEST_REDIS_PASSWORD"), DB: redisDB, ContextTimeoutEnabled: true})
 	defer cache.Close()
 	ctx := t.Context()
 	s := New(db, cache, slog.Default())
 	s.ConfigureInboxReads(true)
+	s.ConfigureInboxClocks(true, 32)
 	s.ConfigureAdaptiveFeed(true)
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -107,7 +113,7 @@ func TestNotificationRecovery(t *testing.T) {
 	if items := read(); len(items) != 100 || items[0].ID != pullPost || items[1].ID != lastPush || items[99].ID != firstPush+1 {
 		t.Fatalf("unexpected initial notification page: %+v", items)
 	}
-	if proof, err := cache.Exists(ctx, inboxProofKey(viewer, true)).Result(); err != nil || proof != 1 {
+	if proof, err := cache.Exists(ctx, s.inboxProofKey(viewer, true)).Result(); err != nil || proof != 1 {
 		t.Fatalf("notification proof missing after authority query: %d %v", proof, err)
 	}
 	read()
@@ -139,18 +145,36 @@ func TestNotificationRecovery(t *testing.T) {
 	}
 	assertFeed(pastPost)
 	assertFeed(pastPost)
-	exec("DELETE FROM social_follows WHERE user_id=? AND follow_user_id=?", viewer, ordinary)
+	if err := s.changeFollow(ctx, viewer, ordinary, false); err != nil {
+		t.Fatal(err)
+	}
 	empty, err := s.inboxPage(ctx, viewer, false)
 	if err != nil || len(empty) != 1 || empty[0].ID != pullPost {
 		t.Fatalf("unfollowed authors still visible: %+v %v", empty, err)
 	}
-	exec("INSERT INTO social_follows (user_id, follow_user_id) VALUES (?, ?)", viewer, ordinary)
+	exec("INSERT INTO tb_user (id, phone) VALUES (?, '19900007002')", ordinary)
+	if err := s.changeFollow(ctx, viewer, ordinary, true); err != nil {
+		t.Fatal(err)
+	}
 	assertFeed(pastPost)
 
 	exec("ALTER TABLE tb_blog AUTO_INCREMENT = 9000")
 	exec("INSERT INTO tb_shop_type (id, name) VALUES (71, 'Social fixture')")
 	exec("INSERT INTO tb_shop (id, name, type_id, images, address, x, y) VALUES (71, 'Social fixture', 71, '', '', 0, 0)")
-	newPost, err := s.publish(ctx, ordinary, blogInput{ShopID: 71, Title: "new post", Content: "outbox pending"})
+	proof := s.readInboxProof(ctx, s.inboxProofKey(viewer, false), viewer, false)
+	if proof.Clock == nil {
+		t.Fatal("feed proof has no publication clock")
+	}
+	input := blogInput{ShopID: 71, Title: "new post", Content: "outbox pending"}
+	// An unfollowed author in the same shard should keep the proof valid.
+	if _, err := s.publish(ctx, ordinary+publicationShards, input); err != nil {
+		t.Fatal(err)
+	}
+	refreshed := inboxProof{}
+	if changed, hit, err := s.validateInboxProof(db.WithContext(ctx), viewer, proof, &refreshed); err != nil || !hit || len(changed) != 0 {
+		t.Fatalf("unrelated publication invalidated the page: %v %v %v", changed, hit, err)
+	}
+	newPost, err := s.publish(ctx, ordinary, input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,10 +185,23 @@ func TestNotificationRecovery(t *testing.T) {
 		t.Fatal("notifications omitted a committed publication awaiting fanout")
 	}
 	assertFeed(newPost)
-	if err := cache.Del(ctx, key, inboxProofKey(viewer, false), inboxProofKey(viewer, true)).Err(); err != nil {
+	if err := cache.Del(ctx, key, s.inboxProofKey(viewer, false), s.inboxProofKey(viewer, true)).Err(); err != nil {
 		t.Fatal(err)
 	}
+	for range cap(s.notificationReads) {
+		s.notificationReads <- struct{}{}
+	}
+	busyRequest := httptest.NewRequest(http.MethodGet, "/blog/notifications", nil)
+	busyRequest.Header.Set("Authorization", "Bearer "+token)
+	busyResponse := httptest.NewRecorder()
+	router.ServeHTTP(busyResponse, busyRequest)
+	if busyResponse.Code != http.StatusServiceUnavailable || busyResponse.Header().Get("Retry-After") != "1" {
+		t.Fatalf("notification rebuild overload: status=%d retry=%q", busyResponse.Code, busyResponse.Header().Get("Retry-After"))
+	}
 	assertFeed(newPost)
+	for range cap(s.notificationReads) {
+		<-s.notificationReads
+	}
 	if items := read(); items[0].ID != newPost {
 		t.Fatal("the repaired notification page omitted the latest publication")
 	}

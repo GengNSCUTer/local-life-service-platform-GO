@@ -67,6 +67,7 @@ type Config struct {
 	SocialCounterBucketHash  bool
 	SocialAdaptiveFeed       bool
 	SocialInboxReads         bool
+	SocialInboxClocks        bool
 	SocialBalanceFanout      bool
 	SocialOutboxBatch        int
 
@@ -178,6 +179,7 @@ func Load() Config {
 		SocialCounterBucketCount: positiveIntEnv("SOCIAL_COUNTER_BUCKET_COUNT", 16),
 		SocialCounterBucketHash:  env("SOCIAL_COUNTER_BUCKET_HASH", "false") == "true",
 		SocialInboxReads:         env("SOCIAL_INBOX_READS", "false") == "true",
+		SocialInboxClocks:        env("SOCIAL_INBOX_CLOCKS", "false") == "true",
 		SocialBalanceFanout:      env("SOCIAL_BALANCED_FANOUT", "false") == "true",
 		SocialOutboxBatch:        positiveIntEnv("SOCIAL_OUTBOX_BATCH", 32),
 		SocialAdaptiveFeed:       env("SOCIAL_ADAPTIVE_FEED", "false") == "true",

@@ -60,6 +60,7 @@ export SECKILL_USER_LIMIT=0 SECKILL_OUTBOX_LIMIT=0 SECKILL_PENDING_LIMIT=0 SECKI
 mysql=("$MYSQL_BIN_DIR/mysql" --no-defaults -u root --socket="$work/mysql.sock")
 redis=("$redis_bin/redis-cli" --raw -p "$((port+2))")
 benchmark_pid= mysql_pid= redis_pid= kafka_pid= api_pid= worker_pid= second_pid= second_worker_pid=
+social_sampler_pid=
 scale_worker_pids=()
 cluster_pids=()
 voucher_id=9700
@@ -81,6 +82,7 @@ stop() {
 cleanup() {
     trap '' INT TERM
     stop "$benchmark_pid" || true
+    stop "$social_sampler_pid" || true
     for pid in "${scale_worker_pids[@]}"; do stop "$pid" || true; done
     stop "$second_worker_pid" || true
     stop "$second_pid" || true

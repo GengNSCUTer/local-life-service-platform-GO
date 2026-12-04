@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"time"
 
@@ -19,17 +20,22 @@ const inboxProofTTL = time.Minute
 // Fanout writes one bounded push inbox per viewer. Feed and notifications use
 // separate proofs because their ordering and retention rules differ.
 type inboxProof struct {
-	Version string   `json:"version"`
-	Push    []uint64 `json:"push"`
-	Pull    []uint64 `json:"pull"`
+	Version string      `json:"version,omitempty"`
+	Clock   *inboxClock `json:"clock,omitempty"`
+	Push    []uint64    `json:"push"`
+	Pull    []uint64    `json:"pull"`
 }
 
-func inboxProofKey(viewer uint64, notifications bool) string {
+func (s *Service) inboxProofKey(viewer uint64, notifications bool) string {
 	kind := "feed"
 	if notifications {
 		kind = "notifications"
 	}
-	return "social:inbox-proof:" + kind + ":" + strconv.FormatUint(viewer, 10)
+	key := "social:inbox-proof:" + kind + ":" + strconv.FormatUint(viewer, 10)
+	if s.inboxClocks {
+		key += ":clock"
+	}
+	return key
 }
 
 func inboxVersion(db *gorm.DB, viewer uint64) (string, error) {
@@ -54,6 +60,26 @@ func inboxVersion(db *gorm.DB, viewer uint64) (string, error) {
 
 func (s *Service) inboxAuthoritative(db *gorm.DB, viewer uint64, notifications bool) ([]blogView, error) {
 	if notifications {
+		if s.inboxClocks {
+			// Reserve most database connections for cache hits and other routes.
+			select {
+			case s.notificationReads <- struct{}{}:
+				defer func() { <-s.notificationReads }()
+			default:
+				s.inboxMetric(true, "overload")
+				return nil, errNotificationRebuildBusy
+			}
+			items, err := notificationRecentWindow(db, viewer, 1024)
+			if err != nil || len(items) == notificationLimit {
+				return items, err
+			}
+			if len(items) >= 32 {
+				items, err = notificationRecentWindow(db, viewer, 4096)
+				if err != nil || len(items) == notificationLimit {
+					return items, err
+				}
+			}
+		}
 		return notificationHead(db, viewer)
 	}
 	if s.adaptiveFeedReads {
@@ -69,28 +95,33 @@ func (s *Service) inboxAuthoritative(db *gorm.DB, viewer uint64, notifications b
 func (s *Service) inboxPage(ctx context.Context, viewer uint64, notifications bool) ([]blogView, error) {
 	var refreshed inboxProof
 	var items []blogView
-	key := inboxProofKey(viewer, notifications)
+	cutoff := time.Now().Add(-notificationRetention)
+	key := s.inboxProofKey(viewer, notifications)
 	// Read Redis before opening a transaction so an unavailable cache cannot occupy
 	// a MySQL connection. The transaction checks that the proof still matches.
 	proof := s.readInboxProof(ctx, key, viewer, notifications)
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		version, err := inboxVersion(tx, viewer)
+		authors, reusable, err := s.validateInboxProof(tx, viewer, proof, &refreshed)
 		if err != nil {
 			return err
 		}
-		if version != "" && proof.Version == version {
-			if cached, hit := inboxProofRows(tx, proof, viewer, notifications); hit {
-				items = cached
-				s.inboxMetric(notifications, "hit")
-				return nil
-			}
+		cached, reused := inboxProofRows(tx, proof, viewer, notifications, reusable)
+		switch {
+		case reused && len(authors) == 0:
+			items = cached
+			s.inboxMetric(notifications, "hit")
+			refreshed = inboxProof{}
+			return nil
+		case reused:
+			items, err = mergeInboxChanges(tx, viewer, notifications, cached, authors)
+			s.inboxMetric(notifications, "delta")
+		default:
+			s.inboxMetric(notifications, "authority")
+			items, err = s.inboxAuthoritative(tx, viewer, notifications)
 		}
-		s.inboxMetric(notifications, "authority")
-		items, err = s.inboxAuthoritative(tx, viewer, notifications)
-		if err == nil && version != "" {
-			refreshed.Version = version
+		if err == nil && refreshed.valid() {
 			for _, item := range items {
-				if item.NotificationMode == notificationPull {
+				if item.NotificationMode == notificationPull || item.CreatedAt.Before(cutoff) {
 					refreshed.Pull = append(refreshed.Pull, item.ID)
 				} else {
 					refreshed.Push = append(refreshed.Push, item.ID)
@@ -99,11 +130,10 @@ func (s *Service) inboxPage(ctx context.Context, viewer uint64, notifications bo
 		}
 		return err
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err == nil && refreshed.Version != "" {
-		// The same existing fanout ZSET serves both endpoints. Feed posts that
-		// predate its retention fall back to SQL without polluting notifications.
+	if err == nil && refreshed.valid() {
+		// Both endpoints share the fanout ZSET. Older Feed posts keep their IDs
+		// in the proof and stay outside the notification retention window.
 		recent := make([]blogView, 0, len(items))
-		cutoff := time.Now().Add(-notificationRetention)
 		for _, row := range items {
 			if !row.CreatedAt.Before(cutoff) {
 				recent = append(recent, row)
@@ -118,12 +148,28 @@ func (s *Service) inboxPage(ctx context.Context, viewer uint64, notifications bo
 	return items, err
 }
 
+func (proof inboxProof) valid() bool { return proof.Version != "" || proof.Clock != nil }
+
+func (s *Service) validateInboxProof(tx *gorm.DB, viewer uint64, proof inboxProof, refreshed *inboxProof) ([]uint64, bool, error) {
+	if s.inboxClocks {
+		clock, err := loadInboxClock(tx, viewer)
+		if err != nil {
+			return nil, false, err
+		}
+		refreshed.Clock = clock
+		return clock.changes(tx, viewer, proof.Clock)
+	}
+	version, err := inboxVersion(tx, viewer)
+	refreshed.Version = version
+	return nil, version != "" && proof.Version == version, err
+}
+
 func (s *Service) readInboxProof(ctx context.Context, key string, viewer uint64, notifications bool) inboxProof {
 	cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
 	payload, err := s.notificationCache.Get(cacheCtx, key).Bytes()
 	var proof inboxProof
-	if err != nil || json.Unmarshal(payload, &proof) != nil || proof.Version == "" {
+	if err != nil || json.Unmarshal(payload, &proof) != nil || !proof.valid() {
 		return inboxProof{}
 	}
 	limit := pageSize + 1
@@ -154,20 +200,61 @@ func (s *Service) readInboxProof(ctx context.Context, key string, viewer uint64,
 	return proof
 }
 
-func inboxProofRows(tx *gorm.DB, proof inboxProof, viewer uint64, notifications bool) ([]blogView, bool) {
+func inboxProofRows(tx *gorm.DB, proof inboxProof, viewer uint64, notifications, reusable bool) ([]blogView, bool) {
+	if !reusable {
+		return nil, false
+	}
 	total := len(proof.Push) + len(proof.Pull)
 	items := make([]blogView, 0, total)
 	if total == 0 {
 		return items, true
 	}
 	ids := append(proof.Push, proof.Pull...)
-	query := blogsQuery(tx, viewer).Where("b.id IN ?", ids).
+	query := blogsQuery(tx, viewer).Select(blogViewColumns+", b.notification_mode").Where("b.id IN ?", ids).
 		Joins("JOIN social_follows f ON f.follow_user_id = b.user_id AND f.user_id = ?", viewer)
 	if notifications {
 		query = query.Where("b.create_time >= TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP)", -int(notificationRetention/time.Second)).Order("b.create_time DESC")
 	}
 	err := query.Order("b.id DESC").Find(&items).Error
 	return items, err == nil && len(items) == total
+}
+
+// Unchanged authors can contribute only IDs that were already on the old
+// page. Each changed author can contribute at most one page of candidates.
+func mergeInboxChanges(tx *gorm.DB, viewer uint64, notifications bool, cached []blogView, authors []uint64) ([]blogView, error) {
+	limit := pageSize + 1
+	var fresh []blogView
+	if notifications {
+		limit = notificationLimit
+		var err error
+		fresh, err = notificationHeadForAuthors(tx, viewer, authors)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		ids, err := authorFeedIDs(tx, authors, 0)
+		if err != nil {
+			return nil, err
+		}
+		if err := blogsQuery(tx, viewer).Select(blogViewColumns+", b.notification_mode").Where("b.id IN ?", ids).Find(&fresh).Error; err != nil {
+			return nil, err
+		}
+	}
+	items := append(cached, fresh...)
+	slices.SortFunc(items, func(a, b blogView) int {
+		if notifications && !a.CreatedAt.Equal(b.CreatedAt) {
+			return b.CreatedAt.Compare(a.CreatedAt)
+		}
+		if a.ID > b.ID {
+			return -1
+		}
+		if a.ID < b.ID {
+			return 1
+		}
+		return 0
+	})
+	items = slices.CompactFunc(items, func(a, b blogView) bool { return a.ID == b.ID })
+	return items[:min(limit, len(items))], nil
 }
 
 func (s *Service) inboxMetric(notifications bool, result string) {

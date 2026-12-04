@@ -28,8 +28,10 @@ type Service struct {
 	boundedFeed        bool
 	adaptiveFeedReads  bool
 	inboxReads         bool
+	inboxClocks        bool
 	writeSlots         chan struct{}
 	detailReads        chan struct{}
+	notificationReads  chan struct{}
 	detailL1           *detailLocalCache
 	fanoutWorkers      int
 	balanceFanout      bool
@@ -69,6 +71,13 @@ func (s *Service) ConfigureCounterLayout(count int, hash bool) {
 }
 
 func (s *Service) ConfigureInboxReads(enabled bool) { s.inboxReads = enabled }
+
+func (s *Service) ConfigureInboxClocks(enabled bool, maxConnections int) {
+	s.inboxClocks = enabled
+	if enabled {
+		s.notificationReads = make(chan struct{}, min(8, max(1, maxConnections/4)))
+	}
+}
 
 func (s *Service) ConfigureAdaptiveFeed(enabled bool) { s.adaptiveFeedReads = enabled }
 
@@ -143,14 +152,12 @@ func (s *Service) publish(ctx context.Context, author uint64, input blogInput) (
 		if err := tx.Table("tb_blog").Create(&item).Error; err != nil {
 			return err
 		}
-		if err := tx.Exec(`INSERT INTO social_author_revisions (user_id, revision) VALUES (?, 1)
-			ON DUPLICATE KEY UPDATE revision = revision + 1`, author).Error; err != nil {
-			return err
+		if item.NotificationMode != notificationPull {
+			if err := tx.Exec("INSERT INTO social_blog_outbox (blog_id, author_id) VALUES (?, ?)", item.ID, author).Error; err != nil {
+				return err
+			}
 		}
-		if item.NotificationMode == notificationPull {
-			return nil
-		}
-		return tx.Exec("INSERT INTO social_blog_outbox (blog_id, author_id) VALUES (?, ?)", item.ID, author).Error
+		return advancePublication(tx, author)
 	})
 	if err == nil && s.detailCache {
 		s.clearDetailCache(ctx, item.ID)

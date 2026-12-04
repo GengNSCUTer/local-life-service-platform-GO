@@ -88,6 +88,7 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, startWo
 	community.ConfigureCapacity(cfg.SocialCounterBuckets, cfg.SocialDetailCache, cfg.SocialBoundedFeed, cfg.SocialWriteLimit, cfg.SocialFanoutWorkers)
 	community.ConfigureCounterLayout(cfg.SocialCounterBucketCount, cfg.SocialCounterBucketHash)
 	community.ConfigureInboxReads(cfg.SocialInboxReads)
+	community.ConfigureInboxClocks(cfg.SocialInboxClocks, cfg.MySQLMaxOpenConns)
 	community.ConfigureAdaptiveFeed(cfg.SocialAdaptiveFeed)
 	community.ConfigureLocalDetailCache(cfg.SocialDetailL1)
 	community.ConfigureFanoutBalance(cfg.SocialBalanceFanout)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/httpx"
 	"github.com/gin-gonic/gin"
+	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -69,31 +70,25 @@ func (s *Service) createComment(c *gin.Context) {
 		item.RequestKey, item.RequestDigest = keyDigest[:], bodyDigest[:]
 	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := s.lockBlog(tx, blogID); err != nil {
-			return err
-		}
-		if s.bucketCounters {
-			if err := s.lockCounter(tx, blogID, viewer); err != nil {
+		// Top-level inserts acquire a shared blog lock through their foreign key.
+		// Replies take that lock first to maintain the blog-before-parent order.
+		if !s.bucketCounters || body.ParentID != nil {
+			if err := s.lockBlog(tx, blogID); err != nil {
 				return err
 			}
 		}
 		if len(item.RequestKey) != 0 {
-			var existing comment
-			err := tx.Table(commentTable).Select("id, request_digest").Take(&existing, "blog_id = ? AND author_id = ? AND request_key = ?", blogID, viewer, item.RequestKey).Error
-			if err == nil {
-				if string(existing.RequestDigest) != string(item.RequestDigest) {
-					return errCommentRequestConflict
-				}
-				item.ID = existing.ID
-				return nil
-			}
-			if !errors.Is(err, gorm.ErrRecordNotFound) {
+			if err := item.findRetry(tx); !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
 		}
 		if body.ParentID != nil {
 			var parent comment
 			if err := tx.Table(commentTable).Clauses(clause.Locking{Strength: "SHARE"}).Select("id, parent_id").Take(&parent, "id = ? AND blog_id = ? AND deleted_at IS NULL", *body.ParentID, blogID).Error; err != nil {
+				// A concurrent create may have committed before the parent was deleted.
+				if errors.Is(err, gorm.ErrRecordNotFound) && len(item.RequestKey) != 0 {
+					return item.findRetry(tx.Clauses(clause.Locking{Strength: "SHARE"}))
+				}
 				return err
 			}
 			item.ParentID = &parent.ID
@@ -103,6 +98,17 @@ func (s *Service) createComment(c *gin.Context) {
 			item.ReplyToCommentID = body.ParentID
 		}
 		if err := tx.Table(commentTable).Create(&item).Error; err != nil {
+			var mysqlErr *mysql.MySQLError
+			if errors.As(err, &mysqlErr) {
+				switch mysqlErr.Number {
+				case 1452:
+					return gorm.ErrRecordNotFound
+				case 1062:
+					if len(item.RequestKey) != 0 {
+						return item.findRetry(tx.Clauses(clause.Locking{Strength: "SHARE"}))
+					}
+				}
+			}
 			return err
 		}
 		return s.changeCounters(tx, blogID, viewer, 0, 1)
@@ -112,6 +118,19 @@ func (s *Service) createComment(c *gin.Context) {
 		return
 	}
 	httpx.Respond(c, http.StatusCreated, "", gin.H{"id": item.ID})
+}
+
+func (item *comment) findRetry(tx *gorm.DB) error {
+	var existing comment
+	if err := tx.Table(commentTable).Select("id, request_digest").Take(&existing,
+		"blog_id = ? AND author_id = ? AND request_key = ?", item.BlogID, item.AuthorID, item.RequestKey).Error; err != nil {
+		return err
+	}
+	if string(existing.RequestDigest) != string(item.RequestDigest) {
+		return errCommentRequestConflict
+	}
+	item.ID = existing.ID
+	return nil
 }
 
 func (s *Service) listComments(c *gin.Context) {
@@ -176,25 +195,22 @@ func (s *Service) deleteComment(c *gin.Context) {
 		if err := s.lockBlog(tx, blogID); err != nil {
 			return err
 		}
-		if s.bucketCounters {
-			if err := s.lockCounter(tx, blogID, viewer); err != nil {
-				return err
-			}
+		deleted := tx.Table(commentTable).Where("id = ? AND blog_id = ? AND author_id = ? AND deleted_at IS NULL", commentID, blogID, viewer).
+			Updates(map[string]any{"deleted_at": time.Now().UTC(), "content": ""})
+		if deleted.Error != nil {
+			return deleted.Error
+		}
+		if deleted.RowsAffected != 0 {
+			return s.changeCounters(tx, blogID, viewer, 0, -1)
 		}
 		var item comment
-		if err := tx.Table(commentTable).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&item, "id = ? AND blog_id = ?", commentID, blogID).Error; err != nil {
+		if err := tx.Table(commentTable).Select("author_id").Take(&item, "id = ? AND blog_id = ?", commentID, blogID).Error; err != nil {
 			return err
 		}
 		if item.AuthorID != viewer {
 			return errCommentOwner
 		}
-		if item.DeletedAt != nil {
-			return nil
-		}
-		if err := tx.Table(commentTable).Where("id = ?", commentID).Updates(map[string]any{"deleted_at": time.Now().UTC(), "content": ""}).Error; err != nil {
-			return err
-		}
-		return s.changeCounters(tx, blogID, viewer, 0, -1)
+		return nil
 	})
 	if err != nil {
 		s.commentError(c, err)
