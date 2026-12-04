@@ -66,6 +66,7 @@ type Config struct {
 	SocialCounterBucketCount int
 	SocialCounterBucketHash  bool
 	SocialAdaptiveFeed       bool
+	SocialOutboxBatch        int
 	SocialPersonalLikeCache  bool
 
 	SeckillRedisRebalance    bool
@@ -176,6 +177,7 @@ func Load() Config {
 		SocialDetailL1:           socialDetailL1,
 		SocialCounterBucketCount: positiveIntEnv("SOCIAL_COUNTER_BUCKET_COUNT", 16),
 		SocialCounterBucketHash:  env("SOCIAL_COUNTER_BUCKET_HASH", "false") == "true",
+		SocialOutboxBatch:        positiveIntEnv("SOCIAL_OUTBOX_BATCH", 32),
 		SocialAdaptiveFeed:       env("SOCIAL_ADAPTIVE_FEED", "false") == "true",
 		SocialPersonalLikeCache:  socialPersonalLike,
 

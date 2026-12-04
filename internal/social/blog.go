@@ -32,11 +32,12 @@ type Service struct {
 	detailL1           *detailLocalCache
 	personalLikeCache  bool
 	fanoutWorkers      int
+	outboxBatch        int
 	metrics            *metrics
 }
 
 func New(db *gorm.DB, cache *redis.Client, logger *slog.Logger) *Service {
-	return &Service{db: db, cache: cache, notificationCache: cache, logger: logger, detailReads: make(chan struct{}, 4)}
+	return &Service{db: db, cache: cache, notificationCache: cache, logger: logger, outboxBatch: 32, detailReads: make(chan struct{}, 4)}
 }
 
 func (s *Service) ConfigureCapacity(buckets, detailCache, boundedFeed bool, writeLimit, fanoutWorkers int) {
@@ -53,6 +54,8 @@ func (s *Service) ConfigureNotificationCache(cache *redis.Client) {
 		s.notificationCache = cache
 	}
 }
+
+func (s *Service) ConfigureOutboxBatch(batch int) { s.outboxBatch = min(64, max(1, batch)) }
 
 func (s *Service) ConfigureCounterLayout(count int, hash bool) {
 	switch count {

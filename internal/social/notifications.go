@@ -77,23 +77,12 @@ func (s *Service) relay(ctx context.Context, writer *kafka.Writer) {
 		if !errors.Is(err, gorm.ErrRecordNotFound) && ctx.Err() == nil {
 			s.logger.Warn("retry social outbox", "error", err)
 		}
-		wait(ctx, time.Second)
+		delay := time.Second
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			delay = 100 * time.Millisecond
+		}
+		wait(ctx, delay)
 	}
-}
-
-func (s *Service) publishNext(ctx context.Context, writer *kafka.Writer) error {
-	var event publishedBlog
-	if err := s.db.WithContext(ctx).Table("social_blog_outbox").Order("blog_id").Take(&event).Error; err != nil {
-		return err
-	}
-	payload, err := json.Marshal(event)
-	if err != nil {
-		return err
-	}
-	if err := writer.WriteMessages(ctx, kafka.Message{Key: []byte(strconv.FormatUint(event.AuthorID, 10)), Value: payload}); err != nil {
-		return err
-	}
-	return s.db.WithContext(ctx).Exec("DELETE FROM social_blog_outbox WHERE blog_id = ?", event.BlogID).Error
 }
 
 func (s *Service) consume(ctx context.Context, reader *kafka.Reader) {

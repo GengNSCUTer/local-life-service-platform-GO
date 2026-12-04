@@ -13,6 +13,7 @@ type metrics struct {
 	notificationCache *prometheus.CounterVec
 	counterLag        prometheus.Histogram
 	writeRejected     prometheus.Counter
+	outboxBatch       prometheus.Histogram
 }
 
 func (s *Service) RegisterMetrics(reg prometheus.Registerer, worker bool) {
@@ -21,11 +22,13 @@ func (s *Service) RegisterMetrics(reg prometheus.Registerer, worker bool) {
 		fanout:            prometheus.NewCounterVec(prometheus.CounterOpts{Name: "hmdp_social_fanout_batches_total", Help: "Social fanout batch outcomes."}, []string{"outcome"}),
 		notificationCache: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "hmdp_social_notification_cache_total", Help: "Notification projection read-repair outcomes."}, []string{"outcome"}),
 		counterLag:        prometheus.NewHistogram(prometheus.HistogramOpts{Name: "hmdp_social_counter_projection_delay_seconds", Help: "Age of the oldest pending delta when the blog projection commits.", Buckets: []float64{.1, .25, .5, 1, 2, 3, 5, 10, 30, 60}}),
+		outboxBatch:       prometheus.NewHistogram(prometheus.HistogramOpts{Name: "hmdp_social_outbox_batch_size", Help: "Number of records in each social Kafka publish call.", Buckets: []float64{1, 2, 4, 8, 16, 32, 64}}),
 		writeRejected:     prometheus.NewCounter(prometheus.CounterOpts{Name: "hmdp_social_write_overload_total", Help: "Social writes refused by the API concurrency limit."}),
 	}
 	reg.MustRegister(s.metrics.cache, s.metrics.fanout, s.metrics.notificationCache, s.metrics.counterLag, s.metrics.writeRejected)
 	if worker {
 		reg.MustRegister(
+			s.metrics.outboxBatch,
 			s.fanoutGauge("hmdp_social_fanout_pending_tasks", "Pending fanout shards, or -1 when sampling fails.", "due_at IS NOT NULL"),
 			s.fanoutGauge("hmdp_social_fanout_failed_shards", "Failed fanout shards awaiting review, or -1 when sampling fails.", "failed_at IS NOT NULL"),
 		)

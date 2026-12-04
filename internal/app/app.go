@@ -89,6 +89,7 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, startWo
 	community.ConfigureCounterLayout(cfg.SocialCounterBucketCount, cfg.SocialCounterBucketHash)
 	community.ConfigureAdaptiveFeed(cfg.SocialAdaptiveFeed)
 	community.ConfigureDetailLayers(cfg.SocialDetailL1, cfg.SocialPersonalLikeCache)
+	community.ConfigureOutboxBatch(cfg.SocialOutboxBatch)
 	community.RegisterMetrics(registry, startWorkers)
 	community.ConfigureNotificationPull(cfg.SocialPullMinFollowers)
 	community.Register(router, requireLogin, users.OptionalLogin())

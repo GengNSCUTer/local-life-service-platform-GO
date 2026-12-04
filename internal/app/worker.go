@@ -67,6 +67,7 @@ func RunWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) (run
 	community := social.New(deps.mysql, deps.redis, logger)
 	community.ConfigureNotificationCache(deps.notificationRedis)
 	community.ConfigureCapacity(cfg.SocialCounterBuckets, cfg.SocialDetailCache, cfg.SocialBoundedFeed, cfg.SocialWriteLimit, cfg.SocialFanoutWorkers)
+	community.ConfigureOutboxBatch(cfg.SocialOutboxBatch)
 	community.RegisterMetrics(registry, true)
 	workerCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
