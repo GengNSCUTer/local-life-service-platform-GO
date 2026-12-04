@@ -70,13 +70,16 @@ func (s *Service) inboxPage(ctx context.Context, viewer uint64, notifications bo
 	var refreshed inboxProof
 	var items []blogView
 	key := inboxProofKey(viewer, notifications)
+	// Read Redis before opening a transaction so an unavailable cache cannot occupy
+	// a MySQL connection. The transaction checks that the proof still matches.
+	proof := s.readInboxProof(ctx, key, viewer, notifications)
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		version, err := inboxVersion(tx, viewer)
 		if err != nil {
 			return err
 		}
-		if version != "" {
-			if cached, hit := s.readInboxProof(ctx, tx, key, version, viewer, notifications); hit {
+		if version != "" && proof.Version == version {
+			if cached, hit := inboxProofRows(tx, proof, viewer, notifications); hit {
 				items = cached
 				s.inboxMetric(notifications, "hit")
 				return nil
@@ -115,13 +118,13 @@ func (s *Service) inboxPage(ctx context.Context, viewer uint64, notifications bo
 	return items, err
 }
 
-func (s *Service) readInboxProof(ctx context.Context, tx *gorm.DB, key, version string, viewer uint64, notifications bool) ([]blogView, bool) {
+func (s *Service) readInboxProof(ctx context.Context, key string, viewer uint64, notifications bool) inboxProof {
 	cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
 	payload, err := s.notificationCache.Get(cacheCtx, key).Bytes()
 	var proof inboxProof
-	if err != nil || json.Unmarshal(payload, &proof) != nil || proof.Version != version {
-		return nil, false
+	if err != nil || json.Unmarshal(payload, &proof) != nil || proof.Version == "" {
+		return inboxProof{}
 	}
 	limit := pageSize + 1
 	if notifications {
@@ -129,7 +132,7 @@ func (s *Service) readInboxProof(ctx context.Context, tx *gorm.DB, key, version 
 	}
 	total := len(proof.Push) + len(proof.Pull)
 	if total > limit {
-		return nil, false
+		return inboxProof{}
 	}
 	if len(proof.Push) > 0 {
 		args := make([]any, 2, 2+len(proof.Push))
@@ -140,14 +143,19 @@ func (s *Service) readInboxProof(ctx context.Context, tx *gorm.DB, key, version 
 		// ZMSCORE returns nil per missing member (including a partial loss).
 		values, err := s.notificationCache.Do(cacheCtx, args...).Slice()
 		if err != nil || len(values) != len(proof.Push) {
-			return nil, false
+			return inboxProof{}
 		}
 		for _, score := range values {
 			if score == nil {
-				return nil, false
+				return inboxProof{}
 			}
 		}
 	}
+	return proof
+}
+
+func inboxProofRows(tx *gorm.DB, proof inboxProof, viewer uint64, notifications bool) ([]blogView, bool) {
+	total := len(proof.Push) + len(proof.Pull)
 	items := make([]blogView, 0, total)
 	if total == 0 {
 		return items, true
@@ -158,7 +166,7 @@ func (s *Service) readInboxProof(ctx context.Context, tx *gorm.DB, key, version 
 	if notifications {
 		query = query.Where("b.create_time >= TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP)", -int(notificationRetention/time.Second)).Order("b.create_time DESC")
 	}
-	err = query.Order("b.id DESC").Find(&items).Error
+	err := query.Order("b.id DESC").Find(&items).Error
 	return items, err == nil && len(items) == total
 }
 
