@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/segmentio/kafka-go"
 	"gorm.io/driver/mysql"
@@ -76,6 +77,55 @@ func TestSocialOutboxLeaseRecovery(t *testing.T) {
 	}
 	if err := db.Table(socialOutboxTable).Where("blog_id BETWEEN ? AND ?", first, last).Count(&remaining).Error; err != nil || remaining != 1 {
 		t.Fatalf("partial acknowledgement: %d %v", remaining, err)
+	}
+	// Refill the fixture and have eight workers compete for the same due rows.
+	for id := first; id <= last; id++ {
+		exec(`INSERT INTO social_blog_outbox (blog_id, author_id) VALUES (?, 48)
+			ON DUPLICATE KEY UPDATE due_at=CURRENT_TIMESTAMP(3), lease_token=NULL`, id)
+	}
+	type claimResult struct {
+		events []publishedBlog
+		err    error
+	}
+	const workers, limit = 8, 5
+	start := make(chan struct{})
+	results := make(chan claimResult, workers)
+	for range workers {
+		go func() {
+			<-start
+			deadline := time.Now().Add(2 * time.Second)
+			var claimed []publishedBlog
+			for len(claimed) < limit && time.Now().Before(deadline) {
+				_, events, err := s.claimOutbox(ctx, limit-len(claimed))
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					time.Sleep(10 * time.Millisecond)
+					continue
+				}
+				if err != nil {
+					results <- claimResult{claimed, err}
+					return
+				}
+				claimed = append(claimed, events...)
+			}
+			results <- claimResult{events: claimed}
+		}()
+	}
+	close(start)
+	seen := make(map[uint64]bool, workers*limit)
+	for range workers {
+		result := <-results
+		if result.err != nil || len(result.events) != limit {
+			t.Errorf("concurrent claim: %d events, %v", len(result.events), result.err)
+		}
+		for _, event := range result.events {
+			if seen[event.BlogID] {
+				t.Errorf("two live leases claimed blog %d", event.BlogID)
+			}
+			seen[event.BlogID] = true
+		}
+	}
+	if len(seen) != workers*limit {
+		t.Errorf("unique leased rows = %d, want %d", len(seen), workers*limit)
 	}
 }
 

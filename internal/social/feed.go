@@ -100,7 +100,10 @@ func adaptiveFeedPage(tx *gorm.DB, viewer, before uint64) ([]blogView, error) {
 			return nil, err
 		}
 		if floor != 0 && len(ids) < pageSize+1 {
-			if err := followed.Limit(feedAuthorFallbackLimit+1).Pluck("follow_user_id", &authors).Error; err != nil {
+			// Skip authors without any older posts before issuing per-author probes.
+			if err := followed.Where(`EXISTS (SELECT 1 FROM tb_blog b FORCE INDEX (idx_blog_author)
+				WHERE b.user_id = social_follows.follow_user_id AND b.id < ? LIMIT 1)`, floor).
+				Limit(feedAuthorFallbackLimit+1).Pluck("follow_user_id", &authors).Error; err != nil {
 				return nil, err
 			}
 			if len(authors) <= feedAuthorFallbackLimit {
