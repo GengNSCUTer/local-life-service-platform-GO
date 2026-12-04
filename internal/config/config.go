@@ -62,6 +62,9 @@ type Config struct {
 	KafkaOrderMySQLBatch   bool
 	SeckillPendingTimeout  time.Duration
 
+	SocialDetailL1          bool
+	SocialPersonalLikeCache bool
+
 	SeckillRedisRebalance    bool
 	SeckillStockBucketSpread bool
 
@@ -111,6 +114,8 @@ func Load() Config {
 	shopBreaker, _ := strconv.ParseBool(env("SHOP_MYSQL_BREAKER", "true"))
 	socialBuckets, _ := strconv.ParseBool(env("SOCIAL_COUNTER_BUCKETS", "true"))
 	socialCache, _ := strconv.ParseBool(env("SOCIAL_DETAIL_CACHE", "true"))
+	socialDetailL1, _ := strconv.ParseBool(env("SOCIAL_DETAIL_L1", "false"))
+	socialPersonalLike, _ := strconv.ParseBool(env("SOCIAL_PERSONAL_LIKE_CACHE", "false"))
 	socialFeed, _ := strconv.ParseBool(env("SOCIAL_BOUNDED_FEED", "false"))
 	return Config{
 		HTTPAddr:               env("HTTP_ADDR", "127.0.0.1:8080"),
@@ -164,6 +169,9 @@ func Load() Config {
 		KafkaOrderConcurrency:  min(positiveIntEnv("KAFKA_ORDER_PROCESS_CONCURRENCY", 0), 4),
 		KafkaOrderMySQLBatch:   orderMySQLBatch,
 		SeckillPendingTimeout:  durationEnv("SECKILL_PENDING_TIMEOUT", 15*time.Minute),
+
+		SocialDetailL1:          socialDetailL1,
+		SocialPersonalLikeCache: socialPersonalLike,
 
 		SeckillRedisRebalance:    seckillRedisRebalance,
 		SeckillStockBucketSpread: stockBucketSpread,

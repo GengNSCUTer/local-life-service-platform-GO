@@ -86,6 +86,7 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, startWo
 	community := social.New(deps.mysql, deps.redis, logger)
 	community.ConfigureNotificationCache(deps.notificationRedis)
 	community.ConfigureCapacity(cfg.SocialCounterBuckets, cfg.SocialDetailCache, cfg.SocialBoundedFeed, cfg.SocialWriteLimit, cfg.SocialFanoutWorkers)
+	community.ConfigureDetailLayers(cfg.SocialDetailL1, cfg.SocialPersonalLikeCache)
 	community.RegisterMetrics(registry, startWorkers)
 	community.ConfigureNotificationPull(cfg.SocialPullMinFollowers)
 	community.Register(router, requireLogin, users.OptionalLogin())

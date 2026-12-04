@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -36,13 +37,11 @@ func (s *Service) loadDetail(ctx context.Context, id, viewer uint64) (blogView, 
 		err := s.blogs(ctx, viewer).Take(&item, "b.id = ?", id).Error
 		return item, err
 	}
-	item, err := s.publicDetail(ctx, id)
+	item, err := s.cachedPublicDetail(ctx, id)
 	if err != nil || viewer == 0 {
 		return item, err
 	}
-	var liked int64
-	err = s.db.WithContext(ctx).Table("social_blog_likes").Where("blog_id = ? AND user_id = ?", id, viewer).Count(&liked).Error
-	item.IsLike = liked != 0
+	item.IsLike, err = s.viewerLike(ctx, id, viewer)
 	return item, err
 }
 
@@ -119,4 +118,112 @@ func (s *Service) queryPublicDetail(ctx context.Context, id uint64) (blogView, e
 		item.IsLike = false
 	}
 	return item, err
+}
+
+const detailL1TTL = 500 * time.Millisecond
+
+// Direct-mapped slots bound the heap even when every request uses a new ID.
+// A slot carries one fill, so distinct colliding IDs never share a response.
+type detailLocalCache [2048]detailLocalSlot
+
+type detailLocalSlot struct {
+	mu      sync.Mutex
+	item    blogView
+	expires time.Time
+	fill    *detailLocalFill
+}
+
+type detailLocalFill struct {
+	id   uint64
+	done chan struct{}
+	item blogView
+	err  error
+}
+
+func (s *Service) cachedPublicDetail(ctx context.Context, id uint64) (blogView, error) {
+	if s.detailL1 == nil {
+		return s.publicDetail(ctx, id)
+	}
+	slot := &s.detailL1[id%uint64(len(s.detailL1))]
+	slot.mu.Lock()
+	if slot.item.ID == id && time.Now().Before(slot.expires) {
+		item := slot.item
+		slot.mu.Unlock()
+		s.cacheMetric("l1_hit")
+		return item, nil
+	}
+	if fill := slot.fill; fill != nil {
+		slot.mu.Unlock()
+		if fill.id != id {
+			return s.publicDetail(ctx, id)
+		}
+		select {
+		case <-fill.done:
+			if errors.Is(fill.err, context.Canceled) && ctx.Err() == nil {
+				return s.publicDetail(ctx, id)
+			}
+			s.cacheMetric("l1_coalesced")
+			return fill.item, fill.err
+		case <-ctx.Done():
+			return blogView{}, ctx.Err()
+		}
+	}
+	fill := &detailLocalFill{id: id, done: make(chan struct{})}
+	slot.fill = fill
+	slot.mu.Unlock()
+	fill.item, fill.err = s.publicDetail(ctx, id)
+	slot.mu.Lock()
+	if fill.err == nil {
+		slot.item, slot.expires = fill.item, time.Now().Add(detailL1TTL)
+	}
+	slot.fill = nil
+	close(fill.done)
+	slot.mu.Unlock()
+	return fill.item, fill.err
+}
+
+func likeCacheKeys(id, viewer uint64) (value, lease string) {
+	prefix := "social:blog:{" + strconv.FormatUint(id, 10) + "}:like:" + strconv.FormatUint(viewer, 10)
+	return prefix, prefix + ":fill"
+}
+
+func (s *Service) viewerLike(ctx context.Context, id, viewer uint64) (bool, error) {
+	query := func() (bool, error) {
+		var liked int64
+		err := s.db.WithContext(ctx).Table("social_blog_likes").Where("blog_id = ? AND user_id = ?", id, viewer).Count(&liked).Error
+		return liked != 0, err
+	}
+	if !s.personalLikeCache {
+		return query()
+	}
+	lookup, cancel := context.WithTimeout(ctx, 75*time.Millisecond)
+	key, lease := likeCacheKeys(id, viewer)
+	value, err := s.cache.Get(lookup, key).Result()
+	if err == nil && (value == "0" || value == "1") {
+		cancel()
+		s.cacheMetric("like_hit")
+		return value == "1", nil
+	}
+	if err != nil && !errors.Is(err, redis.Nil) {
+		cancel()
+		return query()
+	}
+	token := rand.Text()
+	locked, lockErr := s.cache.SetNX(lookup, lease, token, time.Second).Result()
+	cancel()
+	liked, queryErr := query()
+	s.cacheMetric("like_mysql")
+	if locked && lockErr == nil {
+		payload := ""
+		if queryErr == nil {
+			payload = "0"
+			if liked {
+				payload = "1"
+			}
+		}
+		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 75*time.Millisecond)
+		_ = finishBlogFill.Run(finish, s.cache, []string{lease, key}, token, payload, 1000).Err()
+		cancel()
+	}
+	return liked, queryErr
 }

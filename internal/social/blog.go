@@ -26,6 +26,8 @@ type Service struct {
 	boundedFeed       bool
 	writeSlots        chan struct{}
 	detailReads       chan struct{}
+	detailL1          *detailLocalCache
+	personalLikeCache bool
 	fanoutWorkers     int
 	metrics           *metrics
 }
@@ -47,6 +49,13 @@ func (s *Service) ConfigureNotificationCache(cache *redis.Client) {
 	if cache != nil {
 		s.notificationCache = cache
 	}
+}
+
+func (s *Service) ConfigureDetailLayers(local, personal bool) {
+	if s.detailCache && local {
+		s.detailL1 = &detailLocalCache{}
+	}
+	s.personalLikeCache = s.detailCache && personal
 }
 
 // ConfigureNotificationPull sets the inclusive follower threshold before routes are registered.
@@ -135,7 +144,7 @@ func (s *Service) blogs(ctx context.Context, viewer uint64) *gorm.DB {
 }
 
 func (s *Service) changeLike(ctx context.Context, blogID, viewer uint64, desired bool) error {
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := s.lockBlog(tx, blogID); err != nil {
 			return err
 		}
@@ -164,4 +173,13 @@ func (s *Service) changeLike(ctx context.Context, blogID, viewer uint64, desired
 		}
 		return s.changeCounters(tx, blogID, viewer, delta, 0)
 	})
+	if err == nil && s.personalLikeCache {
+		operation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 75*time.Millisecond)
+		defer cancel()
+		key, lease := likeCacheKeys(blogID, viewer)
+		if err := s.cache.Del(operation, key, lease).Err(); err != nil {
+			s.cacheMetric("like_invalidation_error")
+		}
+	}
+	return err
 }
