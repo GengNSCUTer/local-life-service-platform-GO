@@ -16,20 +16,23 @@ var errInvalidShop = errors.New("shop not found")
 var errInvalidFollow = errors.New("follow target must be another existing user")
 
 type Service struct {
-	db                *gorm.DB
-	cache             *redis.Client
-	notificationCache *redis.Client
-	logger            *slog.Logger
-	pullMinFollowers  int
-	bucketCounters    bool
-	detailCache       bool
-	boundedFeed       bool
-	writeSlots        chan struct{}
-	detailReads       chan struct{}
-	detailL1          *detailLocalCache
-	personalLikeCache bool
-	fanoutWorkers     int
-	metrics           *metrics
+	db                 *gorm.DB
+	cache              *redis.Client
+	notificationCache  *redis.Client
+	logger             *slog.Logger
+	pullMinFollowers   int
+	bucketCounters     bool
+	counterBucketCount uint64
+	counterBucketHash  bool
+	detailCache        bool
+	boundedFeed        bool
+	adaptiveFeedReads  bool
+	writeSlots         chan struct{}
+	detailReads        chan struct{}
+	detailL1           *detailLocalCache
+	personalLikeCache  bool
+	fanoutWorkers      int
+	metrics            *metrics
 }
 
 func New(db *gorm.DB, cache *redis.Client, logger *slog.Logger) *Service {
@@ -50,6 +53,16 @@ func (s *Service) ConfigureNotificationCache(cache *redis.Client) {
 		s.notificationCache = cache
 	}
 }
+
+func (s *Service) ConfigureCounterLayout(count int, hash bool) {
+	switch count {
+	case 16, 32, 64:
+		s.counterBucketCount = uint64(count)
+	}
+	s.counterBucketHash = hash
+}
+
+func (s *Service) ConfigureAdaptiveFeed(enabled bool) { s.adaptiveFeedReads = enabled }
 
 func (s *Service) ConfigureDetailLayers(local, personal bool) {
 	if s.detailCache && local {
@@ -137,7 +150,11 @@ func (s *Service) publish(ctx context.Context, author uint64, input blogInput) (
 const blogViewColumns = "b.id, b.shop_id, b.user_id, b.title, b.images, b.content, COALESCE(b.liked, 0) AS liked, COALESCE(b.comments, 0) AS comments, b.create_time, COALESCE(u.nick_name, '') AS name, COALESCE(u.icon, '') AS icon, (l.user_id IS NOT NULL) AS is_like"
 
 func (s *Service) blogs(ctx context.Context, viewer uint64) *gorm.DB {
-	return s.db.WithContext(ctx).Table("tb_blog AS b").
+	return blogsQuery(s.db.WithContext(ctx), viewer)
+}
+
+func blogsQuery(db *gorm.DB, viewer uint64) *gorm.DB {
+	return db.Table("tb_blog AS b").
 		Select(blogViewColumns).
 		Joins("LEFT JOIN tb_user u ON u.id = b.user_id").
 		Joins("LEFT JOIN social_blog_likes l ON l.blog_id = b.id AND l.user_id = ?", viewer)
@@ -149,7 +166,7 @@ func (s *Service) changeLike(ctx context.Context, blogID, viewer uint64, desired
 			return err
 		}
 		if s.bucketCounters {
-			if err := lockCounter(tx, blogID, viewer); err != nil {
+			if err := s.lockCounter(tx, blogID, viewer); err != nil {
 				return err
 			}
 		}

@@ -62,8 +62,11 @@ type Config struct {
 	KafkaOrderMySQLBatch   bool
 	SeckillPendingTimeout  time.Duration
 
-	SocialDetailL1          bool
-	SocialPersonalLikeCache bool
+	SocialDetailL1           bool
+	SocialCounterBucketCount int
+	SocialCounterBucketHash  bool
+	SocialAdaptiveFeed       bool
+	SocialPersonalLikeCache  bool
 
 	SeckillRedisRebalance    bool
 	SeckillStockBucketSpread bool
@@ -170,8 +173,11 @@ func Load() Config {
 		KafkaOrderMySQLBatch:   orderMySQLBatch,
 		SeckillPendingTimeout:  durationEnv("SECKILL_PENDING_TIMEOUT", 15*time.Minute),
 
-		SocialDetailL1:          socialDetailL1,
-		SocialPersonalLikeCache: socialPersonalLike,
+		SocialDetailL1:           socialDetailL1,
+		SocialCounterBucketCount: positiveIntEnv("SOCIAL_COUNTER_BUCKET_COUNT", 16),
+		SocialCounterBucketHash:  env("SOCIAL_COUNTER_BUCKET_HASH", "false") == "true",
+		SocialAdaptiveFeed:       env("SOCIAL_ADAPTIVE_FEED", "false") == "true",
+		SocialPersonalLikeCache:  socialPersonalLike,
 
 		SeckillRedisRebalance:    seckillRedisRebalance,
 		SeckillStockBucketSpread: stockBucketSpread,

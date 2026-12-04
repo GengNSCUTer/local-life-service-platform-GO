@@ -157,6 +157,11 @@ func (s *Service) feed(c *gin.Context) {
 		}
 		before = id
 	}
+	if s.adaptiveFeedReads {
+		items, err := s.adaptiveFeed(ctx, viewer, before)
+		s.respond(c, makeFeedPage(items), err)
+		return
+	}
 	query := s.blogs(ctx, viewer)
 	if s.boundedFeed {
 		var ids []uint64
@@ -181,28 +186,24 @@ func (s *Service) feed(c *gin.Context) {
 		}
 		query = query.Joins("JOIN social_follows f ON f.follow_user_id = b.user_id AND f.user_id = ?", viewer).Where("b.id IN ?", ids)
 	} else {
-		// Materialize a small page of IDs before reading blog bodies and viewer details.
-		// STRAIGHT_JOIN walks the blog primary index in order and probes the follow index.
-		page := s.db.WithContext(ctx).Table("tb_blog AS candidate FORCE INDEX (PRIMARY)").
-			Select("STRAIGHT_JOIN candidate.id").
-			Joins("JOIN social_follows candidate_follow ON candidate_follow.follow_user_id = candidate.user_id AND candidate_follow.user_id = ?", viewer).
-			Where("EXISTS (SELECT 1 FROM social_follows available WHERE available.user_id = ?)", viewer).
-			Order("candidate.id DESC").Limit(pageSize + 1)
-		if before != 0 {
-			page = page.Where("candidate.id < ?", before)
-		}
+		page := feedPrimaryIDs(s.db.WithContext(ctx), viewer, before, 0)
 		query = query.Joins("JOIN (?) feed_page ON feed_page.id = b.id", page)
 	}
-	page := feedPage{List: make([]blogView, 0)}
-	err := query.Order("b.id DESC").Limit(pageSize + 1).Find(&page.List).Error
-	if len(page.List) > pageSize {
-		page.List = page.List[:pageSize]
+	items := make([]blogView, 0)
+	err := query.Order("b.id DESC").Limit(pageSize + 1).Find(&items).Error
+	s.respond(c, makeFeedPage(items), err)
+}
+
+func makeFeedPage(items []blogView) feedPage {
+	page := feedPage{List: items}
+	if len(items) > pageSize {
+		page.List = items[:pageSize]
 		page.NextCursor = strconv.FormatUint(page.List[pageSize-1].ID, 10)
 	}
 	if len(page.List) > 0 {
 		page.MinTime = page.List[len(page.List)-1].ID
 	}
-	s.respond(c, page, err)
+	return page
 }
 
 func (s *Service) like(c *gin.Context) {

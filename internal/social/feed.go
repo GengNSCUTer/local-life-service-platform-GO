@@ -1,0 +1,121 @@
+package social
+
+import (
+	"context"
+	"database/sql"
+	"slices"
+	"strings"
+
+	"gorm.io/gorm"
+)
+
+const feedProbeSpan = 4096
+const feedAuthorBatch = 64
+const feedAuthorFallbackLimit = 2000
+
+func feedPrimaryIDs(db *gorm.DB, viewer, before, floor uint64) *gorm.DB {
+	query := db.Table("tb_blog AS candidate FORCE INDEX (PRIMARY)").Select("STRAIGHT_JOIN candidate.id").
+		Joins("JOIN social_follows candidate_follow ON candidate_follow.follow_user_id = candidate.user_id AND candidate_follow.user_id = ?", viewer).
+		Where("EXISTS (SELECT 1 FROM social_follows available WHERE available.user_id = ?)", viewer).
+		Order("candidate.id DESC").Limit(pageSize + 1)
+	if before != 0 {
+		query = query.Where("candidate.id < ?", before)
+	}
+	if floor != 0 {
+		query = query.Where("candidate.id >= ?", floor)
+	}
+	return query
+}
+
+// Constant author predicates let MySQL start each range directly at the cursor.
+// Any author can contribute at most one full page to a global page.
+func authorFeedIDs(tx *gorm.DB, authors []uint64, before uint64) ([]uint64, error) {
+	ids := make([]uint64, 0, pageSize+1)
+	for chunk := range slices.Chunk(authors, feedAuthorBatch) {
+		var query strings.Builder
+		query.WriteString("SELECT id FROM (")
+		args := make([]any, 0, len(chunk)*2)
+		for i, author := range chunk {
+			if i != 0 {
+				query.WriteString(" UNION ALL ")
+			}
+			query.WriteString("(SELECT id FROM tb_blog FORCE INDEX (idx_blog_author) WHERE user_id = ?")
+			args = append(args, author)
+			if before != 0 {
+				query.WriteString(" AND id < ?")
+				args = append(args, before)
+			}
+			query.WriteString(" ORDER BY id DESC LIMIT 11)")
+		}
+		query.WriteString(") AS author_candidates ORDER BY id DESC LIMIT 11")
+		var group []uint64
+		if err := tx.Raw(query.String(), args...).Scan(&group).Error; err != nil {
+			return nil, err
+		}
+		ids = append(ids, group...)
+		slices.SortFunc(ids, func(a, b uint64) int {
+			if a > b {
+				return -1
+			}
+			if a < b {
+				return 1
+			}
+			return 0
+		})
+		ids = ids[:min(len(ids), pageSize+1)]
+	}
+	return ids, nil
+}
+
+func (s *Service) adaptiveFeed(ctx context.Context, viewer, before uint64) ([]blogView, error) {
+	items := make([]blogView, 0, pageSize+1)
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		followed := tx.Table("social_follows").Where("user_id = ?", viewer).Order("follow_user_id")
+		var authors []uint64
+		if err := followed.Limit(33).Pluck("follow_user_id", &authors).Error; err != nil || len(authors) == 0 {
+			return err
+		}
+		var ids []uint64
+		if len(authors) > 32 {
+			anchor := before
+			if anchor == 0 {
+				if err := tx.Raw("SELECT COALESCE(MAX(id), 0) FROM tb_blog").Scan(&anchor).Error; err != nil {
+					return err
+				}
+			}
+			floor := uint64(0)
+			if anchor > feedProbeSpan {
+				floor = anchor - feedProbeSpan
+			}
+			if err := feedPrimaryIDs(tx, viewer, before, floor).Pluck("candidate.id", &ids).Error; err != nil {
+				return err
+			}
+			if floor != 0 && len(ids) < pageSize+1 {
+				if err := followed.Limit(feedAuthorFallbackLimit+1).Pluck("follow_user_id", &authors).Error; err != nil {
+					return err
+				}
+				if len(authors) <= feedAuthorFallbackLimit {
+					older, err := authorFeedIDs(tx, authors, floor)
+					if err != nil {
+						return err
+					}
+					ids = append(ids, older...)
+					ids = ids[:min(len(ids), pageSize+1)]
+				} else if err := feedPrimaryIDs(tx, viewer, before, 0).Pluck("candidate.id", &ids).Error; err != nil {
+					return err
+				}
+			}
+		} else {
+			var err error
+			ids, err = authorFeedIDs(tx, authors, before)
+			if err != nil {
+				return err
+			}
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		return blogsQuery(tx, viewer).Where("b.id IN ?", ids).Order("b.id DESC").Find(&items).Error
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	return items, err
+}

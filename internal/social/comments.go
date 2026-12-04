@@ -73,7 +73,7 @@ func (s *Service) createComment(c *gin.Context) {
 			return err
 		}
 		if s.bucketCounters {
-			if err := lockCounter(tx, blogID, viewer); err != nil {
+			if err := s.lockCounter(tx, blogID, viewer); err != nil {
 				return err
 			}
 		}
@@ -177,7 +177,7 @@ func (s *Service) deleteComment(c *gin.Context) {
 			return err
 		}
 		if s.bucketCounters {
-			if err := lockCounter(tx, blogID, viewer); err != nil {
+			if err := s.lockCounter(tx, blogID, viewer); err != nil {
 				return err
 			}
 		}

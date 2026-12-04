@@ -3,6 +3,7 @@ import concurrent.futures as cf
 import http.client
 import json
 import math
+import os
 import random
 import sys
 import threading
@@ -60,11 +61,12 @@ def verify(port, second, api_count, workload, next_blog):
     path = "/blog/1/comments"
     root = check("POST", path, 1, {"content": "root"}, status=201)["id"]
     reply = check("POST", path, 2, {"content": "reply", "parentId": root}, status=201)["id"]
+    retry_key = f"verify-reply-{reply}"
     with cf.ThreadPoolExecutor(8) as executor:
-        ids = list(executor.map(lambda i: check("POST", path, 3, {"content": "deep", "parentId": reply}, "same", 201,
+        ids = list(executor.map(lambda i: check("POST", path, 3, {"content": "deep", "parentId": reply}, retry_key, 201,
                                                    second if i % 2 and api_count == 2 else port)["id"], range(8)))
     assert len(set(ids)) == 1
-    check("POST", path, 3, {"content": "another", "parentId": reply}, "same", 409)
+    check("POST", path, 3, {"content": "another", "parentId": reply}, retry_key, 409)
     check("POST", "/blog/2/comments", 3, {"content": "cross", "parentId": reply}, status=404)
     assert [(row["id"], row["replyToCommentId"]) for row in check("GET", f"{path}?parentId={root}")["list"]] == [(reply, root), (ids[0], reply)]
     page = check("GET", f"{path}?parentId=1")
@@ -114,6 +116,10 @@ def verify(port, second, api_count, workload, next_blog):
 
 def load(rate, duration, mode, first_user, ports):
     rng = random.Random(43)
+    clients = int(os.getenv("SOCIAL_LOAD_CLIENTS", "64"))
+    user_stride = int(os.getenv("SOCIAL_LOAD_USER_STRIDE", "1"))
+    user_count = int(os.getenv("SOCIAL_LOAD_USERS", "4096"))
+    assert min(clients, user_stride, user_count) >= 1
     started = time.monotonic()
     results = {}
     pending = set()
@@ -133,20 +139,20 @@ def load(rate, duration, mode, first_user, ports):
             action, code, elapsed = f.result()
             results.setdefault(action, {}).setdefault(code, []).append(elapsed)
 
-    with cf.ThreadPoolExecutor(64) as executor:
+    with cf.ThreadPoolExecutor(clients) as executor:
         for i in range(rate * duration):
             scheduled = started + i / rate
             time.sleep(max(0, scheduled - time.monotonic()))
             done = {f for f in pending if f.done()}
             collect(done)
             pending -= done
-            if len(pending) >= 64 or time.monotonic() > scheduled + .25:
+            if len(pending) >= clients or time.monotonic() > scheduled + .25:
                 dropped += 1
                 continue
             blog = 1 if rng.random() < .9 else rng.randint(2, 33)
-            user = first_user + rng.randrange(4096)
-            write = mode == "write" or (mode == "mixed" and rng.random() < .1)
-            if write and rng.random() < .5:
+            user = first_user + user_stride * rng.randrange(user_count)
+            write = mode in ("write", "like", "comment") or (mode == "mixed" and rng.random() < .1)
+            if write and (mode == "like" or (mode != "comment" and rng.random() < .5)):
                 method = "PUT" if rng.random() < .5 else "DELETE"
                 path = f"/blog/like/{blog}"
                 args = ("like", method, path + "?liked=true" if method == "PUT" else path, user, None)
@@ -156,8 +162,13 @@ def load(rate, duration, mode, first_user, ports):
                 viewer = 1 + i % 3
                 before = "?cursor=900000" if (i // 3) % 2 else ""
                 args = (f"feed_{viewer}", "GET", "/blog/of/follow" + before, viewer, None)
+            elif mode == "deep_comments":
+                args = ("comment_depth", "GET", "/blog/1/comments?parentId=1&afterId=5000", 0, None)
             elif rng.random() < .25:
-                args = ("comment_read", "GET", f"/blog/{blog}/comments", 0, None)
+                if mode == "mixed" and i % 2 == 0:
+                    args = ("comment_depth", "GET", "/blog/1/comments?parentId=1&afterId=5000", 0, None)
+                else:
+                    args = ("comment_read", "GET", f"/blog/{blog}/comments", 0, None)
             else:
                 args = ("detail", "GET", f"/blog/{blog}", 0 if i % 2 else user, None)
             pending.add(executor.submit(perform, ports[i % len(ports)], *args, scheduled))

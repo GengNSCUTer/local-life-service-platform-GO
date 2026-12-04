@@ -21,9 +21,25 @@ func (s *Service) lockBlog(tx *gorm.DB, blogID uint64) error {
 	return tx.Table("tb_blog").Clauses(clause.Locking{Strength: strength}).Select("id").Take(&row, "id = ?", blogID).Error
 }
 
-func lockCounter(tx *gorm.DB, blogID, userID uint64) error {
+func (s *Service) counterBucket(userID uint64) uint64 {
+	count := s.counterBucketCount
+	if count == 0 {
+		count = counterBuckets
+	}
+	if s.counterBucketHash {
+		// Use high and low bits to spread patterned IDs such as multiples of 64.
+		userID ^= userID >> 33
+		userID *= 0xff51afd7ed558ccd
+		userID ^= userID >> 33
+		userID *= 0xc4ceb9fe1a85ec53
+		userID ^= userID >> 33
+	}
+	return userID % count
+}
+
+func (s *Service) lockCounter(tx *gorm.DB, blogID, userID uint64) error {
 	return tx.Exec(`INSERT INTO social_blog_counter_buckets (blog_id, bucket) VALUES (?, ?)
-		ON DUPLICATE KEY UPDATE bucket = social_blog_counter_buckets.bucket`, blogID, userID%counterBuckets).Error
+		ON DUPLICATE KEY UPDATE bucket = social_blog_counter_buckets.bucket`, blogID, s.counterBucket(userID)).Error
 }
 
 func (s *Service) changeCounters(tx *gorm.DB, blogID, userID uint64, likes, comments int) error {
@@ -37,7 +53,7 @@ func (s *Service) changeCounters(tx *gorm.DB, blogID, userID uint64, likes, comm
 		ON DUPLICATE KEY UPDATE liked_delta = social_blog_counter_buckets.liked_delta + increment.liked_delta,
 		comments_delta = social_blog_counter_buckets.comments_delta + increment.comments_delta,
 		dirty_since = COALESCE(social_blog_counter_buckets.dirty_since, increment.dirty_since)`,
-		blogID, userID%counterBuckets, likes, comments).Error
+		blogID, s.counterBucket(userID), likes, comments).Error
 }
 
 func (s *Service) projectCounters(ctx context.Context) error {
