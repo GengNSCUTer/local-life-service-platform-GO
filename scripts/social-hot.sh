@@ -15,6 +15,9 @@ run_social_hot() {
         targets+=("$((port+8))")
     fi
     python3 scripts/social_hot.py seed "${SOCIAL_HOT_BLOGS:-1000000}" "${SOCIAL_HOT_COMMENTS:-100000}" | "${mysql[@]}" "$MYSQL_DATABASE"
+    if [[ "$workload" == feed_matrix || "$workload" == inbox || "$workload" == notifications ]]; then
+        python3 scripts/social_hot.py seed-sparse-feed | "${mysql[@]}" "$MYSQL_DATABASE"
+    fi
     seed_sessions "$((stock+4096))" > "$work/sessions.log"
     python3 scripts/social_hot.py verify "$port" "$((port+8))" "$api_count" "$workload" "$(( ${SOCIAL_HOT_BLOGS:-1000000} + 1 ))" | tee "$work/social-smoke.log"
     if [[ "$workload" == matrix || "$workload" == sweep ]]; then
@@ -186,7 +189,14 @@ social_hot_cache_failure() {
 }
 
 social_hot_snapshot() {
-    "${mysql[@]}" -N -e "SHOW GLOBAL STATUS WHERE Variable_name IN ('Innodb_row_lock_time','Innodb_row_lock_waits','Innodb_rows_read','Com_select')" > "$work/social-mysql-$1.tsv"
+    "${mysql[@]}" -N "$MYSQL_DATABASE" -e "SELECT VARIABLE_NAME, VARIABLE_VALUE FROM performance_schema.global_status
+        WHERE VARIABLE_NAME IN ('Innodb_row_lock_time','Innodb_row_lock_waits','Innodb_rows_read','Com_select','Com_commit');
+        SELECT d.DIGEST_TEXT, d.COUNT_STAR, d.SUM_ROWS_EXAMINED FROM performance_schema.events_statements_summary_by_digest d
+        WHERE d.SCHEMA_NAME=DATABASE() AND (d.DIGEST_TEXT LIKE 'SELECT%' OR d.DIGEST_TEXT='COMMIT');" > "$work/social-mysql-$1.tsv"
+    "${redis[@]}" INFO commandstats cpu memory > "$work/social-redis-$1.txt"
     curl -fsS "http://127.0.0.1:$((port+6))/metrics" > "$work/social-api-$1.prom"
+    if [[ -n "$second_pid" ]]; then
+        curl -fsS "http://127.0.0.1:$((port+9))/metrics" > "$work/social-api-second-$1.prom"
+    fi
     curl -fsS "http://127.0.0.1:$((port+7))/metrics" > "$work/social-worker-$1.prom"
 }
