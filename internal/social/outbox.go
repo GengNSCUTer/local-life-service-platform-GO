@@ -43,9 +43,13 @@ func (s *Service) claimOutbox(ctx context.Context, limit int) (string, []publish
 }
 
 func (s *Service) publishNext(ctx context.Context, writer socialPublisher) error {
+	started := time.Now()
 	token, events, err := s.claimOutbox(ctx, s.outboxBatch)
 	if err != nil {
 		return err
+	}
+	if s.metrics != nil {
+		s.metrics.outboxClaim.Observe(time.Since(started).Seconds())
 	}
 	messages := make([]kafka.Message, 0, len(events))
 	for _, event := range events {

@@ -113,6 +113,9 @@ func (s *Service) fanoutStep(ctx context.Context) (outcome string, err error) {
 		var followers []uint64
 		if batchErr == nil && event.CreatedAt.After(time.Now().Add(-notificationRetention)) {
 			followers, batchErr = s.notifyBatch(operation, event, task.LastFollower, task.EndFollower)
+			if batchErr == nil && len(followers) > 0 && s.metrics != nil {
+				s.metrics.fanoutAge.Observe(max(0, time.Since(event.CreatedAt).Seconds()))
+			}
 		}
 		cancel()
 		if batchErr == nil || errors.Is(batchErr, gorm.ErrRecordNotFound) {
