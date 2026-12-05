@@ -18,6 +18,10 @@ run_social_hot() {
     if [[ "$workload" == feed_matrix || "$workload" == inbox || "$workload" == notifications ]]; then
         python3 scripts/social_hot.py seed-sparse-feed | "${mysql[@]}" "$MYSQL_DATABASE"
     fi
+    if [[ "$workload" == clock_publish ]]; then
+        [[ ${SOCIAL_PULL_MIN_FOLLOWERS:-} == 1 ]]
+        python3 scripts/social_hot.py seed-clock-authors | "${mysql[@]}" "$MYSQL_DATABASE"
+    fi
     local sessions=$((stock+4096))
     if [[ "$workload" == inbox_mix || "$workload" == combined ]]; then
         python3 scripts/social_hot.py seed-inbox "${SOCIAL_HOT_INBOX_VIEWERS:-1200}" | "${mysql[@]}" "$MYSQL_DATABASE"
@@ -50,6 +54,20 @@ run_social_hot() {
         social_hot_cache_failure
     fi
     if [[ "$workload" == smoke ]]; then return; fi
+    if [[ -n ${SOCIAL_HOT_WARM_VIEWERS:-} ]]; then
+        [[ "$workload" == inbox_mix || "$workload" == combined ]]
+        python3 scripts/social_hot.py warm-inbox "$SOCIAL_HOT_WARM_VIEWERS" "${targets[@]}" | tee "$work/social-warm.json"
+    fi
+    if [[ "$workload" == comment_stairs ]]; then
+        local offered
+        for offered in 800 1600 2400 3200; do
+            social_hot_snapshot "comment-$offered-before"
+            python3 scripts/social_hot.py load "$offered" "$duration" comment 1 "${targets[@]}" | tee "$work/comment-$offered.json"
+            social_hot_snapshot "comment-$offered-load-end"
+            social_hot_assert_counters
+        done
+        return
+    fi
     if ((order_rate > 0)); then
         local starts
         starts=$(date -u -d '+5 seconds' +%FT%TZ)
@@ -80,6 +98,9 @@ run_social_hot() {
     if [[ "$workload" == inbox_mix || "$workload" == combined ]]; then
         social_hot_audit_inbox "${targets[@]}"
     fi
+    if [[ "$workload" == clock_publish ]]; then
+        social_hot_audit_clock
+    fi
     printf 'counter mismatches: 0\n' | tee "$work/social-counter-audit.txt"
     social_hot_snapshot after
     if ((order_rate > 0)); then
@@ -89,9 +110,26 @@ with open(sys.argv[1]) as report:
     data = json.load(report)
 missed = data['dropped'] + sum(sum(row['statuses'].values()) - row['success'] for row in data['requestGroups'].values())
 planned = data['offered_rps'] * data['seconds']
-assert missed * 1000 <= planned, data
+rate = missed / planned
+print(f'social error budget: {missed}/{planned} ({rate:.3%}), target <= 0.100%')
+assert missed * 1000 <= planned
 PY
     fi
+}
+
+social_hot_audit_clock() {
+    "${mysql[@]}" -N "$MYSQL_DATABASE" -e "SELECT COUNT(*), SUM(revision), MAX(revision) FROM social_publication_clocks;
+        SELECT COUNT(*), COALESCE(SUM(notification_mode=1),0) FROM tb_blog WHERE title LIKE 'Concurrent post %';
+        SELECT COUNT(*) FROM social_blog_outbox;" > "$work/social-clock-audit.tsv"
+    python3 - "$work/social-hot.json" "$work/social-clock-audit.tsv" <<'PY'
+import json, sys
+with open(sys.argv[1]) as report:
+    success = json.load(report)['requestGroups']['publish']['success']
+with open(sys.argv[2]) as audit:
+    (shards, revision, hottest), (posts, pull), (outbox,) = [list(map(int, row.split())) for row in audit]
+print(f'publication audit: {shards} shards, {revision} revisions, {hottest} in the busiest shard, {posts} posts')
+assert revision == posts == pull == success and outbox == 0
+PY
 }
 
 social_hot_audit_inbox() {

@@ -43,6 +43,12 @@ def seed_sparse_feed():
     print("COMMIT;")
 
 
+def seed_clock_authors():
+    from catalog_seed import insert
+
+    insert("social_follows", "user_id,follow_user_id", (f"(11900,{author})" for author in range(1, 513)))
+
+
 def seed_inbox(viewers):
     from catalog_seed import insert
 
@@ -173,6 +179,22 @@ def audit_inbox(viewer, ports):
     print(f"Inbox viewer {viewer}: both pages match MySQL on {len(ports)} API(s)")
 
 
+def warm_inbox(viewers, ports):
+    assert 1 <= viewers <= int(os.getenv("SOCIAL_HOT_INBOX_VIEWERS", "1200"))
+    started = time.monotonic()
+
+    def warm(index):
+        port = ports[index % len(ports)]
+        viewer = INBOX_VIEWER_START + index
+        return request(port, "GET", "/blog/notifications", viewer)[0]
+
+    # Keep warmup below the cold-rebuild admission budget of the test APIs.
+    with cf.ThreadPoolExecutor(4) as executor:
+        warmed = sum(status == 200 for status in executor.map(warm, range(viewers)))
+    print(json.dumps({"viewers": viewers, "warmed": warmed, "seconds": round(time.monotonic() - started, 3)}))
+    assert warmed == viewers
+
+
 def run_load(rate, duration, mode, first_user, ports, started, process_index, process_count):
     rng = random.Random(43 + process_index)
     clients = int(os.getenv("SOCIAL_LOAD_CLIENTS", "64"))
@@ -235,8 +257,9 @@ def run_load(rate, duration, mode, first_user, ports, started, process_index, pr
                     kind = "feed" if rng.randrange(2) == 0 else "notifications"
                     path = "/blog/of/follow" if kind == "feed" else "/blog/notifications"
                     args = (f"{kind}_{INBOX_READ_COUNTS[index % 4]}", "GET", path, INBOX_VIEWER_START + index, None)
-            elif mode == "publish":
-                args = ("publish", "POST", "/blog", user,
+            elif mode in ("publish", "clock_publish"):
+                author = 1 + rng.randrange(512) if mode == "clock_publish" else user
+                args = ("publish", "POST", "/blog", author,
                         {"shopId": 1, "title": f"Concurrent post {i}", "content": "fanout load"})
             elif write and (mode == "like" or (mode != "comment" and rng.random() < .5)):
                 method = "PUT" if rng.random() < .5 else "DELETE"
@@ -318,9 +341,13 @@ if __name__ == "__main__":
         seed_sparse_feed()
     elif sys.argv[1] == "seed-inbox":
         seed_inbox(int(sys.argv[2]))
+    elif sys.argv[1] == "seed-clock-authors":
+        seed_clock_authors()
     elif sys.argv[1] == "verify":
         verify(*map(int, sys.argv[2:5]), sys.argv[5], int(sys.argv[6]))
     elif sys.argv[1] == "audit-inbox":
         audit_inbox(int(sys.argv[2]), list(map(int, sys.argv[3:])))
+    elif sys.argv[1] == "warm-inbox":
+        warm_inbox(int(sys.argv[2]), list(map(int, sys.argv[3:])))
     else:
         load(int(sys.argv[2]), int(sys.argv[3]), sys.argv[4], int(sys.argv[5]), list(map(int, sys.argv[6:])))

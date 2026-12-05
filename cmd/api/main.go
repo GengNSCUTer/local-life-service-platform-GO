@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -32,6 +33,26 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	cfg := config.Load()
 	if len(args) == 0 {
 		return app.RunAPI(ctx, cfg, logger)
+	}
+	if args[0] == "warm-social-inbox" {
+		if len(args) < 2 || len(args) > 1201 {
+			return errors.New("usage: api warm-social-inbox USER_ID [USER_ID ...] (up to 1200)")
+		}
+		viewers := make([]uint64, 0, len(args)-1)
+		seen := make(map[uint64]bool, cap(viewers))
+		for _, arg := range args[1:] {
+			id, err := strconv.ParseUint(arg, 10, 64)
+			if err != nil || id == 0 {
+				return fmt.Errorf("invalid user ID %q", arg)
+			}
+			if !seen[id] {
+				seen[id] = true
+				viewers = append(viewers, id)
+			}
+		}
+		warmed, err := app.WarmSocialInbox(ctx, cfg, logger, viewers)
+		logger.Info("warm social inbox", "warmed", warmed, "requested", len(viewers))
+		return err
 	}
 	if args[0] == "audit-seckill" {
 		flags := flag.NewFlagSet(args[0], flag.ContinueOnError)

@@ -174,6 +174,15 @@ func TestNotificationRecovery(t *testing.T) {
 	if changed, hit, err := s.validateInboxProof(db.WithContext(ctx), viewer, proof, &refreshed); err != nil || !hit || len(changed) != 0 {
 		t.Fatalf("unrelated publication invalidated the page: %v %v %v", changed, hit, err)
 	}
+	assertFeed(pastPost)
+	advanced := s.readInboxProof(ctx, s.inboxProofKey(viewer, false), viewer, false)
+	if advanced.Clock == nil || *advanced.Clock != *refreshed.Clock || !slices.Equal(advanced.Push, proof.Push) || !slices.Equal(advanced.Pull, proof.Pull) {
+		t.Fatalf("unrelated publication did not advance the cached proof: %+v", advanced.Clock)
+	}
+	// An older concurrent reader must not replace the new proof.
+	if err := replaceInboxProof.Run(ctx, cache, []string{s.inboxProofKey(viewer, false)}, proof.payload, proof.payload, 60000).Err(); !errors.Is(err, redis.Nil) {
+		t.Fatalf("outdated proof could replace a newer snapshot: %v", err)
+	}
 	newPost, err := s.publish(ctx, ordinary, input)
 	if err != nil {
 		t.Fatal(err)

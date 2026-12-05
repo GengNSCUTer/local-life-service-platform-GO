@@ -183,16 +183,71 @@ func (s *Service) loadNotifications(ctx context.Context, viewer uint64) ([]blogV
 
 // When this bounded slice of the global timeline fills a page, all older
 // publications can be skipped. Sparse feeds use the author index instead.
-func notificationRecentWindow(db *gorm.DB, viewer uint64, window int) ([]blogView, error) {
-	items := make([]blogView, 0, notificationLimit)
-	head := db.Raw(`SELECT recent.id, recent.create_time FROM (
+type notificationCandidate struct {
+	ID     uint64
+	Author uint64
+}
+
+func notificationRecentWindow(db *gorm.DB, viewer uint64, cutoff time.Time, window int) ([]notificationCandidate, error) {
+	var head []notificationCandidate
+	err := db.Raw(`SELECT recent.id, recent.user_id AS author FROM (
 		SELECT id, create_time, user_id FROM tb_blog FORCE INDEX (idx_blog_recent)
-		WHERE create_time >= TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP)
+		WHERE create_time >= FROM_UNIXTIME(?)
 		ORDER BY create_time DESC, id DESC LIMIT ?
 	) recent STRAIGHT_JOIN social_follows f ON f.user_id = ? AND f.follow_user_id = recent.user_id
-	ORDER BY recent.create_time DESC, recent.id DESC LIMIT ?`, -int(notificationRetention/time.Second), window, viewer, notificationLimit)
-	err := blogsQuery(db, viewer).Select(blogViewColumns+", b.notification_mode").
-		Joins("JOIN (?) AS head ON head.id = b.id", head).Order("head.create_time DESC, head.id DESC").Find(&items).Error
+	ORDER BY recent.create_time DESC, recent.id DESC LIMIT ?`, cutoff.Unix(), window, viewer, notificationLimit).Scan(&head).Error
+	return head, err
+}
+
+func boundedNotificationHead(db *gorm.DB, viewer uint64, cutoff time.Time) ([]blogView, error) {
+	head, err := notificationRecentWindow(db, viewer, cutoff, 1024)
+	if err != nil {
+		return nil, err
+	}
+	if len(head) >= 32 && len(head) < notificationLimit {
+		head, err = notificationRecentWindow(db, viewer, cutoff, 4096)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var expand []uint64
+	if len(head) < notificationLimit {
+		// Only authors with four candidates ahead of the page boundary can
+		// contribute a fifth. Sparse authors never need a second index probe.
+		const perAuthor = 4
+		if err := notificationCandidates(db, viewer, nil, perAuthor, cutoff).
+			Select("recent.id, f.follow_user_id AS author").Scan(&head).Error; err != nil {
+			return nil, err
+		}
+		counts := make(map[uint64]int, len(head))
+		for _, row := range head {
+			counts[row.Author]++
+			if counts[row.Author] == perAuthor {
+				expand = append(expand, row.Author)
+			}
+		}
+	}
+	ids := make([]uint64, 0, len(head))
+	for _, row := range head {
+		ids = append(ids, row.ID)
+	}
+	if len(expand) > 0 {
+		var extra []uint64
+		if err := notificationCandidates(db, viewer, expand, notificationLimit, cutoff).Pluck("recent.id", &extra).Error; err != nil {
+			return nil, err
+		}
+		ids = append(ids, extra...)
+	}
+	return notificationRows(db, viewer, ids)
+}
+
+func notificationRows(db *gorm.DB, viewer uint64, ids []uint64) ([]blogView, error) {
+	items := make([]blogView, 0, notificationLimit)
+	if len(ids) == 0 {
+		return items, nil
+	}
+	query := blogsQuery(db, viewer).Select(blogViewColumns+", b.notification_mode").Where("b.id IN ?", ids)
+	err := query.Order("b.create_time DESC, b.id DESC").Limit(notificationLimit).Find(&items).Error
 	return items, err
 }
 
@@ -202,22 +257,23 @@ func notificationHead(db *gorm.DB, viewer uint64) ([]blogView, error) {
 
 func notificationHeadForAuthors(db *gorm.DB, viewer uint64, authors []uint64) ([]blogView, error) {
 	items := make([]blogView, 0)
-	// Bound each author's contribution before joining blog bodies and merging the page.
-	candidates := `SELECT recent.id, recent.create_time FROM social_follows AS f
-		JOIN LATERAL (SELECT b.id, b.create_time FROM tb_blog b FORCE INDEX (idx_blog_author_recent)
-		WHERE b.user_id = f.follow_user_id AND b.create_time >= TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP)
-		ORDER BY b.create_time DESC, b.id DESC LIMIT ?) AS recent ON TRUE
-		WHERE f.user_id = ?`
-	args := []any{-int(notificationRetention / time.Second), notificationLimit, viewer}
-	if len(authors) > 0 {
-		candidates += " AND f.follow_user_id IN ?"
-		args = append(args, authors)
-	}
-	head := db.Raw(candidates+" ORDER BY recent.create_time DESC, recent.id DESC LIMIT ?", append(args, notificationLimit)...)
+	head := notificationCandidates(db, viewer, authors, notificationLimit, time.Now().Add(-notificationRetention)).Select("recent.id, recent.create_time")
 	err := blogsQuery(db, viewer).
 		Select(blogViewColumns+", b.notification_mode").Joins("JOIN (?) AS head ON head.id = b.id", head).
 		Order("head.create_time DESC, head.id DESC").Find(&items).Error
 	return items, err
+}
+
+func notificationCandidates(db *gorm.DB, viewer uint64, authors []uint64, perAuthor int, cutoff time.Time) *gorm.DB {
+	query := db.Table("social_follows AS f").
+		Joins(`JOIN LATERAL (SELECT b.id, b.create_time FROM tb_blog b FORCE INDEX (idx_blog_author_recent)
+			WHERE b.user_id = f.follow_user_id AND b.create_time >= FROM_UNIXTIME(?)
+			ORDER BY b.create_time DESC, b.id DESC LIMIT ?) AS recent ON TRUE`, cutoff.Unix(), perAuthor).
+		Where("f.user_id = ?", viewer)
+	if len(authors) > 0 {
+		query = query.Where("f.follow_user_id IN ?", authors)
+	}
+	return query.Order("recent.create_time DESC, recent.id DESC").Limit(notificationLimit)
 }
 
 func (s *Service) notifications(c *gin.Context) {

@@ -153,6 +153,30 @@ func PrepareSeckill(ctx context.Context, cfg config.Config, logger *slog.Logger,
 	return deps.seckillService(cfg, logger).Prepare(ctx, activity)
 }
 
+func WarmSocialInbox(ctx context.Context, cfg config.Config, logger *slog.Logger, viewers []uint64) (warmed int, warmErr error) {
+	if !cfg.SocialInboxReads || !cfg.SocialInboxClocks {
+		return 0, errors.New("enable SOCIAL_INBOX_READS and SOCIAL_INBOX_CLOCKS first")
+	}
+	deps, err := openClients(cfg, false)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { warmErr = errors.Join(warmErr, deps.close()) }()
+	community := social.New(deps.mysql, deps.redis, logger)
+	community.ConfigureNotificationCache(deps.notificationRedis)
+	community.ConfigureInboxClocks(true, cfg.MySQLMaxOpenConns)
+	for _, viewer := range viewers {
+		operation, cancel := context.WithTimeout(ctx, 3*time.Second)
+		err := community.WarmNotificationPage(operation, viewer)
+		cancel()
+		if err != nil {
+			return warmed, fmt.Errorf("warm notification page for user %d: %w", viewer, err)
+		}
+		warmed++
+	}
+	return warmed, nil
+}
+
 func AuditSeckill(ctx context.Context, cfg config.Config, logger *slog.Logger, voucherID uint64) (_ seckill.InventoryAudit, auditErr error) {
 	deps, err := openClients(cfg, false)
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -32,6 +33,8 @@ type Service struct {
 	writeSlots         chan struct{}
 	detailReads        chan struct{}
 	notificationReads  chan struct{}
+	notificationQueue  chan struct{}
+	notificationBuilds sync.Map
 	detailL1           *detailLocalCache
 	fanoutWorkers      int
 	balanceFanout      bool
@@ -76,6 +79,7 @@ func (s *Service) ConfigureInboxClocks(enabled bool, maxConnections int) {
 	s.inboxClocks = enabled
 	if enabled {
 		s.notificationReads = make(chan struct{}, min(8, max(1, maxConnections/4)))
+		s.notificationQueue = make(chan struct{}, 4*cap(s.notificationReads))
 	}
 }
 
