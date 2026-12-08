@@ -1,0 +1,31 @@
+Name: gateway-api
+Mode: dev
+Host: 127.0.0.1
+Port: 18888
+Timeout: 7000
+DevServer:
+  Enabled: false
+CallerToken: "${HMDP_USER_RPC_CALLER_TOKEN}"
+LegacyAPI: http://127.0.0.1:8080
+AuthCodeIPLimit: 20
+ShopAdminID: ${SHOP_ADMIN_USER_ID}
+VoucherAdminID: ${VOUCHER_ADMIN_USER_ID}
+Redis:
+  Addr: 127.0.0.1:26379
+  Username: hmdp-gateway
+  Password: "${HMDP_GATEWAY_REDIS_PASSWORD}"
+UserRPC:
+  Endpoints:
+    - 127.0.0.1:18081
+  NonBlock: true
+  Timeout: 3000
+ShopRPC:
+  Etcd:
+    Hosts: [127.0.0.1:2379]
+    Key: hmdp.shop.rpc
+  NonBlock: true
+  Timeout: 3000
+TradeRPC:
+  Endpoints: [127.0.0.1:18084]
+  NonBlock: true
+  Timeout: 7500

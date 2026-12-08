@@ -16,8 +16,8 @@ const (
 )
 
 var (
-	errUnknownShop = errors.New("shop not found")
-	errKeyConflict = errors.New("idempotency key already has a different request")
+	ErrUnknownShop = errors.New("shop not found")
+	ErrKeyConflict = errors.New("idempotency key already has a different request")
 	errIDInUse     = errors.New("voucher ID reserved by a development activity")
 )
 
@@ -35,7 +35,7 @@ type Voucher struct {
 	UpdatedAt   *time.Time `json:"updateTime" gorm:"column:update_time;->"`
 }
 
-type listing struct {
+type Listing struct {
 	Voucher
 	Stock     *uint32    `json:"stock,omitempty"`
 	BeginTime *time.Time `json:"beginTime,omitempty"`
@@ -49,8 +49,8 @@ type savedRequest struct {
 
 type repository struct{ db *gorm.DB }
 
-func (r repository) listByShop(ctx context.Context, shopID uint64) ([]listing, error) {
-	items := make([]listing, 0)
+func (r repository) listByShop(ctx context.Context, shopID uint64) ([]Listing, error) {
+	items := make([]Listing, 0)
 	err := r.db.WithContext(ctx).Table("tb_voucher AS v").
 		Select("v.*, "+seckill.BucketRemainingSQL+" AS stock, a.starts_at AS begin_time, a.ends_at AS end_time").
 		Joins("LEFT JOIN voucher_seckill_links AS link ON link.voucher_id = v.id").
@@ -59,7 +59,7 @@ func (r repository) listByShop(ctx context.Context, shopID uint64) ([]listing, e
 	return items, err
 }
 
-func (r repository) create(ctx context.Context, item Voucher, activity *seckill.Activity, key string, fingerprint [32]byte, configure func(seckill.Activity) seckill.Activity, validate func(seckill.Activity) error) (uint64, error) {
+func (r repository) create(ctx context.Context, item Voucher, activity *seckill.Activity, key string, fingerprint [32]byte, configure func(seckill.Activity) seckill.Activity, validate func(seckill.Activity) error, checkLocalShop bool) (uint64, error) {
 	var id uint64
 	for {
 		err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -73,20 +73,17 @@ func (r repository) create(ctx context.Context, item Voucher, activity *seckill.
 					return nil
 				}
 			}
-			if activity != nil {
-				if !activity.StartsAt.After(time.Now()) {
-					return errInvalidWindow
-				}
-				if err := validate(*activity); err != nil {
+			if err := validateNewActivity(activity, validate); err != nil {
+				return err
+			}
+			if checkLocalShop {
+				var shop struct{ ID uint64 }
+				if err := tx.Table("tb_shop").Select("id").Take(&shop, "id = ?", item.ShopID).Error; err != nil {
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						return ErrUnknownShop
+					}
 					return err
 				}
-			}
-			var shop struct{ ID uint64 }
-			if err := tx.Table("tb_shop").Select("id").Take(&shop, "id = ?", item.ShopID).Error; err != nil {
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					return errUnknownShop
-				}
-				return err
 			}
 			item.ID = 0
 			if err := tx.Table(voucherTable).Create(&item).Error; err != nil {
@@ -120,7 +117,7 @@ func lockRequest(tx *gorm.DB, key string, fingerprint [32]byte) (*uint64, error)
 		return nil, err
 	}
 	if !bytes.Equal(previous.RequestHash, fingerprint[:]) {
-		return nil, errKeyConflict
+		return nil, ErrKeyConflict
 	}
 	return previous.VoucherID, nil
 }

@@ -15,9 +15,9 @@ const (
 	typeTable = "tb_shop_type"
 )
 
-var errUnknownType = errors.New("shop type not found")
+var ErrUnknownType = errors.New("shop type not found")
 
-type shopRecord struct {
+type Record struct {
 	ID        uint64     `json:"id" gorm:"primaryKey"`
 	Name      string     `json:"name"`
 	TypeID    uint64     `json:"typeId"`
@@ -35,7 +35,7 @@ type shopRecord struct {
 	UpdatedAt *time.Time `json:"updateTime" gorm:"column:update_time;->"`
 }
 
-type shopType struct {
+type Type struct {
 	ID   uint64  `json:"id" gorm:"primaryKey"`
 	Name *string `json:"name"`
 	Icon *string `json:"icon"`
@@ -44,20 +44,20 @@ type shopType struct {
 
 type repository struct{ db *gorm.DB }
 
-func (r repository) find(ctx context.Context, id uint64) (shopRecord, error) {
-	var item shopRecord
+func (r repository) find(ctx context.Context, id uint64) (Record, error) {
+	var item Record
 	err := r.db.WithContext(ctx).Table(shopTable).Take(&item, "id = ?", id).Error
 	return item, err
 }
 
-func (r repository) types(ctx context.Context) ([]shopType, error) {
-	items := make([]shopType, 0)
+func (r repository) types(ctx context.Context) ([]Type, error) {
+	items := make([]Type, 0)
 	err := r.db.WithContext(ctx).Table(typeTable).Order("sort ASC, id ASC").Find(&items).Error
 	return items, err
 }
 
-func (r repository) list(ctx context.Context, typeID uint64, name string, offset, size int, afterID uint64) ([]shopRecord, error) {
-	items := make([]shopRecord, 0)
+func (r repository) list(ctx context.Context, typeID uint64, name string, offset, size int, afterID uint64) ([]Record, error) {
+	items := make([]Record, 0)
 	query := r.db.WithContext(ctx).Table(shopTable)
 	if typeID > 0 {
 		query = query.Where("type_id = ?", typeID)
@@ -77,15 +77,15 @@ func (r repository) list(ctx context.Context, typeID uint64, name string, offset
 }
 
 func requireType(db *gorm.DB, id uint64) error {
-	var item shopType
+	var item Type
 	err := db.Table(typeTable).Select("id").Take(&item, "id = ?", id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return errUnknownType
+		return ErrUnknownType
 	}
 	return err
 }
 
-func (r repository) create(ctx context.Context, item *shopRecord) error {
+func (r repository) create(ctx context.Context, item *Record) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := requireType(tx, item.TypeID); err != nil {
 			return err
@@ -97,9 +97,9 @@ func (r repository) create(ctx context.Context, item *shopRecord) error {
 	})
 }
 
-func (r repository) update(ctx context.Context, id uint64, changes shopPatch) error {
+func (r repository) update(ctx context.Context, id uint64, changes Patch) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var existing shopRecord
+		var existing Record
 		if err := tx.Table(shopTable).Clauses(clause.Locking{Strength: "UPDATE"}).Select("id, type_id").Take(&existing, "id = ?", id).Error; err != nil {
 			return err
 		}

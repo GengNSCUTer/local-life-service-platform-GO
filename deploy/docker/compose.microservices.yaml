@@ -1,0 +1,59 @@
+x-shop: &shop
+  image: ${HMDP_SHOP_RUNTIME_IMAGE:-alpine:3.24.4}
+  network_mode: host
+  depends_on:
+    etcd:
+      condition: service_healthy
+  entrypoint: [/opt/hmdp/shop-rpc, -f, /opt/hmdp/shop.yaml]
+  volumes:
+    - type: bind
+      source: ${HMDP_SHOP_BINARY:-../../bin/shop-rpc}
+      target: /opt/hmdp/shop-rpc
+      read_only: true
+      bind:
+        create_host_path: false
+    - ../../app/shop/rpc/etc/shop.yaml:/opt/hmdp/shop.yaml:ro
+
+x-shop-env: &shop-env
+  HMDP_USER_RPC_CALLER_TOKEN: ${HMDP_USER_RPC_CALLER_TOKEN:?set the shared RPC caller token}
+  HMDP_ETCD_PORT: ${HMDP_ETCD_PORT:-2379}
+  HMDP_SHOP_MYSQL_ADDR: ${HMDP_SHOP_MYSQL_ADDR:-127.0.0.1:23306}
+  HMDP_SHOP_MYSQL_DATABASE: ${HMDP_SHOP_MYSQL_DATABASE:-hmdp}
+  HMDP_SHOP_REDIS_ADDR: ${HMDP_SHOP_REDIS_ADDR:-127.0.0.1:26379}
+  MYSQL_PASSWORD: ${MYSQL_PASSWORD:-}
+  REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+  SHOP_ADMIN_USER_ID: ${SHOP_ADMIN_USER_ID:-0}
+
+services:
+  etcd:
+    image: ${HMDP_ETCD_IMAGE:-gcr.io/etcd-development/etcd:v3.6.14}
+    network_mode: host
+    entrypoint: [/usr/local/bin/etcd]
+    command:
+      - --name=hmdp-etcd
+      - --data-dir=/etcd-data
+      - --listen-client-urls=http://127.0.0.1:${HMDP_ETCD_PORT:-2379}
+      - --advertise-client-urls=http://127.0.0.1:${HMDP_ETCD_PORT:-2379}
+      - --listen-peer-urls=http://127.0.0.1:${HMDP_ETCD_PEER_PORT:-2380}
+      - --initial-advertise-peer-urls=http://127.0.0.1:${HMDP_ETCD_PEER_PORT:-2380}
+      - --initial-cluster=hmdp-etcd=http://127.0.0.1:${HMDP_ETCD_PEER_PORT:-2380}
+    volumes:
+      - etcd-data:/etcd-data
+    healthcheck:
+      test: [CMD, /usr/local/bin/etcdctl, '--endpoints=http://127.0.0.1:${HMDP_ETCD_PORT:-2379}', endpoint, health]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  shop-1:
+    <<: *shop
+    environment:
+      <<: *shop-env
+      HMDP_SHOP_RPC_PORT: ${HMDP_SHOP_RPC_PORT_1:-18082}
+  shop-2:
+    <<: *shop
+    environment:
+      <<: *shop-env
+      HMDP_SHOP_RPC_PORT: ${HMDP_SHOP_RPC_PORT_2:-18083}
+
+volumes:
+  etcd-data:

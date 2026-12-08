@@ -1,0 +1,82 @@
+package main
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"flag"
+	"net/netip"
+	"strconv"
+
+	"github.com/GengNSCUTer/local-life-service-platform-GO/app/user/rpc/internal/config"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/app/user/rpc/internal/server"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/app/user/rpc/internal/svc"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/app/user/rpc/userpb"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
+	"github.com/zeromicro/go-zero/core/conf"
+	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/service"
+	"github.com/zeromicro/go-zero/zrpc"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+)
+
+func main() {
+	file := flag.String("f", "app/user/rpc/etc/user.yaml", "the config file")
+	flag.Parse()
+
+	var c config.Config
+	conf.MustLoad(*file, &c, conf.UseEnv())
+	addr, err := netip.ParseAddrPort(c.ListenOn)
+	if err != nil || !addr.Addr().IsLoopback() || addr.Port() == 0 || c.HasEtcd() || (c.Mode != service.DevMode && c.Mode != service.TestMode) {
+		logx.Must(errors.New("User RPC requires dev or test mode and a direct loopback listener"))
+	}
+	if len(c.CallerToken) < 32 {
+		logx.Must(errors.New("User RPC caller token must be at least 32 bytes"))
+	}
+	// Login and logout carry credentials in the protobuf body.
+	c.Middlewares.Stat = false
+	ctx, closeClients, err := svc.NewServiceContext(c)
+	logx.Must(err)
+	defer func() {
+		if err := closeClients(); err != nil {
+			logx.Error("close User clients")
+		}
+	}()
+	rpcServer := zrpc.MustNewServer(c.RpcServerConf, func(grpcServer *grpc.Server) {
+		userpb.RegisterUserServer(grpcServer, server.NewUserServer(ctx))
+	})
+	defer rpcServer.Stop()
+	rpcServer.AddUnaryInterceptors(verifyGateway(c.CallerToken))
+	logx.Infof("starting User RPC at %s", c.ListenOn)
+	rpcServer.Start()
+}
+
+func verifyGateway(token string) grpc.UnaryServerInterceptor {
+	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+		credentials := metadata.ValueFromIncomingContext(ctx, auth.CallerTokenMetadata)
+		if len(credentials) != 1 || subtle.ConstantTimeCompare([]byte(credentials[0]), []byte(token)) != 1 {
+			return nil, status.Error(codes.PermissionDenied, "gateway caller required")
+		}
+		switch info.FullMethod {
+		case userpb.User_SendCode_FullMethodName, userpb.User_Login_FullMethodName:
+		case userpb.User_GetProfile_FullMethodName, userpb.User_Logout_FullMethodName, userpb.User_Sign_FullMethodName, userpb.User_SignCount_FullMethodName:
+			ids := metadata.ValueFromIncomingContext(ctx, auth.UserIDMetadata)
+			if len(ids) != 1 {
+				return nil, status.Error(codes.Unauthenticated, auth.ErrInvalidSession.Error())
+			}
+			id, err := strconv.ParseUint(ids[0], 10, 64)
+			if err != nil || id == 0 {
+				return nil, status.Error(codes.Unauthenticated, auth.ErrInvalidSession.Error())
+			}
+		default:
+			return nil, status.Error(codes.PermissionDenied, "gateway method not allowed")
+		}
+		if ids := metadata.ValueFromIncomingContext(ctx, auth.RequestIDMetadata); len(ids) == 1 {
+			ctx = logx.WithFields(ctx, logx.Field("request_id", ids[0]))
+		}
+		return next(ctx, req)
+	}
+}

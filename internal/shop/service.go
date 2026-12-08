@@ -63,18 +63,18 @@ func (s *Service) readCache(ctx context.Context, key string) (string, error) {
 	return value, err
 }
 
-func cachedShop(value string, id uint64) (shopRecord, error, bool) {
+func cachedShop(value string, id uint64) (Record, error, bool) {
 	if value == missingValue {
-		return shopRecord{}, gorm.ErrRecordNotFound, true
+		return Record{}, gorm.ErrRecordNotFound, true
 	}
-	var item shopRecord
+	var item Record
 	if strings.HasPrefix(value, "{") && json.Unmarshal([]byte(value), &item) == nil && item.ID == id {
 		return item, nil, true
 	}
-	return shopRecord{}, nil, false
+	return Record{}, nil, false
 }
 
-func (s *Service) detail(ctx context.Context, id uint64) (shopRecord, error) {
+func (s *Service) Detail(ctx context.Context, id uint64) (Record, error) {
 	key := cacheKey(id)
 	observed, cacheErr := s.readCache(ctx, key)
 	if item, err, hit := cachedShop(observed, id); hit {
@@ -86,7 +86,7 @@ func (s *Service) detail(ctx context.Context, id uint64) (shopRecord, error) {
 	case gate <- struct{}{}:
 		defer func() { <-gate }()
 	case <-ctx.Done():
-		return shopRecord{}, ctx.Err()
+		return Record{}, ctx.Err()
 	}
 	if cacheErr == nil {
 		observed, cacheErr = s.readCache(ctx, key)
@@ -101,7 +101,7 @@ func (s *Service) detail(ctx context.Context, id uint64) (shopRecord, error) {
 	return item, err
 }
 
-func (s *Service) saveDetail(ctx context.Context, key, observed string, item shopRecord, lookupErr error) {
+func (s *Service) saveDetail(ctx context.Context, key, observed string, item Record, lookupErr error) {
 	value := missingValue
 	ttl := missingTTL
 	if lookupErr == nil {
@@ -127,4 +127,42 @@ func (s *Service) invalidate(ctx context.Context, id uint64) {
 	if err := s.cache.Set(ctx, cacheKey(id), refreshPrefix+rand.Text(), invalidateTTL).Err(); err != nil {
 		s.logger.Warn("invalidate shop cache after commit", "shop_id", id, "error", err)
 	}
+}
+
+func (s *Service) Types(ctx context.Context) ([]Type, error) {
+	return s.shops.types(ctx)
+}
+
+func (s *Service) List(ctx context.Context, typeID uint64, name string, offset, limit int, afterID uint64) ([]Record, error) {
+	return s.shops.list(ctx, typeID, name, offset, limit, afterID)
+}
+
+func (s *Service) Exists(ctx context.Context, id uint64) (bool, error) {
+	var item Record
+	err := s.shops.db.WithContext(ctx).Table(shopTable).Select("id").Take(&item, "id = ?", id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (s *Service) Create(ctx context.Context, p Patch) (uint64, error) {
+	item := Record{Name: *p.Name, TypeID: *p.TypeID, Address: *p.Address, X: *p.X, Y: *p.Y,
+		Area: p.Area, AvgPrice: p.AvgPrice, OpenHours: p.OpenHours}
+	if p.Images != nil {
+		item.Images = *p.Images
+	}
+	if err := s.shops.create(ctx, &item); err != nil {
+		return 0, err
+	}
+	s.invalidate(ctx, item.ID)
+	return item.ID, nil
+}
+
+func (s *Service) Update(ctx context.Context, id uint64, p Patch) error {
+	if err := s.shops.update(ctx, id, p); err != nil {
+		return err
+	}
+	s.invalidate(ctx, id)
+	return nil
 }

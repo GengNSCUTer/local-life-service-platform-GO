@@ -68,7 +68,7 @@ func TestStockInitializationRecoversAfterRedisFailure(t *testing.T) {
 	api := newService(unavailable)
 	key := rand.Text()
 	item := Voucher{ShopID: shop.ID, Title: "stock init integration voucher", Type: seckillVoucher, Status: activeStatus}
-	id, err := api.create(ctx, item, &activity, key)
+	id, err := api.create(ctx, item, &activity, key, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,10 +94,10 @@ func TestStockInitializationRecoversAfterRedisFailure(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	if err := api.initialize(ctx, id); err == nil {
+	if err := api.Initialize(ctx, id); err == nil {
 		t.Fatal("initialization succeeded during simulated outage")
 	}
-	if duplicateID, err := api.create(ctx, item, &activity, key); err != nil || duplicateID != id {
+	if duplicateID, err := api.create(ctx, item, &activity, key, nil); err != nil || duplicateID != id {
 		t.Fatalf("idempotent create = %d, %v; want %d", duplicateID, err, id)
 	}
 	if err := api.processStockInitialization(ctx); err != nil {

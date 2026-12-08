@@ -78,7 +78,7 @@ func loadOrder(ctx context.Context, db *gorm.DB, id string) (Order, error) {
 	var order Order
 	err := db.WithContext(ctx).Table("seckill_orders").Take(&order, "id = ?", id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return Order{}, errOrderNotFound
+		return Order{}, ErrOrderNotFound
 	}
 	return order, err
 }
@@ -122,14 +122,14 @@ func (s *Service) persistOrder(ctx context.Context, event orderEvent) error {
 	started := time.Now()
 	existing, err := loadOrder(ctx, db, order.ID)
 	lookupOutcome := operationOutcome(err)
-	if errors.Is(err, errOrderNotFound) {
+	if errors.Is(err, ErrOrderNotFound) {
 		lookupOutcome = "missing"
 	}
 	s.metrics.observeStep(started, "mysql_order_lookup", lookupOutcome)
 	if err == nil {
 		return matchFinalOrder(existing, order)
 	}
-	if !errors.Is(err, errOrderNotFound) {
+	if !errors.Is(err, ErrOrderNotFound) {
 		return err
 	}
 	activity, err := s.orderInventoryLayout(ctx, order.VoucherID)
@@ -167,7 +167,7 @@ func (s *Service) persistOrder(ctx context.Context, event orderEvent) error {
 	if lookupErr == nil {
 		return matchFinalOrder(stored, order)
 	}
-	if !errors.Is(lookupErr, errOrderNotFound) {
+	if !errors.Is(lookupErr, ErrOrderNotFound) {
 		return lookupErr
 	}
 	var claim orderClaim

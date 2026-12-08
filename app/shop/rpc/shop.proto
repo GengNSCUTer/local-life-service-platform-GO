@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package hmdp.shop.v1;
+option go_package = "./shoppb";
+
+service Shop {
+  rpc Detail(DetailRequest) returns (Record);
+  rpc Types(Empty) returns (TypesResponse);
+  rpc List(ListRequest) returns (RecordsResponse);
+  rpc Nearby(NearbyRequest) returns (NearbyResponse);
+  rpc Create(WriteRequest) returns (ShopID);
+  rpc Update(WriteRequest) returns (Empty);
+  rpc DailyUV(UVRequest) returns (UVResponse);
+  rpc Exists(ShopID) returns (ExistsResponse);
+}
+
+message Empty {}
+message ShopID { uint64 id = 1; }
+message ExistsResponse { bool exists = 1; }
+message DetailRequest {
+  uint64 id = 1;
+  string visitor = 2;
+}
+message ListRequest {
+  uint64 type_id = 1;
+  string name = 2;
+  uint32 offset = 3;
+  uint32 limit = 4;
+  uint64 after_id = 5;
+}
+message NearbyRequest {
+  uint64 type_id = 1;
+  double x = 2;
+  double y = 3;
+  uint32 page = 4;
+}
+message WriteRequest {
+  uint64 id = 1;
+  optional string name = 2;
+  optional uint64 type_id = 3;
+  optional string images = 4;
+  optional string area = 5;
+  optional string address = 6;
+  optional double x = 7;
+  optional double y = 8;
+  optional uint64 avg_price = 9;
+  optional string open_hours = 10;
+}
+message Record {
+  uint64 id = 1;
+  string name = 2;
+  uint64 type_id = 3;
+  string images = 4;
+  optional string area = 5;
+  string address = 6;
+  double x = 7;
+  double y = 8;
+  optional uint64 avg_price = 9;
+  uint32 sold = 10;
+  uint32 comments = 11;
+  uint32 score = 12;
+  optional string open_hours = 13;
+  optional string create_time = 14;
+  optional string update_time = 15;
+}
+message ShopType {
+  uint64 id = 1;
+  optional string name = 2;
+  optional string icon = 3;
+  optional uint32 sort = 4;
+}
+message TypesResponse { repeated ShopType items = 1; }
+message RecordsResponse { repeated Record items = 1; }
+message NearbyItem {
+  Record shop = 1;
+  double distance = 2;
+}
+message NearbyResponse { repeated NearbyItem items = 1; }
+message UVRequest {
+  string date = 1;
+  uint64 shop_id = 2;
+}
+message UVResponse { int64 count = 1; }

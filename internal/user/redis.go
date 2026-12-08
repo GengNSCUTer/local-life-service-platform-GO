@@ -6,10 +6,6 @@ func codeKey(phone string) string {
 	return "login:code:{" + phone + "}"
 }
 
-func sessionKey(token string) string {
-	return "login:token:" + token
-}
-
 // The cooldown survives successful login and applies across API instances.
 var issueCode = redis.NewScript(`
 if redis.call('EXISTS', KEYS[2]) == 1 then
@@ -35,22 +31,4 @@ if redis.call('HINCRBY', KEYS[1], 'attempts', 1) >= tonumber(ARGV[2]) then
     redis.call('DEL', KEYS[1])
 end
 return 0
-`)
-
-// Renew only managed sessions close to expiry, in the same operation as the read.
-var readSession = redis.NewScript(`
-local fields = redis.call('HMGET', KEYS[1], 'id', 'nickName', 'icon', 'renew')
-if not fields[1] then
-    return {}
-end
-if fields[4] == '1' then
-    local ttl = redis.call('PTTL', KEYS[1])
-    if ttl <= 0 then
-        return {}
-    end
-    if ttl <= tonumber(ARGV[1]) then
-        redis.call('PEXPIRE', KEYS[1], ARGV[2])
-    end
-end
-return {fields[1], fields[2] or '', fields[3] or ''}
 `)

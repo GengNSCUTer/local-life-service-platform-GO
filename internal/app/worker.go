@@ -17,11 +17,23 @@ import (
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/voucher"
 )
 
-const backgroundLoops = 4
+const tradeLoops = 3
+
+func RunTradeWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+	cfg.SocialNotificationRedisAddr = ""
+	return runWorker(ctx, cfg, logger, "hmdp-trade-worker", true, false)
+}
 
 // RunWorker owns the background jobs and serves only health endpoints.
-func RunWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) (runErr error) {
-	stopTracing, err := observe.StartTracing(ctx, "hmdp-worker", cfg.TraceEndpoint, cfg.TraceSampleRatio)
+func RunWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+	return runWorker(ctx, cfg, logger, "hmdp-worker", !cfg.ExternalTradeWorker, true)
+}
+
+func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger, name string, tradeEnabled, socialEnabled bool) (runErr error) {
+	if !tradeEnabled {
+		cfg.SeckillRedisCluster = nil
+	}
+	stopTracing, err := observe.StartTracing(ctx, name, cfg.TraceEndpoint, cfg.TraceSampleRatio)
 	if err != nil {
 		return err
 	}
@@ -47,10 +59,17 @@ func RunWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) (run
 		return fmt.Errorf("listen for worker health: %w", err)
 	}
 	defer listener.Close()
+	var expected int32
+	if tradeEnabled {
+		expected++
+	}
+	if socialEnabled {
+		expected++
+	}
 	var ready atomic.Int32
 	var draining atomic.Bool
 	probes := append(deps.probes(), healthProbe{name: "workers", check: func(context.Context) error {
-		if ready.Load() != 2 || draining.Load() {
+		if ready.Load() != expected || draining.Load() {
 			return errors.New("worker loops are not ready")
 		}
 		return nil
@@ -62,21 +81,27 @@ func RunWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) (run
 	serveDone := make(chan error, 1)
 	go func() { serveDone <- server.Serve(listener) }()
 
-	service := deps.seckillService(cfg, logger)
-	service.RegisterMetrics(registry, true)
-	community := social.New(deps.mysql, deps.redis, logger)
-	community.ConfigureNotificationCache(deps.notificationRedis)
-	community.ConfigureCapacity(cfg.SocialCounterBuckets, cfg.SocialDetailCache, cfg.SocialBoundedFeed, cfg.SocialWriteLimit, cfg.SocialFanoutWorkers)
-	community.ConfigureFanoutBalance(cfg.SocialBalanceFanout)
-	community.ConfigureOutboxBatch(cfg.SocialOutboxBatch)
-	community.RegisterMetrics(registry, true)
+	var service *seckill.Service
+	var vouchers *voucher.Service
+	if tradeEnabled {
+		service = deps.seckillService(cfg, logger)
+		service.RegisterMetrics(registry, true)
+		vouchers = voucher.New(deps.mysql, logger, cfg.VoucherAdminUserID, service)
+	}
+	var community *social.Service
+	if socialEnabled {
+		community = social.New(deps.mysql, deps.redis, logger)
+		community.ConfigureNotificationCache(deps.notificationRedis)
+		community.ConfigureCapacity(cfg.SocialCounterBuckets, cfg.SocialDetailCache, cfg.SocialBoundedFeed, cfg.SocialWriteLimit, cfg.SocialFanoutWorkers)
+		community.ConfigureFanoutBalance(cfg.SocialBalanceFanout)
+		community.ConfigureOutboxBatch(cfg.SocialOutboxBatch)
+		community.RegisterMetrics(registry, true)
+	}
 	workerCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
-	vouchers := voucher.New(deps.mysql, logger, cfg.VoucherAdminUserID, service)
-	done := startBackground(workerCtx, cfg, deps, service, community, vouchers, func() { ready.Add(1) })
+	done, remaining := startBackground(workerCtx, cfg, deps, service, community, vouchers, func() { ready.Add(1) })
 	logger.Info("worker health server listening", "addr", listener.Addr().String())
 
-	remaining := backgroundLoops
 	select {
 	case <-ctx.Done():
 	case err := <-serveDone:
@@ -100,9 +125,16 @@ func RunWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) (run
 	return runErr
 }
 
-func startBackground(ctx context.Context, cfg config.Config, deps *clients, service *seckill.Service, community *social.Service, vouchers *voucher.Service, ready func()) <-chan error {
-	done := make(chan error, backgroundLoops)
-	go func() { done <- community.RunWorkers(ctx, cfg.KafkaBrokers, deps.kafka, deps.kafkaTransport, ready) }()
+func startBackground(ctx context.Context, cfg config.Config, deps *clients, service *seckill.Service, community *social.Service, vouchers *voucher.Service, ready func()) (<-chan error, int) {
+	done := make(chan error, tradeLoops+1)
+	count := 0
+	if community != nil {
+		count++
+		go func() { done <- community.RunWorkers(ctx, cfg.KafkaBrokers, deps.kafka, deps.kafkaTransport, ready) }()
+	}
+	if service == nil {
+		return done, count
+	}
 	go func() {
 		done <- service.RunWorkers(ctx, cfg.KafkaBrokers, deps.kafka, deps.kafkaTransport,
 			cfg.KafkaRelayWorkers, cfg.KafkaConsumerWorkers, cfg.KafkaRelayBatch, cfg.KafkaOrderCommitBatch, cfg.KafkaOrderConcurrency, cfg.KafkaOrderMySQLBatch, ready)
@@ -115,7 +147,7 @@ func startBackground(ctx context.Context, cfg config.Config, deps *clients, serv
 		vouchers.RunStockInitialization(ctx)
 		done <- nil
 	}()
-	return done
+	return done, count + tradeLoops
 }
 
 func waitBackground(done <-chan error, count int) error {

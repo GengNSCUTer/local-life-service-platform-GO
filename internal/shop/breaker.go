@@ -33,13 +33,13 @@ func (s *Service) EnableBreaker(reg prometheus.Registerer) {
 	s.breaker = &shopBreaker{state: state}
 }
 
-func (b *shopBreaker) find(ctx context.Context, repo repository, id uint64) (shopRecord, error) {
+func (b *shopBreaker) find(ctx context.Context, repo repository, id uint64) (Record, error) {
 	if b == nil {
 		return repo.find(ctx, id)
 	}
 	generation, allowed := b.allow(time.Now())
 	if !allowed {
-		return shopRecord{}, errShopCircuitOpen
+		return Record{}, errShopCircuitOpen
 	}
 	operation, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	item, err := repo.find(operation, id)

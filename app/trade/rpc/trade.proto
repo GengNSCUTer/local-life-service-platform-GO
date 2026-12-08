@@ -1,0 +1,75 @@
+syntax = "proto3";
+
+package hmdp.trade.v1;
+option go_package = "./tradepb";
+
+import "google/protobuf/timestamp.proto";
+
+service Trade {
+  rpc ListVouchers(VoucherListRequest) returns (VoucherList);
+  rpc CreateVoucher(CreateVoucherRequest) returns (VoucherID);
+  rpc InitializeVoucher(VoucherID) returns (VoucherID);
+  rpc Submit(SubmitRequest) returns (Submission);
+  rpc GetOrder(OrderID) returns (Order);
+  rpc ListOrders(OrderListRequest) returns (OrderList);
+  rpc CancelOrder(OrderID) returns (Cancellation);
+}
+
+message VoucherID { uint64 id = 1; }
+message VoucherListRequest { uint64 shop_id = 1; }
+message VoucherList { repeated Voucher items = 1; }
+message Voucher {
+  uint64 id = 1;
+  uint64 shop_id = 2;
+  string title = 3;
+  optional string sub_title = 4;
+  optional string rules = 5;
+  uint64 pay_value = 6;
+  int64 actual_value = 7;
+  uint32 type = 8;
+  uint32 status = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
+  optional uint32 stock = 12;
+  google.protobuf.Timestamp begin_time = 13;
+  google.protobuf.Timestamp end_time = 14;
+}
+message CreateVoucherRequest {
+  uint64 shop_id = 1;
+  string title = 2;
+  optional string sub_title = 3;
+  optional string rules = 4;
+  uint64 pay_value = 5;
+  int64 actual_value = 6;
+  uint32 stock = 7;
+  uint32 redis_sub_shards = 8;
+  google.protobuf.Timestamp begin_time = 9;
+  google.protobuf.Timestamp end_time = 10;
+  bool seckill = 11;
+  string idempotency_key = 12;
+}
+message SubmitRequest { string voucher_id = 1; }
+message Submission {
+  string outcome = 1;
+  string order_id = 2;
+  uint32 retry_after = 3;
+}
+message OrderID { string id = 1; }
+message OrderListRequest { uint32 page = 1; }
+message OrderList { repeated Order items = 1; }
+message Order {
+  string order_id = 1;
+  uint64 voucher_id = 2;
+  string status = 3;
+  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp cancelled_at = 5;
+}
+message Cancellation {
+  Order order = 1;
+  bool compensation_pending = 2;
+}
+message Failure {
+  uint64 voucher_id = 1;
+  uint32 retry_after = 2;
+  string public_message = 3;
+}

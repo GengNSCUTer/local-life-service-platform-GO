@@ -300,7 +300,7 @@ func (s *Service) expireOnShard(ctx context.Context, shard redisShard) error {
 
 func (s *Service) retireUnreadableReservation(ctx context.Context, shard redisShard, id string) error {
 	_, err := loadOrder(ctx, s.db, id)
-	if errors.Is(err, errOrderNotFound) {
+	if errors.Is(err, ErrOrderNotFound) {
 		if err := s.db.WithContext(ctx).Exec(`
 			INSERT INTO seckill_reservation_anomalies (order_id) VALUES (?)
 			ON DUPLICATE KEY UPDATE order_id = order_id
@@ -563,7 +563,7 @@ func (s *Service) resolveDeadLetterOrder(ctx context.Context, event orderEvent, 
 		return "", err
 	}
 	order, err := s.cancelOrder(ctx, event, reason)
-	if errors.Is(err, errOrderNotFound) || errors.Is(err, errOrderState) {
+	if errors.Is(err, ErrOrderNotFound) || errors.Is(err, ErrOrderState) {
 		return "manual_review", nil
 	}
 	if err != nil {

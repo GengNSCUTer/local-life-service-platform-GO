@@ -63,7 +63,7 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, startWo
 	defer func() { runErr = errors.Join(runErr, stopDiagnostics()) }()
 
 	service := deps.seckillService(cfg, logger)
-	service.RegisterMetrics(registry, startWorkers)
+	service.RegisterMetrics(registry, startWorkers && !cfg.ExternalTradeWorker)
 	router := newRouter(logger, deps.probes(), observe.HTTP(registry))
 	router.Use(observe.TraceSeckill)
 	users := user.New(deps.mysql, deps.redis, logger, cfg.AuthDevLogCodes)
@@ -98,10 +98,14 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, startWo
 	community.Register(router, requireLogin, users.OptionalLogin())
 	if startWorkers {
 		workerCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
-		done := startBackground(workerCtx, cfg, deps, service, community, vouchers, func() {})
+		var backgroundTrade *seckill.Service
+		if !cfg.ExternalTradeWorker {
+			backgroundTrade = service
+		}
+		done, count := startBackground(workerCtx, cfg, deps, backgroundTrade, community, vouchers, func() {})
 		defer func() {
 			stop()
-			runErr = errors.Join(runErr, waitBackground(done, backgroundLoops))
+			runErr = errors.Join(runErr, waitBackground(done, count))
 		}()
 	}
 	idleTimeout := cfg.HTTPIdleTimeout

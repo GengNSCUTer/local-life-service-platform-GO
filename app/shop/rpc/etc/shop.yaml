@@ -1,0 +1,20 @@
+Name: shop.rpc
+Mode: dev
+ListenOn: "127.0.0.1:${HMDP_SHOP_RPC_PORT}"
+Timeout: 3500
+Health: false
+DevServer:
+  Enabled: false
+CallerToken: "${HMDP_USER_RPC_CALLER_TOKEN}"
+AdminID: ${SHOP_ADMIN_USER_ID}
+Etcd:
+  Hosts: ["127.0.0.1:${HMDP_ETCD_PORT}"]
+  Key: hmdp.shop.rpc
+MySQL:
+  Addr: "${HMDP_SHOP_MYSQL_ADDR}"
+  User: hmdp
+  Database: "${HMDP_SHOP_MYSQL_DATABASE}"
+  Password: "${MYSQL_PASSWORD}"
+StoreRedis:
+  Addr: "${HMDP_SHOP_REDIS_ADDR}"
+  Password: "${REDIS_PASSWORD}"

@@ -1,11 +1,13 @@
 package voucher
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/seckill"
@@ -18,7 +20,9 @@ const (
 	activeStatus   uint8 = 1
 )
 
-var errInvalidWindow = errors.New("activity start must be in the future and before its end")
+var ErrInvalidActivity = errors.New("positive stock and a valid activity window are required")
+
+var ErrInvalidWindow = errors.New("activity start must be in the future and before its end")
 
 type Service struct {
 	repo    repository
@@ -31,7 +35,9 @@ func New(db *gorm.DB, logger *slog.Logger, adminID uint64, activities *seckill.S
 	return &Service{repo: repository{db: db}, logger: logger, adminID: adminID, seckill: activities}
 }
 
-func (s *Service) create(ctx context.Context, item Voucher, activity *seckill.Activity, key string) (uint64, error) {
+type ShopLookup func(context.Context, uint64) (bool, error)
+
+func (s *Service) create(ctx context.Context, item Voucher, activity *seckill.Activity, key string, findShop ShopLookup) (uint64, error) {
 	var fingerprint [32]byte
 	if key != "" {
 		var subShards uint8
@@ -49,10 +55,61 @@ func (s *Service) create(ctx context.Context, item Voucher, activity *seckill.Ac
 		}
 		fingerprint = sha256.Sum256(payload)
 	}
-	return s.repo.create(ctx, item, activity, key, fingerprint, s.seckill.ConfigureActivity, s.seckill.ValidateRedisSubShards)
+	if findShop != nil {
+		if key != "" {
+			var previous savedRequest
+			err := s.repo.db.WithContext(ctx).Table(requestsTable).Take(&previous, "request_key = ?", key).Error
+			switch {
+			case errors.Is(err, gorm.ErrRecordNotFound):
+			case err != nil:
+				return 0, err
+			case !bytes.Equal(previous.RequestHash, fingerprint[:]):
+				return 0, ErrKeyConflict
+			case previous.VoucherID != nil:
+				return *previous.VoucherID, nil
+			}
+		}
+		if err := validateNewActivity(activity, s.seckill.ValidateRedisSubShards); err != nil {
+			return 0, err
+		}
+		exists, err := findShop(ctx, item.ShopID)
+		if err != nil {
+			return 0, err
+		}
+		if !exists {
+			return 0, ErrUnknownShop
+		}
+	}
+	return s.repo.create(ctx, item, activity, key, fingerprint, s.seckill.ConfigureActivity, s.seckill.ValidateRedisSubShards, findShop == nil)
 }
 
-func (s *Service) initialize(ctx context.Context, id uint64) error {
+// Create persists a voucher and attempts to finish its durable stock initialization task.
+func (s *Service) Create(ctx context.Context, request WriteRequest, flash bool, key string, findShop ShopLookup) (uint64, error) {
+	kind := normalVoucher
+	var activity *seckill.Activity
+	if flash {
+		kind = seckillVoucher
+		config, err := activityFor(request.Stock, request.BeginTime, request.EndTime)
+		if err != nil {
+			return 0, err
+		}
+		config.RedisSubShards = request.RedisSubShards
+		activity = &config
+	}
+	item := Voucher{ShopID: request.ShopID, Title: strings.TrimSpace(request.Title), SubTitle: request.SubTitle,
+		Rules: request.Rules, PayValue: request.PayValue, ActualValue: request.ActualValue, Type: kind, Status: activeStatus}
+	id, err := s.create(ctx, item, activity, key, findShop)
+	if err == nil && flash {
+		err = s.Initialize(ctx, id)
+	}
+	return id, err
+}
+
+func (s *Service) ListByShop(ctx context.Context, id uint64) ([]Listing, error) {
+	return s.repo.listByShop(ctx, id)
+}
+
+func (s *Service) Initialize(ctx context.Context, id uint64) error {
 	if err := s.initializeStock(ctx, id); err != nil {
 		return err
 	}
@@ -72,11 +129,21 @@ func (s *Service) initializeStock(ctx context.Context, id uint64) error {
 	return s.seckill.InitializeStock(ctx, activity)
 }
 
+func validateNewActivity(activity *seckill.Activity, validate func(seckill.Activity) error) error {
+	if activity == nil {
+		return nil
+	}
+	if !activity.StartsAt.After(time.Now()) {
+		return ErrInvalidWindow
+	}
+	return validate(*activity)
+}
+
 func activityFor(stock uint32, begin, end time.Time) (seckill.Activity, error) {
 	begin = begin.UTC().Truncate(time.Millisecond)
 	end = end.UTC().Truncate(time.Millisecond)
 	if stock == 0 || !end.After(begin) || begin.Year() < 1000 || end.Year() > 9999 {
-		return seckill.Activity{}, errors.New("positive stock and a valid activity window are required")
+		return seckill.Activity{}, ErrInvalidActivity
 	}
 	return seckill.Activity{TotalStock: stock, RemainingStock: stock, StartsAt: begin, EndsAt: end}, nil
 }

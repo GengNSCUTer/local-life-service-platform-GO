@@ -71,7 +71,7 @@ func (s *Service) RepairCompensation(ctx context.Context, id string, apply bool)
 		}()
 	}
 	order, err := loadOrder(ctx, s.db, id)
-	if errors.Is(err, errOrderNotFound) {
+	if errors.Is(err, ErrOrderNotFound) {
 		result.Status, result.Reason = "manual_review", "order_missing"
 		return result, nil
 	}

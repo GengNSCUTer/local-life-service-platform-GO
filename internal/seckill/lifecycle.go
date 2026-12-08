@@ -14,8 +14,8 @@ import (
 )
 
 var (
-	errOrderNotFound = errors.New("order not found")
-	errOrderState    = errors.New("order state cannot be cancelled")
+	ErrOrderNotFound = errors.New("order not found")
+	ErrOrderState    = errors.New("order state cannot be cancelled")
 )
 
 const (
@@ -26,7 +26,7 @@ const (
 	reasonInvalidEvent      = "invalid_order_event"
 )
 
-type cancellationResult struct {
+type CancellationResult struct {
 	Order               Order `json:"order"`
 	CompensationPending bool  `json:"compensationPending"`
 }
@@ -34,7 +34,7 @@ type cancellationResult struct {
 func (s *Service) cancelOrder(ctx context.Context, event orderEvent, reason string) (Order, error) {
 	activity, err := findInventoryLayout(ctx, s.db, event.VoucherID)
 	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && !activity.accepts(event)) {
-		return Order{}, errOrderNotFound
+		return Order{}, ErrOrderNotFound
 	}
 	if err != nil {
 		return Order{}, err
@@ -55,14 +55,14 @@ func (s *Service) cancelOrder(ctx context.Context, event orderEvent, reason stri
 			switch {
 			case err == nil:
 				if existing.UserID != event.UserID || existing.VoucherID != event.VoucherID {
-					return errOrderNotFound
+					return ErrOrderNotFound
 				}
 				cancelled = existing
 				if existing.Status == statusCancelled || (existing.Status == statusConfirmed && reason != reasonUserCancelled) {
 					return nil
 				}
 				if existing.Status != statusPending && existing.Status != statusConfirmed {
-					return errOrderState
+					return ErrOrderState
 				}
 				if existing.Status == statusConfirmed {
 					if (existing.StockBucket != nil) != (activity.StockBuckets > 0) {

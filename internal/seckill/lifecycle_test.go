@@ -126,7 +126,7 @@ func TestReservationRecovery(t *testing.T) {
 			order, err := loadOrder(ctx, db, event.ID)
 			if wantStatus == "" {
 				var count int64
-				if !errors.Is(err, errOrderNotFound) {
+				if !errors.Is(err, ErrOrderNotFound) {
 					t.Fatalf("missing reservation created an order: %+v, %v", order, err)
 				}
 				if err := db.WithContext(ctx).Table("seckill_reservation_anomalies").Where("order_id = ?", event.ID).Count(&count).Error; err != nil || count != 1 {

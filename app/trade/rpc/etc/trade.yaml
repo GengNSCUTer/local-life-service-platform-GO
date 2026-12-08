@@ -1,0 +1,14 @@
+Name: trade.rpc
+Mode: dev
+ListenOn: 127.0.0.1:18084
+Timeout: 7500
+Health: false
+DevServer:
+  Enabled: false
+CallerToken: "${HMDP_USER_RPC_CALLER_TOKEN}"
+ShopRPC:
+  Etcd:
+    Hosts: [127.0.0.1:2379]
+    Key: hmdp.shop.rpc
+  NonBlock: true
+  Timeout: 1000

@@ -1,0 +1,104 @@
+syntax = "v1"
+
+type Profile {
+	Id       uint64 `json:"id"`
+	NickName string `json:"nickName"`
+	Icon     string `json:"icon"`
+}
+
+type ProfileResponse {
+	Success bool     `json:"success"`
+	Data    *Profile `json:"data,omitempty"`
+}
+
+type LoginRequest {
+	Phone string `json:"phone"`
+	Code  string `json:"code"`
+}
+
+type LoginResponse {
+	Success bool   `json:"success"`
+	Data    string `json:"data"`
+}
+
+type SignCountResponse {
+	Success bool   `json:"success"`
+	Data    uint32 `json:"data"`
+}
+
+type SuccessResponse {
+	Success bool `json:"success"`
+}
+
+service gateway-api {
+	@handler SendCode
+	post /user/code returns (SuccessResponse)
+
+	@handler Login
+	post /user/login (LoginRequest) returns (LoginResponse)
+
+	@handler Me
+	get /user/me returns (ProfileResponse)
+
+	@handler GetProfile
+	get /user/:id returns (ProfileResponse)
+
+	@handler Logout
+	post /user/logout returns (SuccessResponse)
+
+	@handler Sign
+	post /user/sign returns (SuccessResponse)
+
+	@handler SignCount
+	get /user/sign/count returns (SignCountResponse)
+}
+
+service gateway-api {
+	@handler ShopDetail
+	get /shop/:id
+
+	@handler ShopTypes
+	get /shop-type/list
+
+	@handler ShopByType
+	get /shop/of/type
+
+	@handler ShopByName
+	get /shop/of/name
+
+	@handler CreateShop
+	post /shop
+
+	@handler UpdateShop
+	put /shop
+
+	@handler ShopDailyUV
+	get /shop/statistics/uv
+}
+
+@server(timeout: 11s)
+service gateway-api {
+    @handler ListVouchers
+    get /voucher/list/:shopId
+
+    @handler CreateVoucher
+    post /voucher
+
+    @handler CreateSeckillVoucher
+    post /voucher/seckill
+
+    @handler InitializeVoucher
+    post /voucher/seckill/:id/initialize
+
+    @handler SubmitSeckill
+    post /voucher-order/seckill/:id
+
+    @handler GetOrder
+    get /voucher-order/:id
+
+    @handler ListOrders
+    get /voucher-order
+
+    @handler CancelOrder
+    post /voucher-order/:id/cancel
+}

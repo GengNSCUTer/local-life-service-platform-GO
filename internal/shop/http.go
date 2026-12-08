@@ -19,7 +19,7 @@ const requestTimeout = 3 * time.Second
 
 // Pointer fields distinguish an omitted field from an explicit empty string or zero.
 // Operational fields such as sold, score, and comments are outside the write DTO.
-type shopPatch struct {
+type Patch struct {
 	Name      *string  `json:"name" binding:"omitempty,min=1,max=128"`
 	TypeID    *uint64  `json:"typeId" binding:"omitempty,gt=0"`
 	Images    *string  `json:"images" binding:"omitempty,max=1024"`
@@ -31,9 +31,9 @@ type shopPatch struct {
 	OpenHours *string  `json:"openHours" binding:"omitempty,max=32"`
 }
 
-type shopWriteRequest struct {
+type WriteRequest struct {
 	ID uint64 `json:"id"`
-	shopPatch
+	Patch
 }
 
 func (s *Service) Register(router *gin.Engine, requireLogin, visitorLogin gin.HandlerFunc) {
@@ -66,7 +66,7 @@ func (s *Service) get(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), requestTimeout)
 	defer cancel()
-	item, err := s.detail(ctx, id)
+	item, err := s.Detail(ctx, id)
 	if err != nil {
 		s.respondError(c, "get shop", err)
 		return
@@ -78,7 +78,7 @@ func (s *Service) get(c *gin.Context) {
 func (s *Service) types(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), requestTimeout)
 	defer cancel()
-	items, err := s.shops.types(ctx)
+	items, err := s.Types(ctx)
 	if err != nil {
 		s.respondError(c, "list shop types", err)
 		return
@@ -115,8 +115,8 @@ func (s *Service) listByName(c *gin.Context) {
 }
 
 type shopPage struct {
-	List        []shopRecord `json:"list"`
-	NextAfterID string       `json:"nextAfterId,omitempty"`
+	List        []Record `json:"list"`
+	NextAfterID string   `json:"nextAfterId,omitempty"`
 }
 
 func (s *Service) list(c *gin.Context, typeID uint64, name string, size int) {
@@ -142,7 +142,7 @@ func (s *Service) list(c *gin.Context, typeID uint64, name string, size int) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), requestTimeout)
 	defer cancel()
-	items, err := s.shops.list(ctx, typeID, name, offset, limit, afterID)
+	items, err := s.List(ctx, typeID, name, offset, limit, afterID)
 	if err != nil {
 		s.respondError(c, "list shops", err)
 		return
@@ -159,8 +159,8 @@ func (s *Service) list(c *gin.Context, typeID uint64, name string, size int) {
 	httpx.Respond(c, http.StatusOK, "", result)
 }
 
-func bindShopWrite(c *gin.Context) (shopWriteRequest, bool) {
-	var request shopWriteRequest
+func bindShopWrite(c *gin.Context) (WriteRequest, bool) {
+	var request WriteRequest
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16*1024)
 	if err := c.ShouldBindJSON(&request); err != nil {
 		httpx.Respond(c, http.StatusBadRequest, "invalid shop fields", nil)
@@ -188,21 +188,14 @@ func (s *Service) create(c *gin.Context) {
 		httpx.Respond(c, http.StatusBadRequest, "name, typeId, address, x and y are required", nil)
 		return
 	}
-	item := shopRecord{
-		Name: *request.Name, TypeID: *request.TypeID, Address: *request.Address,
-		X: *request.X, Y: *request.Y, Area: request.Area, AvgPrice: request.AvgPrice, OpenHours: request.OpenHours,
-	}
-	if request.Images != nil {
-		item.Images = *request.Images
-	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), requestTimeout)
 	defer cancel()
-	if err := s.shops.create(ctx, &item); err != nil {
+	id, err := s.Create(ctx, request.Patch)
+	if err != nil {
 		s.respondError(c, "create shop", err)
 		return
 	}
-	s.invalidate(ctx, item.ID)
-	httpx.Respond(c, http.StatusOK, "", item.ID)
+	httpx.Respond(c, http.StatusOK, "", id)
 }
 
 func (s *Service) update(c *gin.Context) {
@@ -210,17 +203,16 @@ func (s *Service) update(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if request.ID == 0 || request.shopPatch == (shopPatch{}) {
+	if request.ID == 0 || request.Patch == (Patch{}) {
 		httpx.Respond(c, http.StatusBadRequest, "shop ID and at least one editable field are required", nil)
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), requestTimeout)
 	defer cancel()
-	if err := s.shops.update(ctx, request.ID, request.shopPatch); err != nil {
+	if err := s.Update(ctx, request.ID, request.Patch); err != nil {
 		s.respondError(c, "update shop", err)
 		return
 	}
-	s.invalidate(ctx, request.ID)
 	httpx.Respond(c, http.StatusOK, "", nil)
 }
 
@@ -228,7 +220,7 @@ func (s *Service) respondError(c *gin.Context, operation string, err error) {
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		httpx.Respond(c, http.StatusNotFound, "shop not found", nil)
-	case errors.Is(err, errUnknownType):
+	case errors.Is(err, ErrUnknownType):
 		httpx.Respond(c, http.StatusBadRequest, err.Error(), nil)
 	default:
 		s.logger.Warn("shop request failed", "operation", operation, "error", err)

@@ -113,7 +113,7 @@ order_test_metrics() {
         date +%s
         cat /proc/diskstats
         rg '^(MemAvailable|MemTotal):' /proc/meminfo
-        ps -o pid,pcpu,rss,comm -p "$(IFS=,; echo "$api_pid,$worker_pid,$mysql_pid,$kafka_pid,$redis_pid${cluster_pids[*]:+,${cluster_pids[*]}}")"
+        ps -o pid,pcpu,rss,comm -p "$(IFS=,; echo "$api_pid,$worker_pid,$mysql_pid,$kafka_pid,$redis_pid${trade_pid:+,$trade_pid}${cluster_pids[*]:+,${cluster_pids[*]}}")"
         printf '%s
 ' "$REDIS_ADDR"
         "$redis_bin/redis-cli" -p "$((port+2))" INFO stats | rg '^(instantaneous_ops_per_sec|rejected_connections|total_commands_processed):' || true

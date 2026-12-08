@@ -35,7 +35,7 @@ func TestVerificationCodeCanOnlyBeConsumedOnce(t *testing.T) {
 	}()
 
 	const code = "012345"
-	issued, err := issueCode.Run(ctx, first, issueKeys, code, codeTTL.Milliseconds(), codeCooldown.Milliseconds()).Int()
+	issued, err := issueCode.Run(ctx, first, issueKeys, code, codeTTL.Milliseconds(), CodeCooldown.Milliseconds()).Int()
 	if err != nil || issued != 1 {
 		t.Fatalf("issue code returned %d, %v", issued, err)
 	}
@@ -65,7 +65,7 @@ func TestVerificationCodeCanOnlyBeConsumedOnce(t *testing.T) {
 	if successes != 1 {
 		t.Fatalf("got %d successful verifications, want 1", successes)
 	}
-	issued, err = issueCode.Run(ctx, second, issueKeys, code, codeTTL.Milliseconds(), codeCooldown.Milliseconds()).Int()
+	issued, err = issueCode.Run(ctx, second, issueKeys, code, codeTTL.Milliseconds(), CodeCooldown.Milliseconds()).Int()
 	if err != nil || issued != 0 {
 		t.Fatalf("issue code during cooldown returned %d, %v", issued, err)
 	}

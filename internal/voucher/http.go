@@ -13,12 +13,19 @@ import (
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/seckill"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/user"
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 	"gorm.io/gorm"
 )
 
 var keyPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
-type writeRequest struct {
+func ValidKey(key string) bool { return key == "" || keyPattern.MatchString(key) }
+
+func ValidRequest(request WriteRequest) bool {
+	return binding.Validator.ValidateStruct(request) == nil && strings.TrimSpace(request.Title) != ""
+}
+
+type WriteRequest struct {
 	ShopID         uint64    `json:"shopId" binding:"required"`
 	Title          string    `json:"title" binding:"required,max=255"`
 	SubTitle       *string   `json:"subTitle" binding:"omitempty,max=255"`
@@ -52,43 +59,27 @@ func (s *Service) requireAdmin(c *gin.Context) {
 
 func (s *Service) createHandler(kind uint8) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var request writeRequest
+		var request WriteRequest
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16*1024)
 		if err := c.ShouldBindJSON(&request); err != nil || strings.TrimSpace(request.Title) == "" {
 			httpx.Respond(c, http.StatusBadRequest, "invalid voucher fields", nil)
 			return
 		}
 		key := c.GetHeader("Idempotency-Key")
-		if key != "" && !keyPattern.MatchString(key) {
+		if !ValidKey(key) {
 			httpx.Respond(c, http.StatusBadRequest, "invalid idempotency key", nil)
 			return
 		}
-		var activity *seckill.Activity
-		if kind == seckillVoucher {
-			config, err := activityFor(request.Stock, request.BeginTime, request.EndTime)
-			if err != nil {
-				httpx.Respond(c, http.StatusBadRequest, err.Error(), nil)
-				return
-			}
-			config.RedisSubShards = request.RedisSubShards
-			activity = &config
-		}
-		item := Voucher{
-			ShopID: request.ShopID, Title: strings.TrimSpace(request.Title), SubTitle: request.SubTitle,
-			Rules: request.Rules, PayValue: request.PayValue, ActualValue: request.ActualValue, Type: kind, Status: activeStatus,
-		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 		defer cancel()
-		id, err := s.create(ctx, item, activity, key)
+		id, err := s.Create(ctx, request, kind == seckillVoucher, key, nil)
 		if err != nil {
-			s.respond(c, "save voucher", err, nil)
-			return
-		}
-		if activity != nil {
-			if err := s.initialize(ctx, id); err != nil {
-				s.respond(c, "initialize voucher stock", err, id)
-				return
+			var data any
+			if id != 0 {
+				data = id
 			}
+			s.respond(c, "create voucher", err, data)
+			return
 		}
 		httpx.Respond(c, http.StatusOK, "", id)
 	}
@@ -102,7 +93,7 @@ func (s *Service) initializeHandler(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
 	defer cancel()
-	if err := s.initialize(ctx, id); err != nil {
+	if err := s.Initialize(ctx, id); err != nil {
 		s.respond(c, "initialize voucher stock", err, id)
 		return
 	}
@@ -117,7 +108,7 @@ func (s *Service) listByShop(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
 	defer cancel()
-	items, err := s.repo.listByShop(ctx, shopID)
+	items, err := s.ListByShop(ctx, shopID)
 	if err != nil {
 		s.respond(c, "list vouchers", err, nil)
 		return
@@ -127,11 +118,11 @@ func (s *Service) listByShop(c *gin.Context) {
 
 func (s *Service) respond(c *gin.Context, operation string, err error, data any) {
 	switch {
-	case errors.Is(err, errInvalidWindow), errors.Is(err, seckill.ErrRedisSubShards):
+	case errors.Is(err, ErrInvalidWindow), errors.Is(err, ErrInvalidActivity), errors.Is(err, seckill.ErrRedisSubShards):
 		httpx.Respond(c, http.StatusBadRequest, err.Error(), data)
-	case errors.Is(err, errUnknownShop), errors.Is(err, gorm.ErrRecordNotFound):
+	case errors.Is(err, ErrUnknownShop), errors.Is(err, gorm.ErrRecordNotFound):
 		httpx.Respond(c, http.StatusNotFound, "shop or voucher activity not found", nil)
-	case errors.Is(err, errKeyConflict), errors.Is(err, seckill.ErrStockWindowStarted):
+	case errors.Is(err, ErrKeyConflict), errors.Is(err, seckill.ErrStockWindowStarted):
 		httpx.Respond(c, http.StatusConflict, err.Error(), data)
 	default:
 		s.logger.Warn("voucher request failed", "operation", operation, "voucher_id", data, "error", err)

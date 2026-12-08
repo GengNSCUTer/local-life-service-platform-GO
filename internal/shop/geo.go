@@ -26,13 +26,13 @@ func (s *Service) nearby(c *gin.Context, typeID uint64, longitude, latitude stri
 	x, xErr := strconv.ParseFloat(longitude, 64)
 	y, yErr := strconv.ParseFloat(latitude, 64)
 	page, pageErr := strconv.Atoi(c.DefaultQuery("current", "1"))
-	if xErr != nil || yErr != nil || !validGeo(x, y) || pageErr != nil || page < 1 || page > 1000 {
+	if xErr != nil || yErr != nil || !ValidGeo(x, y) || pageErr != nil || page < 1 || page > 1000 {
 		httpx.Respond(c, http.StatusBadRequest, "valid x, y and page (1–1000) are required", nil)
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), requestTimeout)
 	defer cancel()
-	items, err := s.findNearby(ctx, typeID, x, y, page)
+	items, err := s.Nearby(ctx, typeID, x, y, page)
 	if err != nil {
 		s.respondError(c, "find nearby shops", err)
 		return
@@ -40,17 +40,17 @@ func (s *Service) nearby(c *gin.Context, typeID uint64, longitude, latitude stri
 	httpx.Respond(c, http.StatusOK, "", items)
 }
 
-func validGeo(x, y float64) bool {
+func ValidGeo(x, y float64) bool {
 	return math.Abs(x) <= 180 && math.Abs(y) <= geoLatitudeLimit
 }
 
-type nearbyShop struct {
-	shopRecord
+type NearbyShop struct {
+	Record
 	Distance float64 `json:"distance"`
 }
 
-func (s *Service) findNearby(ctx context.Context, kind uint64, x, y float64, page int) ([]nearbyShop, error) {
-	items := make([]nearbyShop, 0)
+func (s *Service) Nearby(ctx context.Context, kind uint64, x, y float64, page int) ([]NearbyShop, error) {
+	items := make([]NearbyShop, 0)
 	locations, err := s.nearbyLocations(ctx, kind, x, y, (page-1)*geoPageSize)
 	if err != nil {
 		return nil, err
@@ -66,17 +66,17 @@ func (s *Service) findNearby(ctx context.Context, kind uint64, x, y float64, pag
 		}
 		ids = append(ids, id)
 	}
-	var rows []shopRecord
+	var rows []Record
 	if err := s.shops.db.WithContext(ctx).Table(shopTable).Where("id IN ? AND type_id = ?", ids, kind).Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	byID := make(map[uint64]shopRecord, len(rows))
+	byID := make(map[uint64]Record, len(rows))
 	for _, row := range rows {
 		byID[row.ID] = row
 	}
 	for i, id := range ids {
 		if row, ok := byID[id]; ok {
-			items = append(items, nearbyShop{row, locations[i].Dist})
+			items = append(items, NearbyShop{row, locations[i].Dist})
 		}
 	}
 	return items, nil
@@ -201,7 +201,7 @@ func (s *Service) buildGeoIndex(ctx context.Context, kind uint64, key, ready, le
 	args := make([]any, 0, 3+len(rows)*3)
 	args = append(args, token, ttl.Milliseconds(), (ttl + time.Second).Milliseconds())
 	for _, row := range rows {
-		if validGeo(row.X, row.Y) {
+		if ValidGeo(row.X, row.Y) {
 			args = append(args, row.X, row.Y, strconv.FormatUint(row.ID, 10))
 		}
 	}

@@ -2,29 +2,17 @@ package traffic
 
 import (
 	"context"
-	"crypto/sha256"
-	"fmt"
 	"net"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/httpx"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/traffic/quota"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/user"
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/redis/go-redis/v9"
 )
-
-var takeRequest = redis.NewScript(`
-local current = tonumber(redis.call('GET', KEYS[1])) or 0
-if current >= tonumber(ARGV[1]) then
-    return math.max(1, redis.call('TTL', KEYS[1]))
-end
-if redis.call('INCR', KEYS[1]) == 1 then
-    redis.call('EXPIRE', KEYS[1], ARGV[2])
-end
-return 0`)
 
 type Limiter struct {
 	cache    *redis.Client
@@ -60,23 +48,36 @@ func (l Limiter) middleware(policy string, limit int, identity func(*gin.Context
 			c.Next()
 			return
 		}
-		key := fmt.Sprintf("traffic:limit:%s:%x", policy, sha256.Sum256([]byte(identity(c))))
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 75*time.Millisecond)
-		retry, err := takeRequest.Run(ctx, l.cache, []string{key}, limit, 60).Int()
-		cancel()
+		retry, err := l.take(c.Request.Context(), policy, identity(c), limit)
 		switch {
 		case err != nil:
-			l.outcomes.WithLabelValues(policy, "error").Inc()
 			c.Abort()
 			httpx.Respond(c, http.StatusServiceUnavailable, "request quota temporarily unavailable", nil)
 		case retry > 0:
-			l.outcomes.WithLabelValues(policy, "rejected").Inc()
 			c.Abort()
 			c.Header("Retry-After", strconv.Itoa(retry))
 			httpx.Respond(c, http.StatusTooManyRequests, "request quota exceeded", nil)
 		default:
-			l.outcomes.WithLabelValues(policy, "allowed").Inc()
 			c.Next()
 		}
 	}
+}
+
+func (l Limiter) TakeSeckill(ctx context.Context, id uint64, limit int) (int, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	return l.take(ctx, "seckill_user", strconv.FormatUint(id, 10), limit)
+}
+
+func (l Limiter) take(ctx context.Context, policy, identity string, limit int) (int, error) {
+	retry, err := quota.Take(ctx, l.cache, policy, identity, limit)
+	outcome := "allowed"
+	if err != nil {
+		outcome = "error"
+	} else if retry > 0 {
+		outcome = "rejected"
+	}
+	l.outcomes.WithLabelValues(policy, outcome).Inc()
+	return retry, err
 }

@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"log/slog"
 	"math/big"
+	"regexp"
 	"time"
+
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
 
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
@@ -16,16 +19,18 @@ import (
 
 const (
 	codeTTL      = 2 * time.Minute
-	codeCooldown = 30 * time.Second
+	CodeCooldown = 30 * time.Second
 	codeAttempts = 5
-	sessionTTL   = 30 * time.Minute
-	sessionRenew = 15 * time.Minute
 )
 
 var (
-	errCodeDeliveryDisabled = errors.New("verification code delivery is disabled")
-	errCodeCooldown         = errors.New("wait before requesting another verification code")
-	errInvalidCode          = errors.New("invalid or expired verification code")
+	phonePattern            = regexp.MustCompile(`^1[3-9][0-9]{9}$`)
+	codePattern             = regexp.MustCompile(`^[0-9]{6}$`)
+	ErrInvalidPhone         = errors.New("invalid phone number")
+	ErrInvalidLogin         = errors.New("phone and six-digit code are required")
+	ErrCodeDeliveryDisabled = errors.New("verification code delivery is disabled")
+	ErrCodeCooldown         = errors.New("wait before requesting another verification code")
+	ErrInvalidCode          = errors.New("invalid or expired verification code")
 )
 
 type Service struct {
@@ -41,9 +46,16 @@ func New(db *gorm.DB, cache *redis.Client, logger *slog.Logger, devLogCodes bool
 	return &Service{accounts: repository{db: db}, cache: cache, logger: logger, devLogCodes: devLogCodes}
 }
 
-func (s *Service) sendCode(ctx context.Context, phone string) error {
+func validPhone(phone string) bool { return phonePattern.MatchString(phone) }
+
+func validLogin(phone, code string) bool { return validPhone(phone) && codePattern.MatchString(code) }
+
+func (s *Service) SendCode(ctx context.Context, phone string) error {
+	if !validPhone(phone) {
+		return ErrInvalidPhone
+	}
 	if !s.devLogCodes {
-		return errCodeDeliveryDisabled
+		return ErrCodeDeliveryDisabled
 	}
 	number, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
 	if err != nil {
@@ -52,38 +64,43 @@ func (s *Service) sendCode(ctx context.Context, phone string) error {
 	code := fmt.Sprintf("%06d", number.Int64())
 	key := codeKey(phone)
 	issued, err := issueCode.Run(ctx, s.cache, []string{key, key + ":cooldown"},
-		code, codeTTL.Milliseconds(), codeCooldown.Milliseconds()).Int()
+		code, codeTTL.Milliseconds(), CodeCooldown.Milliseconds()).Int()
 	if err != nil {
 		return fmt.Errorf("store code: %w", err)
 	}
 	if issued == 0 {
-		return errCodeCooldown
+		return ErrCodeCooldown
 	}
 	s.logger.Info("development login code", "phone_suffix", phone[len(phone)-4:], "code", code)
 	return nil
 }
 
-func (s *Service) login(ctx context.Context, phone, code string) (string, error) {
+func (s *Service) Login(ctx context.Context, phone, code string) (string, error) {
+	if !validLogin(phone, code) {
+		return "", ErrInvalidLogin
+	}
 	matched, err := consumeCode.Run(ctx, s.cache, []string{codeKey(phone)}, code, codeAttempts).Int()
 	if err != nil {
 		return "", fmt.Errorf("verify code: %w", err)
 	}
 	if matched == 0 {
-		return "", errInvalidCode
+		return "", ErrInvalidCode
 	}
 	profile, err := s.accounts.findOrCreate(ctx, phone)
 	if err != nil {
 		return "", fmt.Errorf("find or create user: %w", err)
 	}
 	token := rand.Text()
-	key := sessionKey(token)
-	_, err = s.cache.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-		pipe.HSet(ctx, key, "id", profile.ID, "nickName", profile.NickName, "icon", profile.Icon, "renew", "1")
-		pipe.Expire(ctx, key, sessionTTL)
-		return nil
-	})
-	if err != nil {
+	if err := auth.Save(ctx, s.cache, token, profile); err != nil {
 		return "", fmt.Errorf("save session: %w", err)
 	}
 	return token, nil
+}
+
+func (s *Service) Profile(ctx context.Context, id uint64) (auth.Profile, error) {
+	return s.accounts.lookup(ctx, "id = ?", id)
+}
+
+func (s *Service) Logout(ctx context.Context, token string) error {
+	return auth.Delete(ctx, s.cache, token)
 }

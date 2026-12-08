@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 )
@@ -17,18 +18,12 @@ type account struct {
 	NickName string
 }
 
-type profile struct {
-	ID       uint64 `json:"id"`
-	NickName string `json:"nickName"`
-	Icon     string `json:"icon"`
-}
-
 type repository struct {
 	db *gorm.DB
 }
 
-func (r repository) lookup(ctx context.Context, condition string, value any) (profile, error) {
-	var result profile
+func (r repository) lookup(ctx context.Context, condition string, value any) (auth.Profile, error) {
+	var result auth.Profile
 	// Java's original schema permits NULL display fields.
 	err := r.db.WithContext(ctx).Table(userTable).
 		Select("id, COALESCE(nick_name, '') AS nick_name, COALESCE(icon, '') AS icon").
@@ -36,7 +31,7 @@ func (r repository) lookup(ctx context.Context, condition string, value any) (pr
 	return result, err
 }
 
-func (r repository) findOrCreate(ctx context.Context, phone string) (profile, error) {
+func (r repository) findOrCreate(ctx context.Context, phone string) (auth.Profile, error) {
 	result, err := r.lookup(ctx, "phone = ?", phone)
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return result, err
@@ -44,11 +39,11 @@ func (r repository) findOrCreate(ctx context.Context, phone string) (profile, er
 	newAccount := account{Phone: phone, NickName: "user_" + rand.Text()}
 	err = r.db.WithContext(ctx).Table(userTable).Create(&newAccount).Error
 	if err == nil {
-		return profile{ID: newAccount.ID, NickName: newAccount.NickName}, nil
+		return auth.Profile{ID: newAccount.ID, NickName: newAccount.NickName}, nil
 	}
 	var duplicate *mysqldriver.MySQLError
 	if errors.As(err, &duplicate) && duplicate.Number == 1062 {
 		return r.lookup(ctx, "phone = ?", phone)
 	}
-	return profile{}, err
+	return auth.Profile{}, err
 }

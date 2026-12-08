@@ -1,0 +1,16 @@
+Name: user.rpc
+Mode: dev
+ListenOn: 127.0.0.1:18081
+Timeout: 3500
+Health: false
+DevServer:
+  Enabled: false
+CallerToken: "${HMDP_USER_RPC_CALLER_TOKEN}"
+MySQL:
+  Addr: 127.0.0.1:23306
+  User: hmdp
+  Database: hmdp
+  Password: "${MYSQL_PASSWORD}"
+StoreRedis:
+  Addr: 127.0.0.1:26379
+  Password: "${REDIS_PASSWORD}"

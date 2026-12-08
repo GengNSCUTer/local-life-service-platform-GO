@@ -79,47 +79,75 @@ func (s *Service) submit(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
 	defer cancel()
 	userID, _ := user.CurrentID(ctx)
+	result := s.Submit(ctx, voucherID, userID)
+	if result.RetryAfter > 0 {
+		c.Header("Retry-After", strconv.Itoa(result.RetryAfter))
+	}
+	var data any
+	if result.OrderID != "" {
+		data = gin.H{"orderId": result.OrderID}
+	}
+	code, message := result.HTTPStatus()
+	httpx.Respond(c, code, message, data)
+}
+
+// Submission is the result of one attempt to reserve stock in Redis.
+type Submission struct {
+	Outcome    string
+	OrderID    string
+	RetryAfter int
+}
+
+func (r Submission) HTTPStatus() (int, string) {
+	switch r.Outcome {
+	case "accepted":
+		return http.StatusAccepted, ""
+	case "duplicate":
+		return http.StatusConflict, "already submitted"
+	case "missing":
+		return http.StatusNotFound, "activity unavailable"
+	case "closed":
+		return http.StatusConflict, "activity is outside its sale window"
+	case "sold_out":
+		return http.StatusConflict, "sold out"
+	case "overloaded", "pending_overloaded", "pending_age_overloaded", "stock_rebalancing", "stock_fenced":
+		return http.StatusServiceUnavailable, "seckill temporarily overloaded"
+	default:
+		return http.StatusServiceUnavailable, "seckill temporarily unavailable"
+	}
+}
+
+func (s *Service) Submit(ctx context.Context, voucherID, userID uint64) Submission {
 	started := time.Now()
 	result, err := s.reserve(ctx, voucherID, userID)
-	if err != nil {
-		if s.shardRedis != nil && isReservationRoutingError(err) {
-			c.Header("Retry-After", "1")
+	var response Submission
+	if err == nil && len(result) != 2 {
+		err = errors.New("unexpected Lua response length")
+	}
+	if err == nil {
+		response.Outcome = result[0]
+		switch result[0] {
+		case "accepted":
+			trace.SpanFromContext(ctx).AddEvent("http.accepted", trace.WithAttributes(attribute.String("order.id", result[1])))
+			response.OrderID = result[1]
+		case "duplicate":
+			response.OrderID = result[1]
+		case "missing", "closed", "sold_out":
+		case "overloaded", "pending_overloaded", "pending_age_overloaded", "stock_rebalancing", "stock_fenced":
+			response.RetryAfter = 1
+		default:
+			err = fmt.Errorf("unknown Lua result %q", result[0])
 		}
-		s.observe(started, "redis_reserve", "error")
-		s.unavailable(c, "reserve stock", err)
-		return
 	}
-	if len(result) != 2 {
-		s.observe(started, "redis_reserve", "error")
-		s.unavailable(c, "reserve stock", errors.New("unexpected Lua response length"))
-		return
+	if err != nil {
+		response.Outcome = "error"
+		if s.shardRedis != nil && isReservationRoutingError(err) {
+			response.RetryAfter = 1
+		}
+		s.logger.Warn("seckill request failed", "operation", "reserve stock", "error", err)
 	}
-	data := gin.H{"orderId": result[1]}
-	outcome := result[0]
-	switch outcome {
-	case "accepted", "duplicate", "missing", "closed", "sold_out", "overloaded", "pending_overloaded", "pending_age_overloaded", "stock_rebalancing", "stock_fenced":
-	default:
-		outcome = "error"
-	}
-	s.observe(started, "redis_reserve", outcome)
-	switch result[0] {
-	case "accepted":
-		trace.SpanFromContext(ctx).AddEvent("http.accepted", trace.WithAttributes(attribute.String("order.id", result[1])))
-		httpx.Respond(c, http.StatusAccepted, "", data)
-	case "duplicate":
-		httpx.Respond(c, http.StatusConflict, "already submitted", data)
-	case "missing":
-		httpx.Respond(c, http.StatusNotFound, "activity unavailable", nil)
-	case "closed":
-		httpx.Respond(c, http.StatusConflict, "activity is outside its sale window", nil)
-	case "overloaded", "pending_overloaded", "pending_age_overloaded", "stock_rebalancing", "stock_fenced":
-		c.Header("Retry-After", "1")
-		httpx.Respond(c, http.StatusServiceUnavailable, "seckill temporarily overloaded", nil)
-	case "sold_out":
-		httpx.Respond(c, http.StatusConflict, "sold out", nil)
-	default:
-		s.unavailable(c, "reserve stock", fmt.Errorf("unknown Lua result %q", result[0]))
-	}
+	s.observe(started, "redis_reserve", response.Outcome)
+	return response
 }
 
 func (s *Service) reserve(ctx context.Context, voucherID, userID uint64) (_ []string, reserveErr error) {
@@ -209,7 +237,7 @@ func isReservationRoutingError(err error) bool {
 
 func (s *Service) status(c *gin.Context) {
 	id := c.Param("id")
-	if !orderIDPattern.MatchString(id) {
+	if !ValidOrderID(id) {
 		httpx.Respond(c, http.StatusBadRequest, "invalid order ID", nil)
 		return
 	}
@@ -217,9 +245,9 @@ func (s *Service) status(c *gin.Context) {
 	defer cancel()
 	userID, _ := user.CurrentID(ctx)
 
-	order, err := s.findOrder(ctx, id, userID)
+	order, err := s.FindOrder(ctx, id, userID)
 	switch {
-	case errors.Is(err, errOrderNotFound):
+	case errors.Is(err, ErrOrderNotFound):
 		httpx.Respond(c, http.StatusNotFound, "order not found", nil)
 	case err != nil:
 		s.unavailable(c, "look up order", err)
@@ -237,10 +265,7 @@ func (s *Service) listOrders(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
 	defer cancel()
 	userID, _ := user.CurrentID(ctx)
-	const pageSize = 10
-	orders := make([]Order, 0)
-	err = s.db.WithContext(ctx).Table("seckill_orders").Where("user_id = ?", userID).
-		Order("created_at DESC, id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&orders).Error
+	orders, err := s.ListOrders(ctx, userID, page)
 	if err != nil {
 		s.unavailable(c, "list orders", err)
 		return
@@ -248,9 +273,17 @@ func (s *Service) listOrders(c *gin.Context) {
 	httpx.Respond(c, http.StatusOK, "", orders)
 }
 
+func (s *Service) ListOrders(ctx context.Context, userID uint64, page int) ([]Order, error) {
+	const pageSize = 10
+	orders := make([]Order, 0)
+	err := s.db.WithContext(ctx).Table("seckill_orders").Where("user_id = ?", userID).
+		Order("created_at DESC, id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&orders).Error
+	return orders, err
+}
+
 func (s *Service) cancel(c *gin.Context) {
 	id := c.Param("id")
-	if !orderIDPattern.MatchString(id) {
+	if !ValidOrderID(id) {
 		httpx.Respond(c, http.StatusBadRequest, "invalid order ID", nil)
 		return
 	}
@@ -258,45 +291,45 @@ func (s *Service) cancel(c *gin.Context) {
 	ctx, stop := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer stop()
 	userID, _ := user.CurrentID(ctx)
-	existing, err := s.findOrder(ctx, id, userID)
-	if errors.Is(err, errOrderNotFound) {
-		httpx.Respond(c, http.StatusNotFound, "order not found", nil)
-		return
-	}
-	if err != nil {
-		s.unavailable(c, "load order for cancellation", err)
-		return
-	}
-
-	event := existing.event()
-	order, err := s.cancelOrder(ctx, event, reasonUserCancelled)
+	result, err := s.CancelOrder(ctx, id, userID)
 	switch {
-	case errors.Is(err, errOrderNotFound):
+	case errors.Is(err, ErrOrderNotFound):
 		httpx.Respond(c, http.StatusNotFound, "order not found", nil)
-		return
-	case errors.Is(err, errOrderState):
+	case errors.Is(err, ErrOrderState):
 		httpx.Respond(c, http.StatusConflict, "order cannot be cancelled in its current state", nil)
-		return
 	case err != nil:
 		s.unavailable(c, "cancel order", err)
-		return
-	}
-
-	syncCtx, syncStop := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 2*time.Second)
-	_, err = s.syncResolution(syncCtx, event)
-	syncStop()
-	result := cancellationResult{Order: order, CompensationPending: err != nil}
-	if err != nil {
-		s.logger.Warn("cancelled order is waiting for Redis compensation", "order_id", id, "error", err)
+	case result.CompensationPending:
 		httpx.Respond(c, http.StatusAccepted, "", result)
-		return
+	default:
+		httpx.Respond(c, http.StatusOK, "", result)
 	}
-	httpx.Respond(c, http.StatusOK, "", result)
 }
 
-func (s *Service) findOrder(ctx context.Context, id string, userID uint64) (Order, error) {
+func (s *Service) CancelOrder(ctx context.Context, id string, userID uint64) (CancellationResult, error) {
+	existing, err := s.FindOrder(ctx, id, userID)
+	if err != nil {
+		return CancellationResult{}, err
+	}
+	event := existing.event()
+	order, err := s.cancelOrder(ctx, event, reasonUserCancelled)
+	if err != nil {
+		return CancellationResult{}, err
+	}
+	syncCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer stop()
+	_, err = s.syncResolution(syncCtx, event)
+	if err != nil {
+		s.logger.Warn("cancelled order is waiting for Redis compensation", "order_id", id, "error", err)
+	}
+	return CancellationResult{Order: order, CompensationPending: err != nil}, nil
+}
+
+func ValidOrderID(id string) bool { return orderIDPattern.MatchString(id) }
+
+func (s *Service) FindOrder(ctx context.Context, id string, userID uint64) (Order, error) {
 	order, err := loadOrder(ctx, s.db, id)
-	if errors.Is(err, errOrderNotFound) {
+	if errors.Is(err, ErrOrderNotFound) {
 		event, _, reservationErr := s.reservation(ctx, id)
 		switch {
 		case reservationErr == nil:
@@ -309,7 +342,7 @@ func (s *Service) findOrder(ctx context.Context, id string, userID uint64) (Orde
 		}
 	}
 	if err == nil && order.UserID != userID {
-		return Order{}, errOrderNotFound
+		return Order{}, ErrOrderNotFound
 	}
 	return order, err
 }
