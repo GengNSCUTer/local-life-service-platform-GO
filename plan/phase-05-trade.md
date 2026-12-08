@@ -91,4 +91,25 @@ ORDER_TEST_TRADE_RPC=1 ORDER_TEST_CLUSTER=1 ORDER_TEST_REDIS_SUB_SHARDS=8 ORDER_
 | 旧 Gin + 旧 Worker | 2 / 2 ms | 96 s | 125.0 笔/s | 10,682 | 约 90 s |
 | Gateway + Trade RPC + Trade Worker | 3 / 3 ms | 192 s | 78.9 笔/s | 12,066 | 约 160 s |
 
-确认与排空采用 10 秒采样的报告口径。新链路这一轮确认更慢，MySQL 行锁累计等待也从 46.0 秒增加到 87.1 秒。两组各实测一轮，共享主机同时执行过功能联调，具体归因仍需复测。百万提交与 `2,000/s × 30 分钟` 的持续容量验收待完成。
+确认与排空采用 10 秒采样的报告口径。新链路这一轮确认更慢，MySQL 行锁累计等待也从 46.0 秒增加到 87.1 秒。两组各实测一轮，共享主机同时执行过功能联调，具体归因仍需复测。后续持续容量测试使用下面的 NVMe 与分区批量配置。
+
+### 360 万笔持续容量验收
+
+2026 年 12 月 8 日，Gateway、Trade RPC 和 Trade Worker 持续接收 `2,000 笔/s × 30 分钟`。实际发出、受理、MySQL 确认与领取资格均为 **3,600,000**。按订单 ID、券 ID、用户 ID 逐笔对比 HTTP 受理记录及数据库结果，完全一致。无漏发、系统错误、超时、取消、死信和预占异常。100 个活动的 Redis 库存与买家、MySQL 库存桶和领取资格通过对账，24 个订单 Kafka 分区最终无积压。
+
+HTTP P95/P99 为 **4/26 ms**，受理至确认 P99 桶上界 **24 s**。Kafka Lag 峰值为 38,679，Redis Outbox 峰值为 322。第 1,807 秒采样确认排空，约为停发后 **7 s**。第 1,380 秒后与一轮短时社交联调重叠，积压随后增长。历史单体容量结果使用另一组主机和部署条件，确认峰值、尾延迟与原因需以同机串行对照确认。
+
+本轮使用 NVMe 上的工作目录和独立实例，MySQL 每次提交同步 redo/binlog，Redis 每秒同步 AOF。Kafka 订单分区 24 个，每分区配置并行度 4，沿用批量确认和连续提交位点。100 个活动各配 16 个库存桶，使用 Redis Cluster V2 路由。原始摘要、采样进度和审计状态归档于项目相邻 `runtime/microservices-stage05/`。
+
+```bash
+export GOMAXPROCS=12 ORDER_TEST_TRADE_RPC=1 ORDER_TEST_DURABLE=1 ORDER_TEST_CLUSTER=1
+export KAFKA_ORDER_PROCESS_CONCURRENCY=4 KAFKA_ORDER_MYSQL_BATCH=true KAFKA_RELAY_BATCH=16
+export ORDER_TEST_BUCKETS=16 ORDER_TEST_REDO_CAPACITY=536870912 ORDER_TEST_MAX_ORDERS=10000000
+export ORDER_TEST_ACCEPTED_IDS=1 ORDER_TEST_ALLOW_MISSED_PPM=1000
+ORDER_TEST_USERS=36000 ORDER_TEST_ACTIVITIES=100 ORDER_TEST_SCHEDULE=2000@1800 \
+  scripts/stage7-local.sh orders
+```
+
+### Trade Worker 强制退出恢复
+
+另用相同的 Redis Cluster 和批量消费配置复测 30,000 笔突发流量，前 2 秒为 `8,000 笔/s`，后 14 秒为 `1,000 笔/s`。第 2 秒的采样中已确认 10,388 笔、待确认 4,102 笔，随后向 Trade Worker 发送 `SIGKILL` 并立即用原消费组启动新进程。Gateway 全程受理 30,000 笔，全部以原订单 ID 确认。第 42 秒采样时 Redis 和 Kafka 均已排空，逐笔记录、库存、领取资格与 Kafka 位点对账通过。

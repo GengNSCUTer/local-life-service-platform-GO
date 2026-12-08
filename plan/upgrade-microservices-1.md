@@ -20,7 +20,7 @@ tags: [architecture, migration, go-zero, grpc]
 | 改造分支 | `refactor/microservices` |
 | 阶段推送 | 每完成一个阶段，将该阶段的代码、文档和验收记录提交到 `refactor/microservices`，并推送一次到 GitHub。 |
 | 单体对照基线 | `master` 的 `2f50fe126226eb76d51f15878e7bdc3a6257e50f`，已与 GitHub 核对 |
-| 当前执行进度 | 4/10。阶段 05 的接口和 Worker 已实现，持续容量验收待完成。见[单体基线报告](baseline-microservices-1.md)、[接口与依赖清单](phase-01-microservices-inventory.md)、[阶段 02 联调记录](phase-02-go-zero-grpc.md)、[阶段 03 User / Gateway 联调](phase-03-user-gateway.md)、[阶段 04 Shop / etcd 联调](phase-04-shop-etcd.md)和[阶段 05 Trade 联调](phase-05-trade.md) |
+| 当前执行进度 | 5/10。阶段 05 已通过持续容量和强制退出恢复验收。见[单体基线报告](baseline-microservices-1.md)、[接口与依赖清单](phase-01-microservices-inventory.md)、[阶段 02 联调记录](phase-02-go-zero-grpc.md)、[阶段 03 User / Gateway 联调](phase-03-user-gateway.md)、[阶段 04 Shop / etcd 联调](phase-04-shop-etcd.md)和[阶段 05 Trade 联调](phase-05-trade.md) |
 | 工期 | 按下表逐阶段相加为 19–26 个学习与开发日，压测复测和停写演练单独计时 |
 
 ## 1. Requirements & Constraints
@@ -124,7 +124,7 @@ flowchart LR
 | Task | Description | Completed | Date |
 |------|-------------|-----------|------|
 | TASK-010 | 从 `internal/{voucher,seckill}/` 提取交易用例到 `app/trade/rpc/` 的适配层。保持 `/voucher/*`、`/voucher-order/*`、订单 ID、受理 `202` 和背压表现。将查店铺限定为优惠券创建等维护路径，验证同一幂等键重放仍能返回已有结果。 | ✅ | 2026-12-08 |
-| TASK-011 | 在 `app/trade/worker/` 接管秒杀 Relay、Consumer、库存初始化、补偿、移库恢复和监控。保留 Redis Outbox、Lua Key 哈希标签、V2/V3 布局、Kafka 分区内并行与连续 Offset 屏障、MySQL 分桶和批量事务。演练先停旧进程的交易任务，保留原消费组与数据，再启动新 Worker 和切路由。原入口可通过反向操作回滚。按 TEST-004 对账并测同负载的 P99、吞吐和积压。 | 交接与短档已通过，持续容量待复测 | |
+| TASK-011 | 在 `app/trade/worker/` 接管秒杀 Relay、Consumer、库存初始化、补偿、移库恢复和监控。保留 Redis Outbox、Lua Key 哈希标签、V2/V3 布局、Kafka 分区内并行与连续 Offset 屏障、MySQL 分桶和批量事务。演练先停旧进程的交易任务，保留原消费组与数据，再启动新 Worker 和切路由。原入口可通过反向操作回滚。按 TEST-004 对账并测同负载的 P99、吞吐和积压。 | ✅ | 2026-12-08 |
 
 ### Implementation Phase 6
 
