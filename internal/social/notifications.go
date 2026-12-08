@@ -178,7 +178,7 @@ return inserted
 `)
 
 func (s *Service) loadNotifications(ctx context.Context, viewer uint64) ([]blogView, error) {
-	return notificationHead(s.db.WithContext(ctx), viewer)
+	return s.notificationHead(s.db.WithContext(ctx), viewer)
 }
 
 // When this bounded slice of the global timeline fills a page, all older
@@ -199,7 +199,7 @@ func notificationRecentWindow(db *gorm.DB, viewer uint64, cutoff time.Time, wind
 	return head, err
 }
 
-func boundedNotificationHead(db *gorm.DB, viewer uint64, cutoff time.Time) ([]blogView, error) {
+func (s *Service) boundedNotificationHead(db *gorm.DB, viewer uint64, cutoff time.Time) ([]blogView, error) {
 	head, err := notificationRecentWindow(db, viewer, cutoff, 1024)
 	if err != nil {
 		return nil, err
@@ -238,28 +238,28 @@ func boundedNotificationHead(db *gorm.DB, viewer uint64, cutoff time.Time) ([]bl
 		}
 		ids = append(ids, extra...)
 	}
-	return notificationRows(db, viewer, ids)
+	return s.notificationRows(db, viewer, ids)
 }
 
-func notificationRows(db *gorm.DB, viewer uint64, ids []uint64) ([]blogView, error) {
+func (s *Service) notificationRows(db *gorm.DB, viewer uint64, ids []uint64) ([]blogView, error) {
 	items := make([]blogView, 0, notificationLimit)
 	if len(ids) == 0 {
 		return items, nil
 	}
-	query := blogsQuery(db, viewer).Select(blogViewColumns+", b.notification_mode").Where("b.id IN ?", ids)
+	query := s.blogsQuery(db, viewer).Select(s.blogColumns()+", b.notification_mode").Where("b.id IN ?", ids)
 	err := query.Order("b.create_time DESC, b.id DESC").Limit(notificationLimit).Find(&items).Error
 	return items, err
 }
 
-func notificationHead(db *gorm.DB, viewer uint64) ([]blogView, error) {
-	return notificationHeadForAuthors(db, viewer, nil)
+func (s *Service) notificationHead(db *gorm.DB, viewer uint64) ([]blogView, error) {
+	return s.notificationHeadForAuthors(db, viewer, nil)
 }
 
-func notificationHeadForAuthors(db *gorm.DB, viewer uint64, authors []uint64) ([]blogView, error) {
+func (s *Service) notificationHeadForAuthors(db *gorm.DB, viewer uint64, authors []uint64) ([]blogView, error) {
 	items := make([]blogView, 0)
 	head := notificationCandidates(db, viewer, authors, notificationLimit, time.Now().Add(-notificationRetention)).Select("recent.id, recent.create_time")
-	err := blogsQuery(db, viewer).
-		Select(blogViewColumns+", b.notification_mode").Joins("JOIN (?) AS head ON head.id = b.id", head).
+	err := s.blogsQuery(db, viewer).
+		Select(s.blogColumns()+", b.notification_mode").Joins("JOIN (?) AS head ON head.id = b.id", head).
 		Order("head.create_time DESC, head.id DESC").Find(&items).Error
 	return items, err
 }

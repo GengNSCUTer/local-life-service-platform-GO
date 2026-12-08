@@ -26,7 +26,14 @@ func RunTradeWorker(ctx context.Context, cfg config.Config, logger *slog.Logger)
 
 // RunWorker owns the background jobs and serves only health endpoints.
 func RunWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
-	return runWorker(ctx, cfg, logger, "hmdp-worker", !cfg.ExternalTradeWorker, true)
+	if cfg.ExternalTradeWorker && cfg.ExternalSocialWorker {
+		return errors.New("legacy worker has no enabled jobs")
+	}
+	return runWorker(ctx, cfg, logger, "hmdp-worker", !cfg.ExternalTradeWorker, !cfg.ExternalSocialWorker)
+}
+
+func RunSocialWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+	return runWorker(ctx, cfg, logger, "hmdp-social-worker", false, true)
 }
 
 func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger, name string, tradeEnabled, socialEnabled bool) (runErr error) {
@@ -90,11 +97,7 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger, name
 	}
 	var community *social.Service
 	if socialEnabled {
-		community = social.New(deps.mysql, deps.redis, logger)
-		community.ConfigureNotificationCache(deps.notificationRedis)
-		community.ConfigureCapacity(cfg.SocialCounterBuckets, cfg.SocialDetailCache, cfg.SocialBoundedFeed, cfg.SocialWriteLimit, cfg.SocialFanoutWorkers)
-		community.ConfigureFanoutBalance(cfg.SocialBalanceFanout)
-		community.ConfigureOutboxBatch(cfg.SocialOutboxBatch)
+		community = deps.socialService(cfg, logger)
 		community.RegisterMetrics(registry, true)
 	}
 	workerCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))

@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/httpx"
-	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -50,10 +48,7 @@ func (s *Service) generateRank(ctx context.Context, version int64) error {
 	return s.cache.SetNX(ctx, key, payload, time.Minute).Err()
 }
 
-func (s *Service) snapshotHot(c *gin.Context) {
-	ctx, cancel, viewer := requestContext(c)
-	defer cancel()
-	value := c.DefaultQuery("cursor", "0")
+func (s *Service) snapshotHot(ctx context.Context, viewer uint64, value string) (hotPage, error) {
 	latest := time.Now().Unix() / int64(rankInterval/time.Second)
 	version, offset := latest, 0
 	if value != "0" {
@@ -62,8 +57,7 @@ func (s *Service) snapshotHot(c *gin.Context) {
 		version, versionErr = strconv.ParseInt(prefix, 10, 64)
 		offset, pageErr = strconv.Atoi(page)
 		if !ok || versionErr != nil || pageErr != nil || offset <= 0 || offset >= 1000 || offset%pageSize != 0 || version <= 0 || version > latest {
-			httpx.Respond(c, http.StatusBadRequest, "invalid rank cursor", nil)
-			return
+			return hotPage{}, RequestError{http.StatusBadRequest, "invalid rank cursor"}
 		}
 	}
 	operation, stop := context.WithTimeout(ctx, 150*time.Millisecond)
@@ -78,13 +72,11 @@ func (s *Service) snapshotHot(c *gin.Context) {
 		version--
 	}
 	if errors.Is(err, redis.Nil) && value != "0" {
-		httpx.Respond(c, http.StatusGone, "rank snapshot expired; refresh the first page", nil)
-		return
+		return hotPage{}, RequestError{http.StatusGone, "rank snapshot expired; refresh the first page"}
 	}
 	var ids []uint64
 	if err != nil || json.Unmarshal(payload, &ids) != nil {
-		httpx.Respond(c, http.StatusServiceUnavailable, "rank snapshot temporarily unavailable", nil)
-		return
+		return hotPage{}, RequestError{http.StatusServiceUnavailable, "rank snapshot temporarily unavailable"}
 	}
 	stop()
 	result := hotPage{List: make([]blogView, 0, pageSize)}
@@ -92,8 +84,7 @@ func (s *Service) snapshotHot(c *gin.Context) {
 		end := min(offset+pageSize, len(ids))
 		var rows []blogView
 		if err := s.blogs(ctx, viewer).Where("b.id IN ?", ids[offset:end]).Find(&rows).Error; err != nil {
-			s.respond(c, nil, err)
-			return
+			return hotPage{}, err
 		}
 		byID := make(map[uint64]blogView, len(rows))
 		for _, row := range rows {
@@ -108,5 +99,5 @@ func (s *Service) snapshotHot(c *gin.Context) {
 			result.NextCursor = strconv.FormatInt(version, 10) + ":" + strconv.Itoa(end)
 		}
 	}
-	s.respond(c, result, nil)
+	return result, s.hydrate(ctx, result.List)
 }

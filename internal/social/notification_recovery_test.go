@@ -165,7 +165,7 @@ func TestNotificationRecovery(t *testing.T) {
 	if proof.Clock == nil {
 		t.Fatal("feed proof has no publication clock")
 	}
-	input := blogInput{ShopID: 71, Title: "new post", Content: "outbox pending"}
+	input := BlogInput{ShopID: 71, Title: "new post", Content: "outbox pending"}
 	// An unfollowed author in the same shard should keep the proof valid.
 	if _, err := s.publish(ctx, ordinary+publicationShards, input); err != nil {
 		t.Fatal(err)

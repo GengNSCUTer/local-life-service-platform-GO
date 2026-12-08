@@ -1,0 +1,18 @@
+Name: social.rpc
+Mode: dev
+ListenOn: 127.0.0.1:18086
+Timeout: 3500
+Health: false
+DevServer:
+  Enabled: false
+CallerToken: "${HMDP_USER_RPC_CALLER_TOKEN}"
+UserRPC:
+  Endpoints: [127.0.0.1:18081]
+  NonBlock: true
+  Timeout: 600
+ShopRPC:
+  Etcd:
+    Hosts: [127.0.0.1:2379]
+    Key: hmdp.shop.rpc
+  NonBlock: true
+  Timeout: 1000

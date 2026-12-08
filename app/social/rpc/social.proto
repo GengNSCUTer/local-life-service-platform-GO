@@ -1,0 +1,42 @@
+syntax = "proto3";
+
+package hmdp.social.v1;
+option go_package = "./socialpb";
+
+service Social {
+  rpc Publish(BlogInput) returns (Payload);
+  rpc Detail(ID) returns (Payload);
+  rpc List(BlogList) returns (Payload);
+  rpc Hot(HotRequest) returns (Payload);
+  rpc Feed(FeedRequest) returns (Payload);
+  rpc Notifications(Empty) returns (Payload);
+  rpc Like(LikeRequest) returns (Payload);
+  rpc RecentLikes(ID) returns (Payload);
+  rpc Follow(FollowRequest) returns (Payload);
+  rpc IsFollowing(ID) returns (Payload);
+  rpc CommonFollows(CommonRequest) returns (Payload);
+  rpc CreateComment(CommentInput) returns (Payload);
+  rpc ListComments(CommentPage) returns (Payload);
+  rpc DeleteComment(CommentID) returns (Payload);
+}
+
+message Empty {}
+message ID { uint64 id = 1; }
+// Encodes the existing data field without converting uint64 IDs through a JSON double.
+message Payload { bytes json_data = 1; }
+message BlogInput {
+  uint64 shop_id = 1;
+  string title = 2;
+  string content = 3;
+  string images = 4;
+}
+message BlogList { uint64 user_id = 1; uint32 page = 2; bool mine = 3; }
+message HotRequest { optional string current = 1; optional string cursor = 2; bool snapshot = 3; }
+message FeedRequest { uint64 before = 1; }
+message LikeRequest { uint64 blog_id = 1; bool liked = 2; }
+message FollowRequest { uint64 user_id = 1; bool followed = 2; }
+message CommonRequest { uint64 other_id = 1; optional uint32 limit = 2; uint64 after_id = 3; }
+message CommentInput { uint64 blog_id = 1; optional uint64 parent_id = 2; string content = 3; string idempotency_key = 4; }
+message CommentPage { uint64 blog_id = 1; uint64 after_id = 2; uint64 parent_id = 3; }
+message CommentID { uint64 blog_id = 1; uint64 comment_id = 2; }
+message Failure { uint32 retry_after = 1; uint32 http_status = 2; }

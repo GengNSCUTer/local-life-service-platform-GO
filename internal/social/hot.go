@@ -1,6 +1,7 @@
 package social
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,32 +16,56 @@ type hotPage struct {
 }
 
 func (s *Service) hot(c *gin.Context) {
-	if c.Query("snapshot") == "true" {
-		if _, hasCurrent := c.GetQuery("current"); hasCurrent {
-			httpx.Respond(c, http.StatusBadRequest, "use snapshot cursor or current", nil)
-			return
-		}
-		s.snapshotHot(c)
-		return
+	current, hasCurrent := c.GetQuery("current")
+	cursor, hasCursor := c.GetQuery("cursor")
+	options := HotOptions{Snapshot: c.Query("snapshot") == "true"}
+	if hasCurrent {
+		options.Current = &current
+	}
+	if hasCursor {
+		options.Cursor = &cursor
 	}
 	ctx, cancel, viewer := requestContext(c)
 	defer cancel()
-	cursor, cursorMode := c.GetQuery("cursor")
+	data, err := s.Hot(ctx, viewer, options)
+	if issue, ok := err.(RequestError); ok {
+		httpx.Respond(c, issue.Status, issue.Error(), nil)
+		return
+	}
+	s.respond(c, data, err)
+}
+
+type HotOptions struct {
+	Current, Cursor *string
+	Snapshot        bool
+}
+
+func (s *Service) Hot(ctx context.Context, viewer uint64, options HotOptions) (any, error) {
+	if options.Snapshot {
+		if options.Current != nil {
+			return nil, RequestError{http.StatusBadRequest, "use snapshot cursor or current"}
+		}
+		value := "0"
+		if options.Cursor != nil {
+			value = *options.Cursor
+		}
+		return s.snapshotHot(ctx, viewer, value)
+	}
+	cursorMode := options.Cursor != nil
 	// Scan just the ordered covering index and fetch full records for the selected page.
 	page := s.db.WithContext(ctx).Table("tb_blog FORCE INDEX (idx_blog_hot)").
 		Select("id, liked").Order("liked DESC, id DESC")
 	if cursorMode {
-		if _, hasCurrent := c.GetQuery("current"); hasCurrent {
-			httpx.Respond(c, http.StatusBadRequest, "use cursor or current", nil)
-			return
+		if options.Current != nil {
+			return nil, RequestError{http.StatusBadRequest, "use cursor or current"}
 		}
+		cursor := *options.Cursor
 		if cursor != "0" {
 			score, row, found := strings.Cut(cursor, ":")
 			liked, scoreErr := strconv.ParseUint(score, 10, 32)
 			id, idErr := strconv.ParseUint(row, 10, 64)
 			if !found || (scoreErr != nil && score != "null") || idErr != nil || id == 0 {
-				httpx.Respond(c, http.StatusBadRequest, "invalid hot blog cursor", nil)
-				return
+				return nil, RequestError{http.StatusBadRequest, "invalid hot blog cursor"}
 			}
 			// The Java schema allowed NULL likes and ordered them after zero.
 			if score == "null" {
@@ -51,20 +76,25 @@ func (s *Service) hot(c *gin.Context) {
 		}
 		page = page.Limit(pageSize + 1)
 	} else {
-		current, err := strconv.Atoi(c.DefaultQuery("current", "1"))
-		if err != nil || current < 1 || current > 10000 {
-			httpx.Respond(c, http.StatusBadRequest, "page must be between 1 and 10000", nil)
-			return
+		current := 1
+		if options.Current != nil {
+			var valid bool
+			current, valid = validPage(*options.Current)
+			if !valid {
+				return nil, RequestError{http.StatusBadRequest, "page must be between 1 and 10000"}
+			}
 		}
 		page = page.Offset((current - 1) * pageSize).Limit(pageSize)
 	}
 	items := make([]blogView, 0)
-	err := s.blogs(ctx, viewer).Select(blogViewColumns+", ranked.liked AS rank_liked").
+	err := s.blogs(ctx, viewer).Select(s.blogColumns()+", ranked.liked AS rank_liked").
 		Joins("JOIN (?) ranked ON ranked.id = b.id", page).
 		Order("ranked.liked DESC, ranked.id DESC").Find(&items).Error
+	if err != nil {
+		return nil, err
+	}
 	if !cursorMode {
-		s.respond(c, items, err)
-		return
+		return items, s.hydrate(ctx, items)
 	}
 	result := hotPage{List: items}
 	if len(items) > pageSize {
@@ -76,5 +106,5 @@ func (s *Service) hot(c *gin.Context) {
 		}
 		result.NextCursor = score + ":" + strconv.FormatUint(last.ID, 10)
 	}
-	s.respond(c, result, err)
+	return result, s.hydrate(ctx, result.List)
 }

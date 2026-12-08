@@ -20,7 +20,7 @@ tags: [architecture, migration, go-zero, grpc]
 | 改造分支 | `refactor/microservices` |
 | 阶段推送 | 每完成一个阶段，将该阶段的代码、文档和验收记录提交到 `refactor/microservices`，并推送一次到 GitHub。 |
 | 单体对照基线 | `master` 的 `2f50fe126226eb76d51f15878e7bdc3a6257e50f`，已与 GitHub 核对 |
-| 当前执行进度 | 5/10。阶段 05 已通过持续容量和强制退出恢复验收。见[单体基线报告](baseline-microservices-1.md)、[接口与依赖清单](phase-01-microservices-inventory.md)、[阶段 02 联调记录](phase-02-go-zero-grpc.md)、[阶段 03 User / Gateway 联调](phase-03-user-gateway.md)、[阶段 04 Shop / etcd 联调](phase-04-shop-etcd.md)和[阶段 05 Trade 联调](phase-05-trade.md) |
+| 当前执行进度 | 6/10。阶段 06 已通过预热混压、百万粉丝推拉和强制退出恢复验收。见[单体基线报告](baseline-microservices-1.md)、[接口与依赖清单](phase-01-microservices-inventory.md)、[阶段 02 联调记录](phase-02-go-zero-grpc.md)、[阶段 03 User / Gateway 联调](phase-03-user-gateway.md)、[阶段 04 Shop / etcd 联调](phase-04-shop-etcd.md)、[阶段 05 Trade 联调](phase-05-trade.md)和[阶段 06 Social 联调](phase-06-social.md) |
 | 工期 | 按下表逐阶段相加为 19–26 个学习与开发日，压测复测和停写演练单独计时 |
 
 ## 1. Requirements & Constraints
@@ -132,9 +132,9 @@ flowchart LR
 
 | Task | Description | Completed | Date |
 |------|-------------|-----------|------|
-| TASK-012 | 在 `app/social/rpc/` 承接博客、点赞、评论、关注、Feed 与通知。给 `app/user/rpc/user.proto` 增加 `Exists`、`BatchGetPublicProfiles`，按基线清单保留 `LEFT JOIN` 与 `INNER JOIN` 的不同结果，SQL 事务结束后批量补齐公开资料；共同关注及点赞最近五人先过滤缺失资料，再完成分页或截断。复测详情 L1/L2、Feed/通知的下游 RPC 次数和开销。 | | |
-| TASK-013 | `app/social/worker/` 接管 MySQL Outbox Relay、Kafka 消费、Fanout 任务、计数收敛、热榜刷新和清理。沿用租约、幂等和 Kafka 位点；核对推送与拉取、共享 Inbox/Proof、32 分片发布版本。迁移 Inbox 预热命令并通过 TEST-005 的正常、冷缓存和强制退出对照。 | | |
-| TASK-014 | 在 Gateway 接管 `/media/images`，迁移 multipart 验证、MinIO 和上传限并发。确认所有业务路由已迁移后，在 Compose 发布配置移除旧入口代理，保留旧模式供基线和迁移回滚。 | | |
+| TASK-012 | 在 `app/social/rpc/` 承接博客、点赞、评论、关注、Feed 与通知。给 `app/user/rpc/user.proto` 增加 `Exists`、`BatchGetPublicProfiles`，按基线清单保留 `LEFT JOIN` 与 `INNER JOIN` 的不同结果，SQL 事务结束后批量补齐公开资料；共同关注及点赞最近五人先过滤缺失资料，再完成分页或截断。复测详情 L1/L2、Feed/通知的下游 RPC 次数和开销。 | ✅ | 2026-12-08 |
+| TASK-013 | `app/social/worker/` 接管 MySQL Outbox Relay、Kafka 消费、Fanout 任务、计数收敛、热榜刷新和清理。沿用租约、幂等和 Kafka 位点；核对推送与拉取、共享 Inbox/Proof、32 分片发布版本。迁移 Inbox 预热命令并通过 TEST-005 的正常、冷缓存和强制退出对照。 | ✅ | 2026-12-08 |
+| TASK-014 | 在 Gateway 接管 `/media/images`，迁移 multipart 验证、MinIO 和上传限并发。确认所有业务路由已迁移后，在 Compose 发布配置移除旧入口代理，保留旧模式供基线和迁移回滚。 | ✅ | 2026-12-08 |
 
 ### Implementation Phase 7
 

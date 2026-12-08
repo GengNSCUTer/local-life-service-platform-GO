@@ -389,6 +389,138 @@ func (x *SignCountResponse) GetCount() uint32 {
 	return 0
 }
 
+type ExistsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Exists        bool                   `protobuf:"varint,1,opt,name=exists,proto3" json:"exists,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExistsResponse) Reset() {
+	*x = ExistsResponse{}
+	mi := &file_app_user_rpc_user_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExistsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExistsResponse) ProtoMessage() {}
+
+func (x *ExistsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_app_user_rpc_user_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExistsResponse.ProtoReflect.Descriptor instead.
+func (*ExistsResponse) Descriptor() ([]byte, []int) {
+	return file_app_user_rpc_user_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *ExistsResponse) GetExists() bool {
+	if x != nil {
+		return x.Exists
+	}
+	return false
+}
+
+type BatchProfilesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ids           []uint64               `protobuf:"varint,1,rep,packed,name=ids,proto3" json:"ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BatchProfilesRequest) Reset() {
+	*x = BatchProfilesRequest{}
+	mi := &file_app_user_rpc_user_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BatchProfilesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BatchProfilesRequest) ProtoMessage() {}
+
+func (x *BatchProfilesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_user_rpc_user_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BatchProfilesRequest.ProtoReflect.Descriptor instead.
+func (*BatchProfilesRequest) Descriptor() ([]byte, []int) {
+	return file_app_user_rpc_user_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *BatchProfilesRequest) GetIds() []uint64 {
+	if x != nil {
+		return x.Ids
+	}
+	return nil
+}
+
+type BatchProfilesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Profiles      []*Profile             `protobuf:"bytes,1,rep,name=profiles,proto3" json:"profiles,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BatchProfilesResponse) Reset() {
+	*x = BatchProfilesResponse{}
+	mi := &file_app_user_rpc_user_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BatchProfilesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BatchProfilesResponse) ProtoMessage() {}
+
+func (x *BatchProfilesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_app_user_rpc_user_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BatchProfilesResponse.ProtoReflect.Descriptor instead.
+func (*BatchProfilesResponse) Descriptor() ([]byte, []int) {
+	return file_app_user_rpc_user_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *BatchProfilesResponse) GetProfiles() []*Profile {
+	if x != nil {
+		return x.Profiles
+	}
+	return nil
+}
+
 var File_app_user_rpc_user_proto protoreflect.FileDescriptor
 
 const file_app_user_rpc_user_proto_rawDesc = "" +
@@ -411,12 +543,20 @@ const file_app_user_rpc_user_proto_rawDesc = "" +
 	"\rLogoutRequest\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\")\n" +
 	"\x11SignCountResponse\x12\x14\n" +
-	"\x05count\x18\x01 \x01(\rR\x05count2\xff\x02\n" +
+	"\x05count\x18\x01 \x01(\rR\x05count\"(\n" +
+	"\x0eExistsResponse\x12\x16\n" +
+	"\x06exists\x18\x01 \x01(\bR\x06exists\"(\n" +
+	"\x14BatchProfilesRequest\x12\x10\n" +
+	"\x03ids\x18\x01 \x03(\x04R\x03ids\"J\n" +
+	"\x15BatchProfilesResponse\x121\n" +
+	"\bprofiles\x18\x01 \x03(\v2\x15.hmdp.user.v1.ProfileR\bprofiles2\xab\x04\n" +
 	"\x04User\x12>\n" +
 	"\bSendCode\x12\x1d.hmdp.user.v1.SendCodeRequest\x1a\x13.hmdp.user.v1.Empty\x12@\n" +
 	"\x05Login\x12\x1a.hmdp.user.v1.LoginRequest\x1a\x1b.hmdp.user.v1.LoginResponse\x12D\n" +
 	"\n" +
-	"GetProfile\x12\x1f.hmdp.user.v1.GetProfileRequest\x1a\x15.hmdp.user.v1.Profile\x12:\n" +
+	"GetProfile\x12\x1f.hmdp.user.v1.GetProfileRequest\x1a\x15.hmdp.user.v1.Profile\x12G\n" +
+	"\x06Exists\x12\x1f.hmdp.user.v1.GetProfileRequest\x1a\x1c.hmdp.user.v1.ExistsResponse\x12a\n" +
+	"\x16BatchGetPublicProfiles\x12\".hmdp.user.v1.BatchProfilesRequest\x1a#.hmdp.user.v1.BatchProfilesResponse\x12:\n" +
 	"\x06Logout\x12\x1b.hmdp.user.v1.LogoutRequest\x1a\x13.hmdp.user.v1.Empty\x120\n" +
 	"\x04Sign\x12\x13.hmdp.user.v1.Empty\x1a\x13.hmdp.user.v1.Empty\x12A\n" +
 	"\tSignCount\x12\x13.hmdp.user.v1.Empty\x1a\x1f.hmdp.user.v1.SignCountResponseB\n" +
@@ -434,35 +574,43 @@ func file_app_user_rpc_user_proto_rawDescGZIP() []byte {
 	return file_app_user_rpc_user_proto_rawDescData
 }
 
-var file_app_user_rpc_user_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_app_user_rpc_user_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_app_user_rpc_user_proto_goTypes = []any{
-	(*Empty)(nil),             // 0: hmdp.user.v1.Empty
-	(*SendCodeRequest)(nil),   // 1: hmdp.user.v1.SendCodeRequest
-	(*LoginRequest)(nil),      // 2: hmdp.user.v1.LoginRequest
-	(*LoginResponse)(nil),     // 3: hmdp.user.v1.LoginResponse
-	(*GetProfileRequest)(nil), // 4: hmdp.user.v1.GetProfileRequest
-	(*Profile)(nil),           // 5: hmdp.user.v1.Profile
-	(*LogoutRequest)(nil),     // 6: hmdp.user.v1.LogoutRequest
-	(*SignCountResponse)(nil), // 7: hmdp.user.v1.SignCountResponse
+	(*Empty)(nil),                 // 0: hmdp.user.v1.Empty
+	(*SendCodeRequest)(nil),       // 1: hmdp.user.v1.SendCodeRequest
+	(*LoginRequest)(nil),          // 2: hmdp.user.v1.LoginRequest
+	(*LoginResponse)(nil),         // 3: hmdp.user.v1.LoginResponse
+	(*GetProfileRequest)(nil),     // 4: hmdp.user.v1.GetProfileRequest
+	(*Profile)(nil),               // 5: hmdp.user.v1.Profile
+	(*LogoutRequest)(nil),         // 6: hmdp.user.v1.LogoutRequest
+	(*SignCountResponse)(nil),     // 7: hmdp.user.v1.SignCountResponse
+	(*ExistsResponse)(nil),        // 8: hmdp.user.v1.ExistsResponse
+	(*BatchProfilesRequest)(nil),  // 9: hmdp.user.v1.BatchProfilesRequest
+	(*BatchProfilesResponse)(nil), // 10: hmdp.user.v1.BatchProfilesResponse
 }
 var file_app_user_rpc_user_proto_depIdxs = []int32{
-	1, // 0: hmdp.user.v1.User.SendCode:input_type -> hmdp.user.v1.SendCodeRequest
-	2, // 1: hmdp.user.v1.User.Login:input_type -> hmdp.user.v1.LoginRequest
-	4, // 2: hmdp.user.v1.User.GetProfile:input_type -> hmdp.user.v1.GetProfileRequest
-	6, // 3: hmdp.user.v1.User.Logout:input_type -> hmdp.user.v1.LogoutRequest
-	0, // 4: hmdp.user.v1.User.Sign:input_type -> hmdp.user.v1.Empty
-	0, // 5: hmdp.user.v1.User.SignCount:input_type -> hmdp.user.v1.Empty
-	0, // 6: hmdp.user.v1.User.SendCode:output_type -> hmdp.user.v1.Empty
-	3, // 7: hmdp.user.v1.User.Login:output_type -> hmdp.user.v1.LoginResponse
-	5, // 8: hmdp.user.v1.User.GetProfile:output_type -> hmdp.user.v1.Profile
-	0, // 9: hmdp.user.v1.User.Logout:output_type -> hmdp.user.v1.Empty
-	0, // 10: hmdp.user.v1.User.Sign:output_type -> hmdp.user.v1.Empty
-	7, // 11: hmdp.user.v1.User.SignCount:output_type -> hmdp.user.v1.SignCountResponse
-	6, // [6:12] is the sub-list for method output_type
-	0, // [0:6] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	5,  // 0: hmdp.user.v1.BatchProfilesResponse.profiles:type_name -> hmdp.user.v1.Profile
+	1,  // 1: hmdp.user.v1.User.SendCode:input_type -> hmdp.user.v1.SendCodeRequest
+	2,  // 2: hmdp.user.v1.User.Login:input_type -> hmdp.user.v1.LoginRequest
+	4,  // 3: hmdp.user.v1.User.GetProfile:input_type -> hmdp.user.v1.GetProfileRequest
+	4,  // 4: hmdp.user.v1.User.Exists:input_type -> hmdp.user.v1.GetProfileRequest
+	9,  // 5: hmdp.user.v1.User.BatchGetPublicProfiles:input_type -> hmdp.user.v1.BatchProfilesRequest
+	6,  // 6: hmdp.user.v1.User.Logout:input_type -> hmdp.user.v1.LogoutRequest
+	0,  // 7: hmdp.user.v1.User.Sign:input_type -> hmdp.user.v1.Empty
+	0,  // 8: hmdp.user.v1.User.SignCount:input_type -> hmdp.user.v1.Empty
+	0,  // 9: hmdp.user.v1.User.SendCode:output_type -> hmdp.user.v1.Empty
+	3,  // 10: hmdp.user.v1.User.Login:output_type -> hmdp.user.v1.LoginResponse
+	5,  // 11: hmdp.user.v1.User.GetProfile:output_type -> hmdp.user.v1.Profile
+	8,  // 12: hmdp.user.v1.User.Exists:output_type -> hmdp.user.v1.ExistsResponse
+	10, // 13: hmdp.user.v1.User.BatchGetPublicProfiles:output_type -> hmdp.user.v1.BatchProfilesResponse
+	0,  // 14: hmdp.user.v1.User.Logout:output_type -> hmdp.user.v1.Empty
+	0,  // 15: hmdp.user.v1.User.Sign:output_type -> hmdp.user.v1.Empty
+	7,  // 16: hmdp.user.v1.User.SignCount:output_type -> hmdp.user.v1.SignCountResponse
+	9,  // [9:17] is the sub-list for method output_type
+	1,  // [1:9] is the sub-list for method input_type
+	1,  // [1:1] is the sub-list for extension type_name
+	1,  // [1:1] is the sub-list for extension extendee
+	0,  // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_app_user_rpc_user_proto_init() }
@@ -476,7 +624,7 @@ func file_app_user_rpc_user_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_app_user_rpc_user_proto_rawDesc), len(file_app_user_rpc_user_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

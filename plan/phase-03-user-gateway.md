@@ -29,7 +29,7 @@ flowchart LR
 export HMDP_USER_RPC_CALLER_TOKEN="$(openssl rand -hex 32)"
 export HMDP_GATEWAY_REDIS_PASSWORD="$(openssl rand -hex 24)"
 REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli -p 26379 ACL SETUSER hmdp-gateway reset on \
-  ">$HMDP_GATEWAY_REDIS_PASSWORD" '+hello' '+client|setinfo' \
+  ">$HMDP_GATEWAY_REDIS_PASSWORD" '+hello' '+client|setinfo' '+ping' \
   '(~login:token:* +eval +evalsha +hget +hmget +pttl +pexpire)' \
   '(~traffic:limit:auth_code_ip:* +eval +evalsha +get +incr +ttl +expire)'
 ```

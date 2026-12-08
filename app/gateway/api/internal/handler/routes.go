@@ -138,4 +138,100 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 		},
 		rest.WithTimeout(11000*time.Millisecond),
 	)
+
+	server.AddRoutes(
+		[]rest.Route{
+			{
+				Method:  http.MethodPost,
+				Path:    "/blog",
+				Handler: PublishBlogHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/blog/:id",
+				Handler: BlogDetailHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/blog/:id/comments",
+				Handler: CreateCommentHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/blog/:id/comments",
+				Handler: ListCommentsHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodDelete,
+				Path:    "/blog/:id/comments/:commentId",
+				Handler: DeleteCommentHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/blog/hot",
+				Handler: BlogHotHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPut,
+				Path:    "/blog/like/:id",
+				Handler: LikeBlogHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodDelete,
+				Path:    "/blog/like/:id",
+				Handler: UnlikeBlogHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/blog/likes/:id",
+				Handler: BlogLikesHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/blog/notifications",
+				Handler: NotificationsHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/blog/of/follow",
+				Handler: FeedHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/blog/of/me",
+				Handler: MyBlogsHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/blog/of/user",
+				Handler: BlogsByUserHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPut,
+				Path:    "/follow/:id/:state",
+				Handler: FollowUserHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/follow/common/:id",
+				Handler: CommonFollowsHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/follow/or/not/:id",
+				Handler: IsFollowingHandler(serverCtx),
+			},
+		},
+	)
+
+	server.AddRoutes(
+		[]rest.Route{
+			{
+				Method:  http.MethodPost,
+				Path:    "/media/images",
+				Handler: UploadImageHandler(serverCtx),
+			},
+		},
+		rest.WithMaxBytes(5308416),
+	)
 }

@@ -19,12 +19,14 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	User_SendCode_FullMethodName   = "/hmdp.user.v1.User/SendCode"
-	User_Login_FullMethodName      = "/hmdp.user.v1.User/Login"
-	User_GetProfile_FullMethodName = "/hmdp.user.v1.User/GetProfile"
-	User_Logout_FullMethodName     = "/hmdp.user.v1.User/Logout"
-	User_Sign_FullMethodName       = "/hmdp.user.v1.User/Sign"
-	User_SignCount_FullMethodName  = "/hmdp.user.v1.User/SignCount"
+	User_SendCode_FullMethodName               = "/hmdp.user.v1.User/SendCode"
+	User_Login_FullMethodName                  = "/hmdp.user.v1.User/Login"
+	User_GetProfile_FullMethodName             = "/hmdp.user.v1.User/GetProfile"
+	User_Exists_FullMethodName                 = "/hmdp.user.v1.User/Exists"
+	User_BatchGetPublicProfiles_FullMethodName = "/hmdp.user.v1.User/BatchGetPublicProfiles"
+	User_Logout_FullMethodName                 = "/hmdp.user.v1.User/Logout"
+	User_Sign_FullMethodName                   = "/hmdp.user.v1.User/Sign"
+	User_SignCount_FullMethodName              = "/hmdp.user.v1.User/SignCount"
 )
 
 // UserClient is the client API for User service.
@@ -34,6 +36,8 @@ type UserClient interface {
 	SendCode(ctx context.Context, in *SendCodeRequest, opts ...grpc.CallOption) (*Empty, error)
 	Login(ctx context.Context, in *LoginRequest, opts ...grpc.CallOption) (*LoginResponse, error)
 	GetProfile(ctx context.Context, in *GetProfileRequest, opts ...grpc.CallOption) (*Profile, error)
+	Exists(ctx context.Context, in *GetProfileRequest, opts ...grpc.CallOption) (*ExistsResponse, error)
+	BatchGetPublicProfiles(ctx context.Context, in *BatchProfilesRequest, opts ...grpc.CallOption) (*BatchProfilesResponse, error)
 	Logout(ctx context.Context, in *LogoutRequest, opts ...grpc.CallOption) (*Empty, error)
 	Sign(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*Empty, error)
 	SignCount(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*SignCountResponse, error)
@@ -77,6 +81,26 @@ func (c *userClient) GetProfile(ctx context.Context, in *GetProfileRequest, opts
 	return out, nil
 }
 
+func (c *userClient) Exists(ctx context.Context, in *GetProfileRequest, opts ...grpc.CallOption) (*ExistsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExistsResponse)
+	err := c.cc.Invoke(ctx, User_Exists_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *userClient) BatchGetPublicProfiles(ctx context.Context, in *BatchProfilesRequest, opts ...grpc.CallOption) (*BatchProfilesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BatchProfilesResponse)
+	err := c.cc.Invoke(ctx, User_BatchGetPublicProfiles_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *userClient) Logout(ctx context.Context, in *LogoutRequest, opts ...grpc.CallOption) (*Empty, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Empty)
@@ -114,6 +138,8 @@ type UserServer interface {
 	SendCode(context.Context, *SendCodeRequest) (*Empty, error)
 	Login(context.Context, *LoginRequest) (*LoginResponse, error)
 	GetProfile(context.Context, *GetProfileRequest) (*Profile, error)
+	Exists(context.Context, *GetProfileRequest) (*ExistsResponse, error)
+	BatchGetPublicProfiles(context.Context, *BatchProfilesRequest) (*BatchProfilesResponse, error)
 	Logout(context.Context, *LogoutRequest) (*Empty, error)
 	Sign(context.Context, *Empty) (*Empty, error)
 	SignCount(context.Context, *Empty) (*SignCountResponse, error)
@@ -135,6 +161,12 @@ func (UnimplementedUserServer) Login(context.Context, *LoginRequest) (*LoginResp
 }
 func (UnimplementedUserServer) GetProfile(context.Context, *GetProfileRequest) (*Profile, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetProfile not implemented")
+}
+func (UnimplementedUserServer) Exists(context.Context, *GetProfileRequest) (*ExistsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Exists not implemented")
+}
+func (UnimplementedUserServer) BatchGetPublicProfiles(context.Context, *BatchProfilesRequest) (*BatchProfilesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method BatchGetPublicProfiles not implemented")
 }
 func (UnimplementedUserServer) Logout(context.Context, *LogoutRequest) (*Empty, error) {
 	return nil, status.Error(codes.Unimplemented, "method Logout not implemented")
@@ -220,6 +252,42 @@ func _User_GetProfile_Handler(srv interface{}, ctx context.Context, dec func(int
 	return interceptor(ctx, in, info, handler)
 }
 
+func _User_Exists_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetProfileRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(UserServer).Exists(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: User_Exists_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(UserServer).Exists(ctx, req.(*GetProfileRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _User_BatchGetPublicProfiles_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(BatchProfilesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(UserServer).BatchGetPublicProfiles(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: User_BatchGetPublicProfiles_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(UserServer).BatchGetPublicProfiles(ctx, req.(*BatchProfilesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _User_Logout_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(LogoutRequest)
 	if err := dec(in); err != nil {
@@ -292,6 +360,14 @@ var User_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetProfile",
 			Handler:    _User_GetProfile_Handler,
+		},
+		{
+			MethodName: "Exists",
+			Handler:    _User_Exists_Handler,
+		},
+		{
+			MethodName: "BatchGetPublicProfiles",
+			Handler:    _User_BatchGetPublicProfiles_Handler,
 		},
 		{
 			MethodName: "Logout",

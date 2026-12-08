@@ -71,13 +71,13 @@ func (s *Service) adaptiveFeed(ctx context.Context, viewer, before uint64) ([]bl
 	var items []blogView
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
-		items, err = adaptiveFeedPage(tx, viewer, before)
+		items, err = s.adaptiveFeedPage(tx, viewer, before)
 		return err
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	return items, err
 }
 
-func adaptiveFeedPage(tx *gorm.DB, viewer, before uint64) ([]blogView, error) {
+func (s *Service) adaptiveFeedPage(tx *gorm.DB, viewer, before uint64) ([]blogView, error) {
 	items := make([]blogView, 0, pageSize+1)
 	followed := tx.Table("social_follows").Where("user_id = ?", viewer).Order("follow_user_id")
 	var authors []uint64
@@ -127,6 +127,6 @@ func adaptiveFeedPage(tx *gorm.DB, viewer, before uint64) ([]blogView, error) {
 	if len(ids) == 0 {
 		return items, nil
 	}
-	err := blogsQuery(tx, viewer).Select(blogViewColumns+", b.notification_mode").Where("b.id IN ?", ids).Order("b.id DESC").Find(&items).Error
+	err := s.blogsQuery(tx, viewer).Select(s.blogColumns()+", b.notification_mode").Where("b.id IN ?", ids).Order("b.id DESC").Find(&items).Error
 	return items, err
 }

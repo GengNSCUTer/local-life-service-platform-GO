@@ -55,5 +55,31 @@ services:
       <<: *shop-env
       HMDP_SHOP_RPC_PORT: ${HMDP_SHOP_RPC_PORT_2:-18083}
 
+  gateway:
+    profiles: [publish]
+    image: ${HMDP_SHOP_RUNTIME_IMAGE:-alpine:3.24.4}
+    network_mode: host
+    entrypoint: [/opt/hmdp/gateway, -f, /opt/hmdp/gateway-api.yaml]
+    volumes:
+      - type: bind
+        source: ${HMDP_GATEWAY_BINARY:-../../bin/gateway}
+        target: /opt/hmdp/gateway
+        read_only: true
+        bind:
+          create_host_path: false
+      - ../../app/gateway/api/etc/gateway-api.yaml:/opt/hmdp/gateway-api.yaml:ro
+    environment:
+      HMDP_DISABLE_LEGACY_PROXY: "true"
+      HMDP_USER_RPC_CALLER_TOKEN: ${HMDP_USER_RPC_CALLER_TOKEN:?set the shared RPC caller token}
+      HMDP_GATEWAY_REDIS_PASSWORD: ${HMDP_GATEWAY_REDIS_PASSWORD:-}
+      VOUCHER_ADMIN_USER_ID: ${VOUCHER_ADMIN_USER_ID:-0}
+      SHOP_ADMIN_USER_ID: ${SHOP_ADMIN_USER_ID:-0}
+      MEDIA_S3_ENDPOINT: ${MEDIA_S3_ENDPOINT:-}
+      MEDIA_S3_ACCESS_KEY: ${MEDIA_S3_ACCESS_KEY:-}
+      MEDIA_S3_SECRET_KEY: ${MEDIA_S3_SECRET_KEY:-}
+      MEDIA_S3_BUCKET: ${MEDIA_S3_BUCKET:-}
+      MEDIA_PUBLIC_URL: ${MEDIA_PUBLIC_URL:-}
+      MEDIA_UPLOAD_CONCURRENCY: ${MEDIA_UPLOAD_CONCURRENCY:-2}
+
 volumes:
   etcd-data:

@@ -76,16 +76,16 @@ func inboxVersion(db *gorm.DB, viewer uint64) (string, error) {
 func (s *Service) inboxAuthoritative(db *gorm.DB, viewer uint64, notifications bool, cutoff time.Time) ([]blogView, error) {
 	if notifications {
 		if s.inboxClocks {
-			return boundedNotificationHead(db, viewer, cutoff)
+			return s.boundedNotificationHead(db, viewer, cutoff)
 		}
-		return notificationHead(db, viewer)
+		return s.notificationHead(db, viewer)
 	}
 	if s.adaptiveFeedReads {
-		return adaptiveFeedPage(db, viewer, 0)
+		return s.adaptiveFeedPage(db, viewer, 0)
 	}
 	items := make([]blogView, 0, pageSize+1)
 	head := feedPrimaryIDs(db, viewer, 0, 0)
-	err := blogsQuery(db, viewer).Select(blogViewColumns+", b.notification_mode").
+	err := s.blogsQuery(db, viewer).Select(s.blogColumns()+", b.notification_mode").
 		Joins("JOIN (?) AS head ON head.id = b.id", head).Order("b.id DESC").Find(&items).Error
 	return items, err
 }
@@ -178,7 +178,7 @@ func (s *Service) loadInboxPage(ctx context.Context, viewer uint64, notification
 			return err
 		}
 		started = time.Now()
-		cached, reused := inboxProofRows(tx, proof, viewer, notifications, reusable)
+		cached, reused := s.inboxProofRows(tx, proof, viewer, notifications, reusable)
 		if reusable && len(proof.Push)+len(proof.Pull) != 0 {
 			s.observeInboxSQL("details", started)
 		}
@@ -194,7 +194,7 @@ func (s *Service) loadInboxPage(ctx context.Context, viewer uint64, notification
 			return nil
 		case reused:
 			started = time.Now()
-			items, err = mergeInboxChanges(tx, viewer, notifications, cached, authors)
+			items, err = s.mergeInboxChanges(tx, viewer, notifications, cached, authors)
 			s.observeInboxSQL("merge", started)
 			s.inboxMetric(notifications, "delta")
 		default:
@@ -294,7 +294,7 @@ func (s *Service) readInboxProof(ctx context.Context, key string, viewer uint64,
 	return proof
 }
 
-func inboxProofRows(tx *gorm.DB, proof inboxProof, viewer uint64, notifications, reusable bool) ([]blogView, bool) {
+func (s *Service) inboxProofRows(tx *gorm.DB, proof inboxProof, viewer uint64, notifications, reusable bool) ([]blogView, bool) {
 	if !reusable {
 		return nil, false
 	}
@@ -304,7 +304,7 @@ func inboxProofRows(tx *gorm.DB, proof inboxProof, viewer uint64, notifications,
 		return items, true
 	}
 	ids := append(proof.Push, proof.Pull...)
-	query := blogsQuery(tx, viewer).Select(blogViewColumns+", b.notification_mode").Where("b.id IN ?", ids).
+	query := s.blogsQuery(tx, viewer).Select(s.blogColumns()+", b.notification_mode").Where("b.id IN ?", ids).
 		Joins("JOIN social_follows f ON f.follow_user_id = b.user_id AND f.user_id = ?", viewer)
 	if notifications {
 		query = query.Where("b.create_time >= TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP)", -int(notificationRetention/time.Second)).Order("b.create_time DESC")
@@ -315,13 +315,13 @@ func inboxProofRows(tx *gorm.DB, proof inboxProof, viewer uint64, notifications,
 
 // Unchanged authors can contribute only IDs that were already on the old
 // page. Each changed author can contribute at most one page of candidates.
-func mergeInboxChanges(tx *gorm.DB, viewer uint64, notifications bool, cached []blogView, authors []uint64) ([]blogView, error) {
+func (s *Service) mergeInboxChanges(tx *gorm.DB, viewer uint64, notifications bool, cached []blogView, authors []uint64) ([]blogView, error) {
 	limit := pageSize + 1
 	var fresh []blogView
 	if notifications {
 		limit = notificationLimit
 		var err error
-		fresh, err = notificationHeadForAuthors(tx, viewer, authors)
+		fresh, err = s.notificationHeadForAuthors(tx, viewer, authors)
 		if err != nil {
 			return nil, err
 		}
@@ -330,7 +330,7 @@ func mergeInboxChanges(tx *gorm.DB, viewer uint64, notifications bool, cached []
 		if err != nil {
 			return nil, err
 		}
-		if err := blogsQuery(tx, viewer).Select(blogViewColumns+", b.notification_mode").Where("b.id IN ?", ids).Find(&fresh).Error; err != nil {
+		if err := s.blogsQuery(tx, viewer).Select(s.blogColumns()+", b.notification_mode").Where("b.id IN ?", ids).Find(&fresh).Error; err != nil {
 			return nil, err
 		}
 	}

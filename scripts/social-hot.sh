@@ -10,7 +10,11 @@ run_social_hot() {
     local second_addr="127.0.0.1:$((port+8))"
     local -a targets=("$port")
     if [[ "$api_count" == 2 ]]; then
-        HTTP_ADDR="$second_addr" OBSERVABILITY_ADDR="127.0.0.1:$((port+9))" "$work/api" >"$work/api-second.log" 2>&1 & second_pid=$!
+        if [[ "$social_rpc" == 1 ]]; then
+            start_second_social_gateway
+        else
+            HTTP_ADDR="$second_addr" OBSERVABILITY_ADDR="127.0.0.1:$((port+9))" "$work/api" >"$work/api-second.log" 2>&1 & second_pid=$!
+        fi
         wait_ready "$second_addr"
         targets+=("$((port+8))")
     fi
@@ -53,14 +57,19 @@ run_social_hot() {
         social_hot_legacy_base
         social_hot_cache_failure
     fi
-    if [[ "$workload" == smoke ]]; then return; fi
+    if [[ "$workload" == smoke ]]; then
+        if [[ "$social_rpc" == 1 ]]; then check_social_rpc_contract; fi
+        return
+    fi
     if [[ -n ${SOCIAL_HOT_WARM_VIEWERS:-} ]]; then
         [[ "$workload" == inbox_mix || "$workload" == combined ]]
         python3 scripts/social_hot.py warm-inbox "$SOCIAL_HOT_WARM_VIEWERS" "${targets[@]}" | tee "$work/social-warm.json"
     fi
     if [[ "$workload" == comment_stairs ]]; then
         local offered
-        for offered in 800 1600 2400 3200; do
+        local -a rates=()
+        read -r -a rates <<< "${SOCIAL_HOT_COMMENT_RATES:-800 1600 2400 3200}"
+        for offered in "${rates[@]}"; do
             social_hot_snapshot "comment-$offered-before"
             python3 scripts/social_hot.py load "$offered" "$duration" comment 1 "${targets[@]}" | tee "$work/comment-$offered.json"
             social_hot_snapshot "comment-$offered-load-end"
@@ -234,7 +243,11 @@ social_hot_matrix() {
             start_api
             targets=("$port")
             if [[ "$count" == 2 ]]; then
-                HTTP_ADDR="$second_addr" OBSERVABILITY_ADDR="127.0.0.1:$((port+9))" "$work/api" >"$work/api-second.log" 2>&1 & second_pid=$!
+                if [[ "$social_rpc" == 1 ]]; then
+            start_second_social_gateway
+        else
+            HTTP_ADDR="$second_addr" OBSERVABILITY_ADDR="127.0.0.1:$((port+9))" "$work/api" >"$work/api-second.log" 2>&1 & second_pid=$!
+        fi
                 wait_ready "$second_addr"
                 targets+=("$((port+8))")
             fi

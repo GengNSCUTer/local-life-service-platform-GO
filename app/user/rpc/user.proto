@@ -7,6 +7,8 @@ service User {
   rpc SendCode(SendCodeRequest) returns (Empty);
   rpc Login(LoginRequest) returns (LoginResponse);
   rpc GetProfile(GetProfileRequest) returns (Profile);
+  rpc Exists(GetProfileRequest) returns (ExistsResponse);
+  rpc BatchGetPublicProfiles(BatchProfilesRequest) returns (BatchProfilesResponse);
   rpc Logout(LogoutRequest) returns (Empty);
   rpc Sign(Empty) returns (Empty);
   rpc SignCount(Empty) returns (SignCountResponse);
@@ -27,3 +29,7 @@ message Profile {
 }
 message LogoutRequest { string token = 1; }
 message SignCountResponse { uint32 count = 1; }
+
+message ExistsResponse { bool exists = 1; }
+message BatchProfilesRequest { repeated uint64 ids = 1; }
+message BatchProfilesResponse { repeated Profile profiles = 1; }

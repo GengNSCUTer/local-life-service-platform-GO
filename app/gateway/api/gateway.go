@@ -19,6 +19,7 @@ import (
 	platformerrors "github.com/GengNSCUTer/local-life-service-platform-GO/common/errors"
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/search"
 	"github.com/zeromicro/go-zero/core/service"
 	"github.com/zeromicro/go-zero/rest"
 	"github.com/zeromicro/go-zero/rest/httpx"
@@ -40,12 +41,18 @@ func main() {
 	if len(c.CallerToken) < 32 {
 		logx.Must(errors.New("User RPC caller token must be at least 32 bytes"))
 	}
-	target, err := url.Parse(c.LegacyAPI)
-	if err != nil || target.Scheme != "http" || !localEndpoint(target.Host) || target.User != nil || target.Path != "" || target.RawQuery != "" || target.Fragment != "" {
-		logx.Must(errors.New("legacy API requires a loopback HTTP origin"))
-	}
-	if target.Hostname() == c.Host && target.Port() == strconv.Itoa(c.Port) {
-		logx.Must(errors.New("legacy API port must differ from the gateway port"))
+	var proxy http.Handler
+	if !c.DisableLegacyProxy {
+		target, err := url.Parse(c.LegacyAPI)
+		if err != nil || target.Scheme != "http" || !localEndpoint(target.Host) || target.User != nil || target.Path != "" || target.RawQuery != "" || target.Fragment != "" {
+			logx.Must(errors.New("legacy API requires a loopback HTTP origin"))
+		}
+		if target.Hostname() == c.Host && target.Port() == strconv.Itoa(c.Port) {
+			logx.Must(errors.New("legacy API port must differ from the gateway port"))
+		}
+		proxy = legacyProxy(target)
+	} else if c.ShopRPC == nil || c.TradeRPC == nil || c.SocialRPC == nil || !c.MediaLocal {
+		logx.Must(errors.New("Gateway without a legacy proxy requires Shop, Trade, Social and local media"))
 	}
 
 	// Framework request dumps include login bodies and the phone query.
@@ -53,10 +60,16 @@ func main() {
 	c.Middlewares.Breaker = false
 	c.Middlewares.Shedding = false
 
-	proxy := legacyProxy(target)
+	notFound := proxy
+	notAllowed := proxy
+	if proxy == nil {
+		notFound = publicError(http.StatusNotFound, "route not found")
+		notAllowed = publicError(http.StatusMethodNotAllowed, "method not allowed")
+	}
 	server := rest.MustNewServer(c.RestConf,
-		rest.WithRouter(&compatRouter{Router: router.NewRouter(), legacy: proxy, shopEnabled: c.ShopRPC != nil, tradeEnabled: c.TradeRPC != nil}),
-		rest.WithNotFoundHandler(proxy), rest.WithNotAllowedHandler(proxy),
+		rest.WithRouter(&compatRouter{Router: router.NewRouter(), legacy: proxy, methods: make(map[string]*search.Tree), shopEnabled: c.ShopRPC != nil,
+			tradeEnabled: c.TradeRPC != nil, socialEnabled: c.SocialRPC != nil, mediaEnabled: c.MediaLocal}),
+		rest.WithNotFoundHandler(notFound), rest.WithNotAllowedHandler(notAllowed),
 	)
 	defer server.Stop()
 	ctx, closeClients, err := svc.NewServiceContext(c)
@@ -67,6 +80,9 @@ func main() {
 		}
 	}()
 	handler.RegisterHandlers(server, ctx)
+	if proxy == nil {
+		handler.RegisterHealth(server, ctx)
+	}
 	logx.Infof("starting gateway at %s:%d", c.Host, c.Port)
 	// Match the old Gin transport budgets while it owns fallback routes.
 	server.StartWithOpts(func(s *http.Server) {
@@ -85,20 +101,59 @@ func localEndpoint(endpoint string) bool {
 // Gin owns redirect and wrong-method behavior during the migration.
 type compatRouter struct {
 	httpx.Router
-	legacy       http.Handler
-	shopEnabled  bool
-	tradeEnabled bool
+	legacy        http.Handler
+	shopEnabled   bool
+	tradeEnabled  bool
+	socialEnabled bool
+	mediaEnabled  bool
+	methods       map[string]*search.Tree
+}
+
+func (r *compatRouter) Handle(method, route string, handler http.Handler) error {
+	if err := r.Router.Handle(method, route, handler); err != nil {
+		return err
+	}
+	if r.legacy != nil {
+		return nil
+	}
+	if r.methods[method] == nil {
+		r.methods[method] = search.NewTree()
+	}
+	return r.methods[method].Add(route, true)
 }
 
 func (r *compatRouter) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	requestPath := req.URL.Path
 	shopRoute := requestPath == "/shop" || strings.HasPrefix(requestPath, "/shop/") || requestPath == "/shop-type/list"
 	tradeRoute := requestPath == "/voucher" || strings.HasPrefix(requestPath, "/voucher/") || requestPath == "/voucher-order" || strings.HasPrefix(requestPath, "/voucher-order/")
-	if requestPath != path.Clean(requestPath) || (!r.shopEnabled && shopRoute) || (!r.tradeEnabled && tradeRoute) {
+	socialRoute := requestPath == "/blog" || strings.HasPrefix(requestPath, "/blog/") || strings.HasPrefix(requestPath, "/follow/")
+	mediaRoute := requestPath == "/media/images"
+	if r.legacy != nil && (requestPath != path.Clean(requestPath) || (!r.shopEnabled && shopRoute) || (!r.tradeEnabled && tradeRoute) || (!r.socialEnabled && socialRoute) || (!r.mediaEnabled && mediaRoute)) {
 		r.legacy.ServeHTTP(w, req)
 		return
 	}
+	if r.legacy == nil && requestPath != path.Clean(requestPath) {
+		target := strings.TrimSuffix(requestPath, "/")
+		if tree := r.methods[req.Method]; tree != nil && requestPath != target && target == path.Clean(requestPath) {
+			if _, matched := tree.Search(target); matched {
+				location := *req.URL
+				location.Path, location.RawPath = target, strings.TrimSuffix(req.URL.RawPath, "/")
+				code := http.StatusTemporaryRedirect
+				if req.Method == http.MethodGet {
+					code = http.StatusMovedPermanently
+				}
+				http.Redirect(w, req, location.RequestURI(), code)
+				return
+			}
+		}
+		publicError(http.StatusNotFound, "route not found").ServeHTTP(w, req)
+		return
+	}
 	r.Router.ServeHTTP(w, req)
+}
+
+func publicError(code int, message string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { platformerrors.WriteHTTP(r.Context(), w, code, message) }
 }
 
 func legacyProxy(target *url.URL) *httputil.ReverseProxy {

@@ -36,22 +36,15 @@ func (s *Service) Register(router *gin.Engine, login, optionalLogin gin.HandlerF
 }
 
 func (s *Service) limitWrites(c *gin.Context) {
-	if s.writeSlots == nil {
-		c.Next()
-		return
-	}
-	select {
-	case s.writeSlots <- struct{}{}:
-		defer func() { <-s.writeSlots }()
-		c.Next()
-	default:
+	release, ok := s.AcquireWrite()
+	if !ok {
 		c.Abort()
-		if s.metrics != nil {
-			s.metrics.writeRejected.Inc()
-		}
 		c.Header("Retry-After", "1")
 		httpx.Respond(c, http.StatusServiceUnavailable, "social writes temporarily overloaded", nil)
+		return
 	}
+	defer release()
+	c.Next()
 }
 
 func requestContext(c *gin.Context) (context.Context, context.CancelFunc, uint64) {
@@ -84,7 +77,7 @@ func (s *Service) respond(c *gin.Context, data any, err error) {
 }
 
 func (s *Service) create(c *gin.Context) {
-	var input blogInput
+	var input BlogInput
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32*1024)
 	if err := c.ShouldBindJSON(&input); err != nil || strings.TrimSpace(input.Title) == "" || strings.TrimSpace(input.Content) == "" {
 		httpx.Respond(c, http.StatusBadRequest, "shopId, title and content are required", nil)
@@ -157,15 +150,16 @@ func (s *Service) feed(c *gin.Context) {
 		}
 		before = id
 	}
+	page, err := s.Feed(ctx, viewer, before)
+	s.respond(c, page, err)
+}
+
+func (s *Service) feedRows(ctx context.Context, viewer, before uint64) ([]blogView, error) {
 	if s.inboxReads && before == 0 {
-		items, err := s.inboxPage(ctx, viewer, false)
-		s.respond(c, makeFeedPage(items), err)
-		return
+		return s.inboxPage(ctx, viewer, false)
 	}
 	if s.adaptiveFeedReads {
-		items, err := s.adaptiveFeed(ctx, viewer, before)
-		s.respond(c, makeFeedPage(items), err)
-		return
+		return s.adaptiveFeed(ctx, viewer, before)
 	}
 	query := s.blogs(ctx, viewer)
 	if s.boundedFeed {
@@ -182,12 +176,10 @@ func (s *Service) feed(c *gin.Context) {
 			WHERE candidate.user_id = f.follow_user_id`+condition+` ORDER BY candidate.id DESC LIMIT 11) AS recent ON TRUE
 			WHERE f.user_id = ? ORDER BY recent.id DESC LIMIT 11`, args...).Scan(&ids).Error
 		if err != nil {
-			s.respond(c, nil, err)
-			return
+			return nil, err
 		}
 		if len(ids) == 0 {
-			s.respond(c, feedPage{List: []blogView{}}, nil)
-			return
+			return []blogView{}, nil
 		}
 		query = query.Joins("JOIN social_follows f ON f.follow_user_id = b.user_id AND f.user_id = ?", viewer).Where("b.id IN ?", ids)
 	} else {
@@ -196,7 +188,7 @@ func (s *Service) feed(c *gin.Context) {
 	}
 	items := make([]blogView, 0)
 	err := query.Order("b.id DESC").Limit(pageSize + 1).Find(&items).Error
-	s.respond(c, makeFeedPage(items), err)
+	return items, err
 }
 
 func makeFeedPage(items []blogView) feedPage {

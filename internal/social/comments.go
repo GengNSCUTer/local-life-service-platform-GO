@@ -1,6 +1,7 @@
 package social
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"net/http"
@@ -31,6 +32,8 @@ type comment struct {
 
 const commentTable = "social_blog_comments"
 
+var errCommentContent = errors.New("comment must contain 1 to 1000 characters")
+var errCommentKey = errors.New("invalid idempotency key")
 var errCommentOwner = errors.New("comment author required")
 var errCommentRequestConflict = errors.New("idempotency key was already used for a different comment")
 
@@ -48,23 +51,30 @@ func (s *Service) createComment(c *gin.Context) {
 		httpx.Respond(c, http.StatusBadRequest, "invalid comment", nil)
 		return
 	}
-	body.Content = strings.TrimSpace(body.Content)
-	if body.Content == "" || utf8.RuneCountInString(body.Content) > 1000 {
-		httpx.Respond(c, http.StatusBadRequest, "comment must contain 1 to 1000 characters", nil)
-		return
-	}
 	ctx, cancel, viewer := requestContext(c)
 	defer cancel()
-	item := comment{BlogID: blogID, AuthorID: viewer, Content: body.Content}
-	if key := c.GetHeader("Idempotency-Key"); key != "" {
-		if len(key) > 128 {
-			httpx.Respond(c, http.StatusBadRequest, "invalid idempotency key", nil)
-			return
-		}
+	id, err := s.CreateComment(ctx, viewer, blogID, body.ParentID, body.Content, c.GetHeader("Idempotency-Key"))
+	if err != nil {
+		s.commentError(c, err)
+		return
+	}
+	httpx.Respond(c, http.StatusCreated, "", gin.H{"id": id})
+}
+
+func (s *Service) CreateComment(ctx context.Context, viewer, blogID uint64, parent *uint64, content, key string) (uint64, error) {
+	content = strings.TrimSpace(content)
+	if content == "" || utf8.RuneCountInString(content) > 1000 {
+		return 0, errCommentContent
+	}
+	if len(key) > 128 {
+		return 0, errCommentKey
+	}
+	item := comment{BlogID: blogID, AuthorID: viewer, Content: content}
+	if key != "" {
 		keyDigest := sha256.Sum256([]byte(key))
 		var target string
-		if body.ParentID != nil {
-			target = strconv.FormatUint(*body.ParentID, 10)
+		if parent != nil {
+			target = strconv.FormatUint(*parent, 10)
 		}
 		bodyDigest := sha256.Sum256([]byte(target + "\x00" + item.Content))
 		item.RequestKey, item.RequestDigest = keyDigest[:], bodyDigest[:]
@@ -72,7 +82,7 @@ func (s *Service) createComment(c *gin.Context) {
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Top-level inserts acquire a shared blog lock through their foreign key.
 		// Replies take that lock first to maintain the blog-before-parent order.
-		if !s.bucketCounters || body.ParentID != nil {
+		if !s.bucketCounters || parent != nil {
 			if err := s.lockBlog(tx, blogID); err != nil {
 				return err
 			}
@@ -82,20 +92,20 @@ func (s *Service) createComment(c *gin.Context) {
 				return err
 			}
 		}
-		if body.ParentID != nil {
-			var parent comment
-			if err := tx.Table(commentTable).Clauses(clause.Locking{Strength: "SHARE"}).Select("id, parent_id").Take(&parent, "id = ? AND blog_id = ? AND deleted_at IS NULL", *body.ParentID, blogID).Error; err != nil {
+		if parent != nil {
+			var parentRow comment
+			if err := tx.Table(commentTable).Clauses(clause.Locking{Strength: "SHARE"}).Select("id, parent_id").Take(&parentRow, "id = ? AND blog_id = ? AND deleted_at IS NULL", *parent, blogID).Error; err != nil {
 				// A concurrent create may have committed before the parent was deleted.
 				if errors.Is(err, gorm.ErrRecordNotFound) && len(item.RequestKey) != 0 {
 					return item.findRetry(tx.Clauses(clause.Locking{Strength: "SHARE"}))
 				}
 				return err
 			}
-			item.ParentID = &parent.ID
-			if parent.ParentID != nil {
-				item.ParentID = parent.ParentID
+			item.ParentID = &parentRow.ID
+			if parentRow.ParentID != nil {
+				item.ParentID = parentRow.ParentID
 			}
-			item.ReplyToCommentID = body.ParentID
+			item.ReplyToCommentID = parent
 		}
 		if err := tx.Table(commentTable).Create(&item).Error; err != nil {
 			var mysqlErr *mysql.MySQLError
@@ -113,11 +123,7 @@ func (s *Service) createComment(c *gin.Context) {
 		}
 		return s.changeCounters(tx, blogID, viewer, 0, 1)
 	})
-	if err != nil {
-		s.commentError(c, err)
-		return
-	}
-	httpx.Respond(c, http.StatusCreated, "", gin.H{"id": item.ID})
+	return item.ID, err
 }
 
 func (item *comment) findRetry(tx *gorm.DB) error {
@@ -145,39 +151,55 @@ func (s *Service) listComments(c *gin.Context) {
 	}
 	ctx, cancel, _ := requestContext(c)
 	defer cancel()
-	var blog Blog
-	if err := s.db.WithContext(ctx).Table("tb_blog").Select("id").Take(&blog, "id = ?", blogID).Error; err != nil {
+	var parent uint64
+	if raw := c.Query("parentId"); raw != "" {
+		var valid bool
+		parent, valid = positiveID(c, raw)
+		if !valid {
+			return
+		}
+	}
+	result, err := s.Comments(ctx, blogID, after, parent)
+	if err != nil {
 		s.commentError(c, err)
 		return
 	}
+	httpx.Respond(c, http.StatusOK, "", result)
+}
+
+type commentPage struct {
+	List        []comment `json:"list"`
+	NextAfterID string    `json:"nextAfterId,omitempty"`
+}
+
+func (s *Service) Comments(ctx context.Context, blogID, after, parent uint64) (commentPage, error) {
+	var blog Blog
+	if err := s.db.WithContext(ctx).Table("tb_blog").Select("id").Take(&blog, "id = ?", blogID).Error; err != nil {
+		return commentPage{}, err
+	}
 	query := s.db.WithContext(ctx).Table(commentTable+" FORCE INDEX (idx_comment_page)").
 		Select("id, blog_id, author_id, parent_id, reply_to_comment_id, content, created_at, deleted_at").Where("blog_id = ? AND id > ?", blogID, after)
-	if parent := c.Query("parentId"); parent != "" {
-		id, ok := positiveID(c, parent)
-		if !ok {
-			return
-		}
-		query = query.Where("parent_id = ? AND deleted_at IS NULL", id)
+	if parent != 0 {
+		query = query.Where("parent_id = ? AND deleted_at IS NULL", parent)
 	} else {
 		query = query.Where("parent_id IS NULL AND (deleted_at IS NULL OR (SELECT r.id FROM social_blog_comments r FORCE INDEX (idx_comment_visible_reply) WHERE r.parent_id = social_blog_comments.id AND r.blog_id = social_blog_comments.blog_id AND r.deleted_at IS NULL LIMIT 1) IS NOT NULL)")
 	}
 	items := make([]comment, 0, 21)
 	if err := query.Order("id").Limit(21).Find(&items).Error; err != nil {
-		s.commentError(c, err)
-		return
+		return commentPage{}, err
 	}
 	for i := range items {
 		if items[i].ReplyToCommentID == nil {
 			items[i].ReplyToCommentID = items[i].ParentID
 		}
 	}
-	result := gin.H{}
+	result := commentPage{}
 	if len(items) > 20 {
 		items = items[:20]
-		result["nextAfterId"] = strconv.FormatUint(items[19].ID, 10)
+		result.NextAfterID = strconv.FormatUint(items[19].ID, 10)
 	}
-	result["list"] = items
-	httpx.Respond(c, http.StatusOK, "", result)
+	result.List = items
+	return result, nil
 }
 
 func (s *Service) deleteComment(c *gin.Context) {
@@ -191,7 +213,15 @@ func (s *Service) deleteComment(c *gin.Context) {
 	}
 	ctx, cancel, viewer := requestContext(c)
 	defer cancel()
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	if err := s.DeleteComment(ctx, viewer, blogID, commentID); err != nil {
+		s.commentError(c, err)
+		return
+	}
+	httpx.Respond(c, http.StatusOK, "", nil)
+}
+
+func (s *Service) DeleteComment(ctx context.Context, viewer, blogID, commentID uint64) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := s.lockBlog(tx, blogID); err != nil {
 			return err
 		}
@@ -212,14 +242,13 @@ func (s *Service) deleteComment(c *gin.Context) {
 		}
 		return nil
 	})
-	if err != nil {
-		s.commentError(c, err)
-		return
-	}
-	httpx.Respond(c, http.StatusOK, "", nil)
 }
 
 func (s *Service) commentError(c *gin.Context, err error) {
+	if errors.Is(err, errCommentContent) || errors.Is(err, errCommentKey) {
+		httpx.Respond(c, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
 	if errors.Is(err, errCommentRequestConflict) {
 		httpx.Respond(c, http.StatusConflict, err.Error(), nil)
 		return

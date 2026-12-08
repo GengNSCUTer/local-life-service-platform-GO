@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -15,7 +16,6 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/httpx"
 	"github.com/gin-gonic/gin"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -53,56 +53,73 @@ func validURL(u *url.URL) bool {
 }
 
 func (s *Store) Register(router *gin.Engine, login gin.HandlerFunc, logger *slog.Logger, limit int) {
+	upload := s.UploadHandler(logger, limit)
+	router.POST("/media/images", login, func(c *gin.Context) { upload(c.Writer, c.Request) })
+}
+
+// UploadHandler shares validation, concurrency limits and storage across HTTP entry points.
+func (s *Store) UploadHandler(logger *slog.Logger, limit int) http.HandlerFunc {
 	slots := make(chan struct{}, max(1, limit))
-	router.POST("/media/images", login, func(c *gin.Context) {
+	return func(w http.ResponseWriter, r *http.Request) {
 		if s == nil {
-			httpx.Respond(c, http.StatusServiceUnavailable, "image storage is disabled", nil)
+			respond(w, http.StatusServiceUnavailable, "image storage is disabled", nil)
 			return
 		}
 		select {
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
 		default:
-			c.Header("Retry-After", "1")
-			httpx.Respond(c, http.StatusServiceUnavailable, "image uploads temporarily overloaded", nil)
+			w.Header().Set("Retry-After", "1")
+			respond(w, http.StatusServiceUnavailable, "image uploads temporarily overloaded", nil)
 			return
 		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxImageSize+(64<<10))
-		reader, err := c.Request.MultipartReader()
+		r.Body = http.MaxBytesReader(w, r.Body, maxImageSize+(64<<10))
+		reader, err := r.MultipartReader()
 		if err != nil {
-			httpx.Respond(c, http.StatusBadRequest, "expected multipart image", nil)
+			respond(w, http.StatusBadRequest, "expected multipart image", nil)
 			return
 		}
 		part, err := reader.NextPart()
 		if err != nil || part.FormName() != "image" {
-			httpx.Respond(c, http.StatusBadRequest, "expected image field", nil)
+			respond(w, http.StatusBadRequest, "expected image field", nil)
 			return
 		}
 		data, err := io.ReadAll(io.LimitReader(part, maxImageSize+1))
 		if len(data) > maxImageSize {
-			httpx.Respond(c, http.StatusRequestEntityTooLarge, "image exceeds 5 MiB", nil)
+			respond(w, http.StatusRequestEntityTooLarge, "image exceeds 5 MiB", nil)
 			return
 		}
 		if err != nil {
-			httpx.Respond(c, http.StatusBadRequest, "invalid image upload", nil)
+			respond(w, http.StatusBadRequest, "invalid image upload", nil)
 			return
 		}
 		format, err := validateImage(data)
 		if err != nil {
-			httpx.Respond(c, http.StatusUnsupportedMediaType, err.Error(), nil)
+			respond(w, http.StatusUnsupportedMediaType, err.Error(), nil)
 			return
 		}
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		key := "blog/" + rand.Text() + "." + format
 		_, err = s.client.PutObject(ctx, s.bucket, key, bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{ContentType: "image/" + format, DisableMultipart: true})
 		if err != nil {
 			logger.Warn("store blog image", "error", err)
-			httpx.Respond(c, http.StatusServiceUnavailable, "image storage temporarily unavailable", nil)
+			respond(w, http.StatusServiceUnavailable, "image storage temporarily unavailable", nil)
 			return
 		}
-		httpx.Respond(c, http.StatusCreated, "", gin.H{"url": s.public.JoinPath(key).String()})
-	})
+		respond(w, http.StatusCreated, "", map[string]string{"url": s.public.JoinPath(key).String()})
+	}
+}
+
+func respond(w http.ResponseWriter, status int, message string, data any) {
+	body, _ := json.Marshal(struct {
+		Success  bool   `json:"success"`
+		ErrorMsg string `json:"errorMsg,omitempty"`
+		Data     any    `json:"data,omitempty"`
+	}{message == "", message, data})
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
 }
 
 func validateImage(data []byte) (string, error) {

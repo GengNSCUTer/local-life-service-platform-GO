@@ -9,7 +9,7 @@ prepare_trade_fixture() {
     go build -o "$work/gateway" ./app/gateway/api
     local redis_user=trade-gateway redis_secret
     redis_secret=$(openssl rand -hex 20)
-    "${redis[@]}" ACL SETUSER "$redis_user" reset on ">$redis_secret" '+hello' '+client|setinfo' \
+    "${redis[@]}" ACL SETUSER "$redis_user" reset on ">$redis_secret" '+hello' '+client|setinfo' '+ping' \
         '(~login:token:* +eval +evalsha +hget +hmget +pttl +pexpire)' >/dev/null
     cat > "$work/trade.yaml" <<YAML
 Name: trade.rpc
@@ -48,7 +48,7 @@ TradeRPC:
   NonBlock: true
   Timeout: 7500
 YAML
-    if [[ "$mode" != trade && ${ORDER_TEST_SUBSHARD_SCENARIO:-0} != 1 ]]; then return; fi
+    if [[ "$mode" != trade && ${ORDER_TEST_SUBSHARD_SCENARIO:-0} != 1 && "$social_rpc" != 1 ]]; then return; fi
     : "${ETCD_BIN_DIR:?set ETCD_BIN_DIR to the etcd release directory}"
     go build -o "$work/shop" ./app/shop/rpc
     local client="http://127.0.0.1:$((port+22))" peer="http://127.0.0.1:$((port+23))"

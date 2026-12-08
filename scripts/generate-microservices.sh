@@ -25,12 +25,13 @@ require_version protoc-gen-go-grpc 'protoc-gen-go-grpc 1.6.1'
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
-mkdir -p app/gateway/api app/user/rpc app/shop/rpc app/trade/rpc
+mkdir -p app/gateway/api app/user/rpc app/shop/rpc app/trade/rpc app/social/rpc
 cp "$repo/go.mod" .
 cp "$repo/app/gateway/api/gateway.api" app/gateway/api/
 cp "$repo/app/user/rpc/user.proto" app/user/rpc/
 cp "$repo/app/shop/rpc/shop.proto" app/shop/rpc/
 cp "$repo/app/trade/rpc/trade.proto" app/trade/rpc/
+cp "$repo/app/social/rpc/social.proto" app/social/rpc/
 
 goctl api go --home "$work/templates" --api app/gateway/api/gateway.api --dir app/gateway/api
 goctl rpc protoc app/user/rpc/user.proto --home "$work/templates" \
@@ -41,6 +42,9 @@ goctl rpc protoc app/shop/rpc/shop.proto --home "$work/templates" \
 
 goctl rpc protoc app/trade/rpc/trade.proto --home "$work/templates" \
     --go_out=app/trade/rpc --go-grpc_out=app/trade/rpc --zrpc_out=app/trade/rpc --name-from-filename
+
+goctl rpc protoc app/social/rpc/social.proto --home "$work/templates" \
+    --go_out=app/social/rpc --go-grpc_out=app/social/rpc --zrpc_out=app/social/rpc --name-from-filename
 
 files=(
     app/gateway/api/internal/handler/routes.go
@@ -57,6 +61,10 @@ files=(
     app/trade/rpc/trade/trade.go
     app/trade/rpc/tradepb/trade.pb.go
     app/trade/rpc/tradepb/trade_grpc.pb.go
+    app/social/rpc/internal/server/socialserver.go
+    app/social/rpc/social/social.go
+    app/social/rpc/socialpb/social.pb.go
+    app/social/rpc/socialpb/social_grpc.pb.go
 )
 result=0
 for file in "${files[@]}"; do

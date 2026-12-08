@@ -2,14 +2,20 @@ package svc
 
 import (
 	"errors"
+	"log/slog"
+	"net/http"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/gateway/api/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/shop/rpc/shop"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/shop/rpc/shoppb"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/app/social/rpc/social"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/app/social/rpc/socialpb"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/trade/rpc/trade"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/trade/rpc/tradepb"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/user/rpc/user"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/user/rpc/userpb"
+	platform "github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/media"
 	"github.com/redis/go-redis/v9"
 	"github.com/zeromicro/go-zero/zrpc"
 )
@@ -17,6 +23,8 @@ import (
 type ServiceContext struct {
 	User            user.User
 	Shop            shop.Shop
+	Social          social.Social
+	Upload          http.Handler
 	Trade           trade.Trade
 	VoucherAdminID  uint64
 	ShopAdminID     uint64
@@ -62,6 +70,24 @@ func NewServiceContext(c config.Config) (*ServiceContext, func() error, error) {
 		}
 		svc.Trade = trade.NewTrade(trades)
 		closeClients = append(closeClients, trades.Conn().Close)
+	}
+	if c.SocialRPC != nil {
+		zrpc.DontLogClientContentForMethod(socialpb.Social_Publish_FullMethodName)
+		zrpc.DontLogClientContentForMethod(socialpb.Social_CreateComment_FullMethodName)
+		client, err := zrpc.NewClient(*c.SocialRPC)
+		if err != nil {
+			return nil, nil, errors.Join(err, closeAll())
+		}
+		svc.Social = social.NewSocial(client)
+		closeClients = append(closeClients, client.Conn().Close)
+	}
+	if c.MediaLocal {
+		mediaConfig := platform.Load()
+		store, err := media.New(mediaConfig.MediaEndpoint, mediaConfig.MediaAccessKey, mediaConfig.MediaSecretKey, mediaConfig.MediaBucket, mediaConfig.MediaPublicURL)
+		if err != nil {
+			return nil, nil, errors.Join(err, closeAll())
+		}
+		svc.Upload = store.UploadHandler(slog.Default(), mediaConfig.MediaUploadLimit)
 	}
 	return svc, closeAll, nil
 }

@@ -8,6 +8,7 @@ import (
 )
 
 type metrics struct {
+	profileCalls      *prometheus.CounterVec
 	cache             *prometheus.CounterVec
 	fanout            *prometheus.CounterVec
 	notificationCache *prometheus.CounterVec
@@ -21,6 +22,7 @@ type metrics struct {
 
 func (s *Service) RegisterMetrics(reg prometheus.Registerer, worker bool) {
 	s.metrics = &metrics{
+		profileCalls:      prometheus.NewCounterVec(prometheus.CounterOpts{Name: "hmdp_social_profile_rpc_total", Help: "Downstream User calls during social requests."}, []string{"operation"}),
 		cache:             prometheus.NewCounterVec(prometheus.CounterOpts{Name: "hmdp_social_detail_cache_total", Help: "Blog detail cache outcomes."}, []string{"outcome"}),
 		fanout:            prometheus.NewCounterVec(prometheus.CounterOpts{Name: "hmdp_social_fanout_batches_total", Help: "Social fanout batch outcomes."}, []string{"outcome"}),
 		notificationCache: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "hmdp_social_notification_cache_total", Help: "Notification projection read-repair outcomes."}, []string{"outcome"}),
@@ -31,7 +33,7 @@ func (s *Service) RegisterMetrics(reg prometheus.Registerer, worker bool) {
 		fanoutAge:         prometheus.NewHistogram(prometheus.HistogramOpts{Name: "hmdp_social_fanout_visibility_seconds", Help: "Time from blog creation until a follower batch is stored in Redis.", Buckets: []float64{.025, .05, .1, .25, .5, 1, 2, 5, 10, 30, 60, 120}}),
 		writeRejected:     prometheus.NewCounter(prometheus.CounterOpts{Name: "hmdp_social_write_overload_total", Help: "Social writes refused by the API concurrency limit."}),
 	}
-	reg.MustRegister(s.metrics.cache, s.metrics.fanout, s.metrics.notificationCache, s.metrics.inboxSQL, s.metrics.counterLag, s.metrics.writeRejected)
+	reg.MustRegister(s.metrics.profileCalls, s.metrics.cache, s.metrics.fanout, s.metrics.notificationCache, s.metrics.inboxSQL, s.metrics.counterLag, s.metrics.writeRejected)
 	if worker {
 		reg.MustRegister(
 			s.metrics.outboxBatch,

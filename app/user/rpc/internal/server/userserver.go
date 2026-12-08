@@ -38,6 +38,16 @@ func (s *UserServer) GetProfile(ctx context.Context, in *userpb.GetProfileReques
 	return l.GetProfile(in)
 }
 
+func (s *UserServer) Exists(ctx context.Context, in *userpb.GetProfileRequest) (*userpb.ExistsResponse, error) {
+	l := logic.NewExistsLogic(ctx, s.svcCtx)
+	return l.Exists(in)
+}
+
+func (s *UserServer) BatchGetPublicProfiles(ctx context.Context, in *userpb.BatchProfilesRequest) (*userpb.BatchProfilesResponse, error) {
+	l := logic.NewBatchGetPublicProfilesLogic(ctx, s.svcCtx)
+	return l.BatchGetPublicProfiles(in)
+}
+
 func (s *UserServer) Logout(ctx context.Context, in *userpb.LogoutRequest) (*userpb.Empty, error) {
 	l := logic.NewLogoutLogic(ctx, s.svcCtx)
 	return l.Logout(in)

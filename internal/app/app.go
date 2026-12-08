@@ -83,18 +83,8 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, startWo
 	shops.Register(router, requireLogin, users.VisitorLogin)
 	vouchers := voucher.New(deps.mysql, logger, cfg.VoucherAdminUserID, service)
 	vouchers.Register(router, requireLogin)
-	community := social.New(deps.mysql, deps.redis, logger)
-	community.ConfigureNotificationCache(deps.notificationRedis)
-	community.ConfigureCapacity(cfg.SocialCounterBuckets, cfg.SocialDetailCache, cfg.SocialBoundedFeed, cfg.SocialWriteLimit, cfg.SocialFanoutWorkers)
-	community.ConfigureCounterLayout(cfg.SocialCounterBucketCount, cfg.SocialCounterBucketHash)
-	community.ConfigureInboxReads(cfg.SocialInboxReads)
-	community.ConfigureInboxClocks(cfg.SocialInboxClocks, cfg.MySQLMaxOpenConns)
-	community.ConfigureAdaptiveFeed(cfg.SocialAdaptiveFeed)
-	community.ConfigureLocalDetailCache(cfg.SocialDetailL1)
-	community.ConfigureFanoutBalance(cfg.SocialBalanceFanout)
-	community.ConfigureOutboxBatch(cfg.SocialOutboxBatch)
-	community.RegisterMetrics(registry, startWorkers)
-	community.ConfigureNotificationPull(cfg.SocialPullMinFollowers)
+	community := deps.socialService(cfg, logger)
+	community.RegisterMetrics(registry, startWorkers && !cfg.ExternalSocialWorker)
 	community.Register(router, requireLogin, users.OptionalLogin())
 	if startWorkers {
 		workerCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
@@ -102,7 +92,11 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, startWo
 		if !cfg.ExternalTradeWorker {
 			backgroundTrade = service
 		}
-		done, count := startBackground(workerCtx, cfg, deps, backgroundTrade, community, vouchers, func() {})
+		var backgroundSocial *social.Service
+		if !cfg.ExternalSocialWorker {
+			backgroundSocial = community
+		}
+		done, count := startBackground(workerCtx, cfg, deps, backgroundTrade, backgroundSocial, vouchers, func() {})
 		defer func() {
 			stop()
 			runErr = errors.Join(runErr, waitBackground(done, count))

@@ -67,7 +67,7 @@ func TestPublishChoosesModeFromCurrentFollowers(t *testing.T) {
 	}
 	publish := func() uint64 {
 		t.Helper()
-		id, err := service.publish(ctx, author, blogInput{ShopID: shopID, Title: "mode test", Content: "mode test"})
+		id, err := service.publish(ctx, author, BlogInput{ShopID: shopID, Title: "mode test", Content: "mode test"})
 		if err != nil {
 			t.Fatal(err)
 		}

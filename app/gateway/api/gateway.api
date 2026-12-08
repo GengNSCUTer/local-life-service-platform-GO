@@ -102,3 +102,59 @@ service gateway-api {
     @handler CancelOrder
     post /voucher-order/:id/cancel
 }
+
+service gateway-api {
+    @handler PublishBlog
+    post /blog
+
+    @handler BlogDetail
+    get /blog/:id
+
+    @handler BlogHot
+    get /blog/hot
+
+    @handler BlogsByUser
+    get /blog/of/user
+
+    @handler MyBlogs
+    get /blog/of/me
+
+    @handler Feed
+    get /blog/of/follow
+
+    @handler Notifications
+    get /blog/notifications
+
+    @handler BlogLikes
+    get /blog/likes/:id
+
+    @handler LikeBlog
+    put /blog/like/:id
+
+    @handler UnlikeBlog
+    delete /blog/like/:id
+
+    @handler FollowUser
+    put /follow/:id/:state
+
+    @handler IsFollowing
+    get /follow/or/not/:id
+
+    @handler CommonFollows
+    get /follow/common/:id
+
+    @handler CreateComment
+    post /blog/:id/comments
+
+    @handler ListComments
+    get /blog/:id/comments
+
+    @handler DeleteComment
+    delete /blog/:id/comments/:commentId
+}
+
+@server(maxBytes: 5308416)
+service gateway-api {
+    @handler UploadImage
+    post /media/images
+}

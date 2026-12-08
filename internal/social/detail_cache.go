@@ -35,7 +35,7 @@ func (s *Service) loadDetail(ctx context.Context, id, viewer uint64) (blogView, 
 	var item blogView
 	if !s.detailCache {
 		err := s.blogs(ctx, viewer).Take(&item, "b.id = ?", id).Error
-		return item, err
+		return s.detailAuthor(ctx, item, err)
 	}
 	item, err := s.cachedPublicDetail(ctx, id)
 	if err != nil || viewer == 0 {
@@ -119,7 +119,7 @@ func (s *Service) queryPublicDetail(ctx context.Context, id uint64) (blogView, e
 	if err == nil {
 		item.IsLike = false
 	}
-	return item, err
+	return s.detailAuthor(ctx, item, err)
 }
 
 const detailL1TTL = 500 * time.Millisecond

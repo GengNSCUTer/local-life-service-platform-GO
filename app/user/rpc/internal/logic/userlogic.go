@@ -110,3 +110,34 @@ func (l *UserLogic) rpcError(operation string, err error) error {
 		return status.Error(codes.Unavailable, platformerrors.UserUnavailable)
 	}
 }
+
+func NewExistsLogic(ctx context.Context, s *svc.ServiceContext) *UserLogic {
+	return &UserLogic{ctx, s.Users}
+}
+
+func (l *UserLogic) Exists(in *userpb.GetProfileRequest) (*userpb.ExistsResponse, error) {
+	if in.GetId() == 0 {
+		return nil, status.Error(codes.InvalidArgument, "invalid user ID")
+	}
+	exists, err := l.users.Exists(l.ctx, in.GetId())
+	return &userpb.ExistsResponse{Exists: exists}, l.rpcError("verify user", err)
+}
+
+func NewBatchGetPublicProfilesLogic(ctx context.Context, s *svc.ServiceContext) *UserLogic {
+	return &UserLogic{ctx, s.Users}
+}
+
+func (l *UserLogic) BatchGetPublicProfiles(in *userpb.BatchProfilesRequest) (*userpb.BatchProfilesResponse, error) {
+	if len(in.Ids) > 256 {
+		return nil, status.Error(codes.InvalidArgument, "at most 256 user IDs are allowed")
+	}
+	rows, err := l.users.BatchPublicProfiles(l.ctx, in.Ids)
+	if err != nil {
+		return nil, l.rpcError("batch public profiles", err)
+	}
+	result := &userpb.BatchProfilesResponse{Profiles: make([]*userpb.Profile, 0, len(rows))}
+	for _, row := range rows {
+		result.Profiles = append(result.Profiles, &userpb.Profile{Id: row.ID, NickName: row.NickName, Icon: row.Icon})
+	}
+	return result, nil
+}

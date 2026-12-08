@@ -104,3 +104,20 @@ func (s *Service) Profile(ctx context.Context, id uint64) (auth.Profile, error) 
 func (s *Service) Logout(ctx context.Context, token string) error {
 	return auth.Delete(ctx, s.cache, token)
 }
+
+func (s *Service) Exists(ctx context.Context, id uint64) (bool, error) {
+	var found uint64
+	err := s.accounts.db.WithContext(ctx).Table(userTable).Select("id").Where("id = ?", id).Scan(&found).Error
+	return found != 0, err
+}
+
+func (s *Service) BatchPublicProfiles(ctx context.Context, ids []uint64) ([]auth.Profile, error) {
+	profiles := make([]auth.Profile, 0, len(ids))
+	if len(ids) == 0 {
+		return profiles, nil
+	}
+	err := s.accounts.db.WithContext(ctx).Table(userTable).
+		Select("id, COALESCE(nick_name, '') AS nick_name, COALESCE(icon, '') AS icon").
+		Where("id IN ?", ids).Find(&profiles).Error
+	return profiles, err
+}

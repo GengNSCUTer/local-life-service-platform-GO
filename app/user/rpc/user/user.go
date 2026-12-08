@@ -14,19 +14,24 @@ import (
 )
 
 type (
-	Empty             = userpb.Empty
-	GetProfileRequest = userpb.GetProfileRequest
-	LoginRequest      = userpb.LoginRequest
-	LoginResponse     = userpb.LoginResponse
-	LogoutRequest     = userpb.LogoutRequest
-	Profile           = userpb.Profile
-	SendCodeRequest   = userpb.SendCodeRequest
-	SignCountResponse = userpb.SignCountResponse
+	BatchProfilesRequest  = userpb.BatchProfilesRequest
+	BatchProfilesResponse = userpb.BatchProfilesResponse
+	Empty                 = userpb.Empty
+	ExistsResponse        = userpb.ExistsResponse
+	GetProfileRequest     = userpb.GetProfileRequest
+	LoginRequest          = userpb.LoginRequest
+	LoginResponse         = userpb.LoginResponse
+	LogoutRequest         = userpb.LogoutRequest
+	Profile               = userpb.Profile
+	SendCodeRequest       = userpb.SendCodeRequest
+	SignCountResponse     = userpb.SignCountResponse
 
 	User interface {
 		SendCode(ctx context.Context, in *SendCodeRequest, opts ...grpc.CallOption) (*Empty, error)
 		Login(ctx context.Context, in *LoginRequest, opts ...grpc.CallOption) (*LoginResponse, error)
 		GetProfile(ctx context.Context, in *GetProfileRequest, opts ...grpc.CallOption) (*Profile, error)
+		Exists(ctx context.Context, in *GetProfileRequest, opts ...grpc.CallOption) (*ExistsResponse, error)
+		BatchGetPublicProfiles(ctx context.Context, in *BatchProfilesRequest, opts ...grpc.CallOption) (*BatchProfilesResponse, error)
 		Logout(ctx context.Context, in *LogoutRequest, opts ...grpc.CallOption) (*Empty, error)
 		Sign(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*Empty, error)
 		SignCount(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*SignCountResponse, error)
@@ -56,6 +61,16 @@ func (m *defaultUser) Login(ctx context.Context, in *LoginRequest, opts ...grpc.
 func (m *defaultUser) GetProfile(ctx context.Context, in *GetProfileRequest, opts ...grpc.CallOption) (*Profile, error) {
 	client := userpb.NewUserClient(m.cli.Conn())
 	return client.GetProfile(ctx, in, opts...)
+}
+
+func (m *defaultUser) Exists(ctx context.Context, in *GetProfileRequest, opts ...grpc.CallOption) (*ExistsResponse, error) {
+	client := userpb.NewUserClient(m.cli.Conn())
+	return client.Exists(ctx, in, opts...)
+}
+
+func (m *defaultUser) BatchGetPublicProfiles(ctx context.Context, in *BatchProfilesRequest, opts ...grpc.CallOption) (*BatchProfilesResponse, error) {
+	client := userpb.NewUserClient(m.cli.Conn())
+	return client.BatchGetPublicProfiles(ctx, in, opts...)
 }
 
 func (m *defaultUser) Logout(ctx context.Context, in *LogoutRequest, opts ...grpc.CallOption) (*Empty, error) {

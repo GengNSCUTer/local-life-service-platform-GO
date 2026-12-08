@@ -8,6 +8,9 @@ redis_bin=${REDIS_BIN_DIR:-/usr/bin}
 mode=${1:-restore}
 case "$mode" in restore|soak|capacity|catalog|social|social-hot|orders|worker-scale|trade) ;; *) echo 'usage: scripts/stage7-local.sh [restore|soak|capacity|catalog|social|social-hot|orders|worker-scale|trade]' >&2; exit 2 ;; esac
 port=${STAGE7_BASE_PORT:-29840}
+social_rpc=${SOCIAL_HOT_RPC:-0}
+[[ "$social_rpc" =~ ^[01]$ ]]
+if [[ "$social_rpc" == 1 && "$mode" != social-hot && "$mode" != social ]]; then exit 2; fi
 trade_rpc=${ORDER_TEST_TRADE_RPC:-0}
 if [[ "$mode" == trade ]]; then trade_rpc=1; fi
 [[ "$trade_rpc" =~ ^[01]$ ]]
@@ -22,7 +25,7 @@ if [[ "$mode" == orders ]]; then
 fi
 cluster_replicas=${ORDER_TEST_CLUSTER_REPLICAS:-0}
 [[ "$cluster_replicas" =~ ^[01]$ ]]
-python3 - "$port" "$test_cluster" "$cluster_replicas" "$trade_rpc" <<'PY'
+python3 - "$port" "$test_cluster" "$cluster_replicas" "$trade_rpc" "$social_rpc" <<'PY'
 import socket
 import sys
 
@@ -40,6 +43,10 @@ if sys.argv[4] == '1':
     if port + 24 > 65535:
         sys.exit('Choose a lower STAGE7_BASE_PORT for the Trade fixture')
     ports.extend(range(port + 17, port + 25))
+if sys.argv[5] == '1':
+    if port + 29 > 65535:
+        sys.exit('Choose a lower STAGE7_BASE_PORT for the Social fixture')
+    ports.extend(range(port + 17, port + 30))
 for number in ports:
     with socket.socket() as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -68,7 +75,7 @@ export SECKILL_USER_LIMIT=0 SECKILL_OUTBOX_LIMIT=0 SECKILL_PENDING_LIMIT=0 SECKI
 mysql=("$MYSQL_BIN_DIR/mysql" --no-defaults -u root --socket="$work/mysql.sock")
 redis=("$redis_bin/redis-cli" --raw -p "$((port+2))")
 benchmark_pid= mysql_pid= redis_pid= kafka_pid= api_pid= worker_pid= second_pid= second_worker_pid=
-social_sampler_pid= trade_pid= shop_pid= etcd_pid=
+social_sampler_pid= trade_pid= shop_pid= etcd_pid= social_pid= second_social_pid= user_rpc_pid= dedicated_trade_worker_pid=
 scale_worker_pids=()
 cluster_pids=()
 voucher_id=9700
@@ -92,6 +99,10 @@ cleanup() {
     stop "$benchmark_pid" || true
     stop "$social_sampler_pid" || true
     stop "$trade_pid" || true
+    stop "$dedicated_trade_worker_pid" || true
+    stop "$social_pid" || true
+    stop "$second_social_pid" || true
+    stop "$user_rpc_pid" || true
     stop "$shop_pid" || true
     stop "$etcd_pid" || true
     for pid in "${scale_worker_pids[@]}"; do stop "$pid" || true; done
@@ -118,7 +129,7 @@ cleanup() {
     for dir in "${external_dirs[@]}"; do rm -r -- "$dir"; done
     rm -rf -- "$work/source" "$work/kafka-logs" "$work/restored" "$work/seckill-bench" "$work/etcd-data"
     if [[ "$mode" != capacity ]]; then
-        rm -f -- "$work/api" "$work/worker" "$work/trade-rpc" "$work/trade-worker" "$work/gateway" "$work/shop"
+        rm -f -- "$work/api" "$work/worker" "$work/trade-rpc" "$work/trade-worker" "$work/gateway" "$work/shop" "$work/social-rpc" "$work/social-worker" "$work/user-rpc"
     fi
 }
 trap cleanup EXIT
@@ -256,6 +267,7 @@ wait_ready() {
     curl -fsS --max-time 3 "http://$addr/health/ready"
 }
 start_api() {
+    if [[ "$social_rpc" == 1 ]]; then start_social_gateway; return; fi
     if [[ "$trade_rpc" == 1 ]]; then start_trade_gateway; return; fi
     KAFKA_BROKERS= OBSERVABILITY_ADDR="127.0.0.1:$((port+6))" "$work/api" >>"$work/api.log" 2>&1 & api_pid=$!
     wait_ready "$HTTP_ADDR"
@@ -263,6 +275,7 @@ start_api() {
 start_worker() {
     local binary=worker
     if [[ "$trade_rpc" == 1 ]]; then binary=trade-worker; fi
+    if [[ "$social_rpc" == 1 ]]; then binary=social-worker; fi
     OBSERVABILITY_ADDR="127.0.0.1:$((port+7))" "$work/$binary" >>"$work/worker.log" 2>&1 & worker_pid=$!
     wait_ready "$WORKER_HEALTH_ADDR"
 }
@@ -285,9 +298,10 @@ wait_confirmed() {
     return 1
 }
 wait_empty() {
-    local expected=${1:-4} attempt
+    local expected=${1:-4} attempt metrics_port=$((port+7))
+    if [[ "$social_rpc" == 1 ]]; then metrics_port=$((port+25)); fi
     for attempt in $(seq 1 120); do
-        if curl -fsS --max-time 3 "http://127.0.0.1:$((port+7))/metrics" | awk -v expected="$expected" '
+        if curl -fsS --max-time 3 "http://127.0.0.1:$metrics_port/metrics" | awk -v expected="$expected" '
             /^hmdp_seckill_kafka_lag\{/ {lag += $2; n++}
             /^hmdp_seckill_queue_size\{/ {size += $2; queues++}
             END {exit !(n==expected && queues==2 && lag==0 && size==0)}'; then return; fi
@@ -320,9 +334,13 @@ start_redis "$work/source/redis"
 if [[ "$test_cluster" == 1 ]]; then start_cluster; fi
 "$KAFKA_BIN_DIR/kafka-storage.sh" format -t "$("$KAFKA_BIN_DIR/kafka-storage.sh" random-uuid)" -c "$work/kafka.properties" >/dev/null
 start_kafka "$work/kafka.properties"
-if [[ "$trade_rpc" == 1 ]]; then
+if [[ "$trade_rpc" == 1 || "$social_rpc" == 1 ]]; then
     source scripts/trade-stage5.sh
     prepare_trade_fixture
+fi
+if [[ "$social_rpc" == 1 ]]; then
+    source scripts/social-stage6.sh
+    prepare_social_fixture
 fi
 if [[ "$mode" == trade ]]; then
     run_trade_handoff

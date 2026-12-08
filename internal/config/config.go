@@ -14,6 +14,7 @@ type Config struct {
 	HTTPIdleTimeout        time.Duration
 	WorkerHealthAddr       string
 	ExternalTradeWorker    bool
+	ExternalSocialWorker   bool
 	ObservabilityAddr      string
 	PprofEnabled           bool
 	InventoryAuditInterval time.Duration
@@ -93,6 +94,7 @@ func Load() Config {
 		}
 	}
 
+	externalSocialWorker, _ := strconv.ParseBool(env("EXTERNAL_SOCIAL_WORKER", "false"))
 	externalTradeWorker, _ := strconv.ParseBool(env("EXTERNAL_TRADE_WORKER", "false"))
 	pprofEnabled, _ := strconv.ParseBool(env("PPROF_ENABLED", "false"))
 	authDevLogCodes, _ := strconv.ParseBool(env("AUTH_DEV_LOG_CODES", "false"))
@@ -129,6 +131,7 @@ func Load() Config {
 		HTTPIdleTimeout:        durationEnv("HTTP_IDLE_TIMEOUT", time.Minute),
 		WorkerHealthAddr:       env("WORKER_HEALTH_ADDR", "127.0.0.1:8081"),
 		ExternalTradeWorker:    externalTradeWorker,
+		ExternalSocialWorker:   externalSocialWorker,
 		ObservabilityAddr:      env("OBSERVABILITY_ADDR", ""),
 		PprofEnabled:           pprofEnabled,
 		InventoryAuditInterval: durationEnv("SECKILL_AUDIT_INTERVAL", time.Minute),

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
@@ -40,6 +41,8 @@ type Service struct {
 	balanceFanout      bool
 	outboxBatch        int
 	metrics            *metrics
+	profiles           ProfileSource
+	shopExists         func(context.Context, uint64) (bool, error)
 }
 
 func New(db *gorm.DB, cache *redis.Client, logger *slog.Logger) *Service {
@@ -97,7 +100,7 @@ func (s *Service) ConfigureNotificationPull(minFollowers int) {
 	s.pullMinFollowers = minFollowers
 }
 
-type blogInput struct {
+type BlogInput struct {
 	ShopID  uint64 `json:"shopId" binding:"required"`
 	Title   string `json:"title" binding:"required,max=255"`
 	Images  string `json:"images" binding:"max=2048"`
@@ -125,21 +128,28 @@ type blogView struct {
 	RankLiked *uint32 `json:"-" gorm:"column:rank_liked"`
 }
 
-type profile struct {
-	ID       uint64 `json:"id"`
-	NickName string `json:"nickName"`
-	Icon     string `json:"icon"`
-}
+type profile = auth.Profile
 
-func (s *Service) publish(ctx context.Context, author uint64, input blogInput) (uint64, error) {
+func (s *Service) publish(ctx context.Context, author uint64, input BlogInput) (uint64, error) {
+	if s.shopExists != nil {
+		ok, err := s.shopExists(ctx, input.ShopID)
+		if err != nil {
+			return 0, err
+		}
+		if !ok {
+			return 0, errInvalidShop
+		}
+	}
 	item := Blog{ShopID: input.ShopID, UserID: author, Title: input.Title, Images: input.Images, Content: input.Content}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var shop struct{ ID uint64 }
-		if err := tx.Table("tb_shop").Select("id").Take(&shop, "id = ?", input.ShopID).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return errInvalidShop
+		if s.shopExists == nil {
+			var shop struct{ ID uint64 }
+			if err := tx.Table("tb_shop").Select("id").Take(&shop, "id = ?", input.ShopID).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return errInvalidShop
+				}
+				return err
 			}
-			return err
 		}
 		if s.pullMinFollowers > 0 {
 			var reachedThreshold bool
@@ -169,17 +179,26 @@ func (s *Service) publish(ctx context.Context, author uint64, input blogInput) (
 	return item.ID, err
 }
 
-const blogViewColumns = "b.id, b.shop_id, b.user_id, b.title, b.images, b.content, COALESCE(b.liked, 0) AS liked, COALESCE(b.comments, 0) AS comments, b.create_time, COALESCE(u.nick_name, '') AS name, COALESCE(u.icon, '') AS icon, (l.user_id IS NOT NULL) AS is_like"
+const blogViewColumns = "b.id, b.shop_id, b.user_id, b.title, b.images, b.content, COALESCE(b.liked, 0) AS liked, COALESCE(b.comments, 0) AS comments, b.create_time, (l.user_id IS NOT NULL) AS is_like"
 
 func (s *Service) blogs(ctx context.Context, viewer uint64) *gorm.DB {
-	return blogsQuery(s.db.WithContext(ctx), viewer)
+	return s.blogsQuery(s.db.WithContext(ctx), viewer)
 }
 
-func blogsQuery(db *gorm.DB, viewer uint64) *gorm.DB {
-	return db.Table("tb_blog AS b").
-		Select(blogViewColumns).
-		Joins("LEFT JOIN tb_user u ON u.id = b.user_id").
+func (s *Service) blogColumns() string {
+	if s.profiles != nil {
+		return blogViewColumns
+	}
+	return blogViewColumns + ", COALESCE(u.nick_name, '') AS name, COALESCE(u.icon, '') AS icon"
+}
+
+func (s *Service) blogsQuery(db *gorm.DB, viewer uint64) *gorm.DB {
+	query := db.Table("tb_blog AS b").Select(s.blogColumns()).
 		Joins("LEFT JOIN social_blog_likes l ON l.blog_id = b.id AND l.user_id = ?", viewer)
+	if s.profiles == nil {
+		query = query.Joins("LEFT JOIN tb_user u ON u.id = b.user_id")
+	}
+	return query
 }
 
 func (s *Service) changeLike(ctx context.Context, blogID, viewer uint64, desired bool) error {

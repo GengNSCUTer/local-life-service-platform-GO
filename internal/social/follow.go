@@ -16,6 +16,15 @@ func (s *Service) changeFollow(ctx context.Context, viewer, target uint64, follo
 	if viewer == target {
 		return errInvalidFollow
 	}
+	if follow && s.profiles != nil {
+		exists, err := s.userExists(ctx, target)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return errInvalidFollow
+		}
+	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`INSERT INTO social_follow_versions (user_id, revision) VALUES (?, 1)
 			ON DUPLICATE KEY UPDATE revision = revision + 1`, viewer).Error; err != nil {
@@ -24,12 +33,14 @@ func (s *Service) changeFollow(ctx context.Context, viewer, target uint64, follo
 		if !follow {
 			return tx.Exec("DELETE FROM social_follows WHERE user_id = ? AND follow_user_id = ?", viewer, target).Error
 		}
-		var account profile
-		if err := tx.Table("tb_user").Select("id").Take(&account, "id = ?", target).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return errInvalidFollow
+		if s.profiles == nil {
+			var account profile
+			if err := tx.Table("tb_user").Select("id").Take(&account, "id = ?", target).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return errInvalidFollow
+				}
+				return err
 			}
-			return err
 		}
 		return tx.Exec(`INSERT INTO social_follows (user_id, follow_user_id) VALUES (?, ?)
 			ON DUPLICATE KEY UPDATE follow_user_id = follow_user_id`, viewer, target).Error
