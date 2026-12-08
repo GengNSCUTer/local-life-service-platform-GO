@@ -6,15 +6,15 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 : "${KAFKA_BIN_DIR:?set KAFKA_BIN_DIR to the Kafka bin directory}"
 redis_bin=${REDIS_BIN_DIR:-/usr/bin}
 mode=${1:-restore}
-case "$mode" in restore|soak|capacity|catalog|social|social-hot|orders|worker-scale|trade|microservices-db) ;; *) echo 'usage: scripts/stage7-local.sh [restore|soak|capacity|catalog|social|social-hot|orders|worker-scale|trade|microservices-db]' >&2; exit 2 ;; esac
+case "$mode" in restore|soak|capacity|catalog|social|social-hot|orders|worker-scale|trade|microservices-db|payment) ;; *) echo 'usage: scripts/stage7-local.sh [restore|soak|capacity|catalog|social|social-hot|orders|worker-scale|trade|microservices-db|payment]' >&2; exit 2 ;; esac
 port=${STAGE7_BASE_PORT:-29840}
 social_rpc=${SOCIAL_HOT_RPC:-0}
 [[ "$social_rpc" =~ ^[01]$ ]]
 if [[ "$social_rpc" == 1 && "$mode" != social-hot && "$mode" != social ]]; then exit 2; fi
 trade_rpc=${ORDER_TEST_TRADE_RPC:-0}
-if [[ "$mode" == trade ]]; then trade_rpc=1; fi
+if [[ "$mode" == trade || "$mode" == payment ]]; then trade_rpc=1; fi
 [[ "$trade_rpc" =~ ^[01]$ ]]
-if [[ "$trade_rpc" == 1 && "$mode" != trade && "$mode" != orders ]]; then exit 2; fi
+if [[ "$trade_rpc" == 1 && "$mode" != trade && "$mode" != orders && "$mode" != payment ]]; then exit 2; fi
 export SECKILL_REDIS_SHARDED=false SECKILL_REDIS_CLUSTER_ADDRS= SECKILL_STOCK_BUCKETS=1
 test_cluster=0
 if [[ "$mode" == orders ]]; then
@@ -129,7 +129,7 @@ cleanup() {
     for dir in "${external_dirs[@]}"; do rm -r -- "$dir"; done
     rm -rf -- "$work/source" "$work/kafka-logs" "$work/restored" "$work/seckill-bench" "$work/etcd-data"
     if [[ "$mode" != capacity ]]; then
-        rm -f -- "$work/api" "$work/worker" "$work/trade-rpc" "$work/trade-worker" "$work/gateway" "$work/shop" "$work/social-rpc" "$work/social-worker" "$work/user-rpc" "$work/user-worker" "$work/profile-sync"
+        rm -f -- "$work/api" "$work/worker" "$work/trade-rpc" "$work/trade-worker" "$work/gateway" "$work/shop" "$work/social-rpc" "$work/social-worker" "$work/user-rpc" "$work/user-worker" "$work/profile-sync" "$work/payment-rpc" "$work/payment-worker"
     fi
 }
 trap cleanup EXIT
@@ -348,6 +348,11 @@ fi
 if [[ "$social_rpc" == 1 ]]; then
     source scripts/social-stage6.sh
     prepare_social_fixture
+fi
+if [[ "$mode" == payment ]]; then
+    source scripts/payment-stage8.sh
+    verify_payment_saga
+    exit 0
 fi
 if [[ "$mode" == trade ]]; then
     run_trade_handoff

@@ -13,6 +13,7 @@ service Trade {
   rpc GetOrder(OrderID) returns (Order);
   rpc ListOrders(OrderListRequest) returns (OrderList);
   rpc CancelOrder(OrderID) returns (Cancellation);
+  rpc StartPayment(OrderID) returns (OrderPayment);
 }
 
 message VoucherID { uint64 id = 1; }
@@ -63,6 +64,12 @@ message Order {
   string status = 3;
   google.protobuf.Timestamp created_at = 4;
   google.protobuf.Timestamp cancelled_at = 5;
+  string payment_status = 6;
+}
+message OrderPayment {
+  string payment_id = 1;
+  uint64 amount = 2;
+  string status = 3;
 }
 message Cancellation {
   Order order = 1;

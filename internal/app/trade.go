@@ -35,6 +35,11 @@ func OpenTradeAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	}
 	registry := diagnosticsRegistry(deps)
 	orders := deps.seckillService(cfg, logger)
+	if cfg.TradeSimulatedPayment {
+		if err := orders.EnablePayment(ready); err != nil {
+			return nil, nil, errors.Join(err, deps.close())
+		}
+	}
 	orders.RegisterMetrics(registry, false)
 	limits := traffic.NewLimiter(deps.redis, registry)
 	stop, err := startDiagnostics(cfg.ObservabilityAddr, cfg.PprofEnabled, registry, logger)

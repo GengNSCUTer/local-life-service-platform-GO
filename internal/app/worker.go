@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/paymentsaga"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/observe"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/seckill"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/social"
@@ -27,6 +28,7 @@ func RunTradeWorker(ctx context.Context, cfg config.Config, logger *slog.Logger)
 // RunWorker owns the background jobs and serves only health endpoints.
 func RunWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	cfg.SocialProfileConsumer = false
+	cfg.TradeSimulatedPayment = false
 	if cfg.ExternalTradeWorker && cfg.ExternalSocialWorker {
 		return errors.New("legacy worker has no enabled jobs")
 	}
@@ -73,6 +75,9 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger, name
 	var expected int32
 	if tradeEnabled {
 		expected++
+		if cfg.TradeSimulatedPayment {
+			expected++
+		}
 	}
 	if socialEnabled {
 		expected++
@@ -99,6 +104,14 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger, name
 	var vouchers *voucher.Service
 	if tradeEnabled {
 		service = deps.seckillService(cfg, logger)
+		if cfg.TradeSimulatedPayment {
+			check, cancel := context.WithTimeout(ctx, 3*time.Second)
+			err := service.EnablePayment(check)
+			cancel()
+			if err != nil {
+				return err
+			}
+		}
 		service.RegisterMetrics(registry, true)
 		vouchers = voucher.New(deps.mysql, logger, cfg.VoucherAdminUserID, service)
 	}
@@ -136,7 +149,7 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger, name
 }
 
 func startBackground(ctx context.Context, cfg config.Config, deps *clients, service *seckill.Service, community *social.Service, vouchers *voucher.Service, ready func()) (<-chan error, int) {
-	done := make(chan error, tradeLoops+2)
+	done := make(chan error, tradeLoops+3)
 	count := 0
 	if community != nil {
 		count++
@@ -163,6 +176,13 @@ func startBackground(ctx context.Context, cfg config.Config, deps *clients, serv
 		vouchers.RunStockInitialization(ctx)
 		done <- nil
 	}()
+	if cfg.TradeSimulatedPayment {
+		count++
+		go func() {
+			done <- paymentsaga.Run(ctx, deps.mysql, cfg.KafkaBrokers, paymentsaga.Results, paymentsaga.Commands,
+				"hmdp-trade-payment-results-v1", service.ApplyPaymentResult, slog.Default(), ready)
+		}()
+	}
 	return done, count + tradeLoops
 }
 

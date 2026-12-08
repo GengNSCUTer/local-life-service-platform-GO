@@ -17,6 +17,7 @@ type Config struct {
 	HTTPIdleTimeout        time.Duration
 	WorkerHealthAddr       string
 	ExternalTradeWorker    bool
+	TradeSimulatedPayment  bool
 	ExternalSocialWorker   bool
 	ObservabilityAddr      string
 	PprofEnabled           bool
@@ -137,6 +138,7 @@ func Load() Config {
 		HTTPIdleTimeout:        durationEnv("HTTP_IDLE_TIMEOUT", time.Minute),
 		WorkerHealthAddr:       env("WORKER_HEALTH_ADDR", "127.0.0.1:8081"),
 		ExternalTradeWorker:    externalTradeWorker,
+		TradeSimulatedPayment:  env("TRADE_SIMULATED_PAYMENT", "false") == "true",
 		ExternalSocialWorker:   externalSocialWorker,
 		ObservabilityAddr:      env("OBSERVABILITY_ADDR", ""),
 		PprofEnabled:           pprofEnabled,

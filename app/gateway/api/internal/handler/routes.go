@@ -117,6 +117,11 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 			},
 			{
 				Method:  http.MethodPost,
+				Path:    "/voucher-order/:id/payment",
+				Handler: StartPaymentHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
 				Path:    "/voucher-order/seckill/:id",
 				Handler: SubmitSeckillHandler(serverCtx),
 			},

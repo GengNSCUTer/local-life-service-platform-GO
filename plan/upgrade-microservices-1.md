@@ -20,7 +20,7 @@ tags: [architecture, migration, go-zero, grpc]
 | 改造分支 | `refactor/microservices` |
 | 阶段推送 | 每完成一个阶段，将该阶段的代码、文档和验收记录提交到 `refactor/microservices`，并推送一次到 GitHub。 |
 | 单体对照基线 | `master` 的 `2f50fe126226eb76d51f15878e7bdc3a6257e50f`，已与 GitHub 核对 |
-| 当前执行进度 | 7/10。阶段 07 已通过分库迁移、跨库授权和用户资料投影恢复验收。见[单体基线报告](baseline-microservices-1.md)、[接口与依赖清单](phase-01-microservices-inventory.md)、[阶段 02 联调记录](phase-02-go-zero-grpc.md)、[阶段 03 User / Gateway 联调](phase-03-user-gateway.md)、[阶段 04 Shop / etcd 联调](phase-04-shop-etcd.md)、[阶段 05 Trade 联调](phase-05-trade.md)、[阶段 06 Social 联调](phase-06-social.md)和[阶段 07 分库与资料投影](phase-07-domain-data.md) |
+| 当前执行进度 | 8/10。阶段 08 已通过模拟支付、退款、库存补偿和故障重放验收。见[单体基线报告](baseline-microservices-1.md)、[接口与依赖清单](phase-01-microservices-inventory.md)、[阶段 02 联调记录](phase-02-go-zero-grpc.md)、[阶段 03 User / Gateway 联调](phase-03-user-gateway.md)、[阶段 04 Shop / etcd 联调](phase-04-shop-etcd.md)、[阶段 05 Trade 联调](phase-05-trade.md)、[阶段 06 Social 联调](phase-06-social.md)、[阶段 07 分库与资料投影](phase-07-domain-data.md)和[阶段 08 模拟支付](phase-08-simulated-payment.md) |
 | 工期 | 按下表逐阶段相加为 19–26 个学习与开发日，压测复测和停写演练单独计时 |
 
 ## 1. Requirements & Constraints
@@ -152,8 +152,8 @@ flowchart LR
 
 | Task | Description | Completed | Date |
 |------|-------------|-----------|------|
-| TASK-018 | 新建 `app/payment/rpc/payment.proto`、`migrations/payment/`，在 Trade 增加独立支付状态。现有 `confirmed` 表示库存扣减和订单落库；沿用该订单含义。定义付款、退款、回调与订单状态转换，使用唯一支付单号、回调事件 ID 和唯一退款请求号。只处理模拟资金。 | | |
-| TASK-019 | 由 Trade 订单状态转换协调 Saga，依赖本地事务、Outbox 和可重放事件发布支付请求/结果及退款结果。落单后才允许发起支付；取消和支付成功在 Trade 内用同一订单的条件更新判定胜负。取消先落定时将迟到的成功支付转为幂等退款，支付先落定时按已支付规则走退款。沿用交易库存补偿幂等与对账，覆盖 TEST-007 的重复、乱序、宕机和补偿。 | | |
+| TASK-018 | 新建 `app/payment/rpc/payment.proto`、`migrations/payment/`，在 Trade 增加独立支付状态。现有 `confirmed` 表示库存扣减和订单落库；沿用该订单含义。定义付款、退款、回调与订单状态转换，使用唯一支付单号、回调事件 ID 和唯一退款请求号。只处理模拟资金。 | ✅ | 2026-12-08 |
+| TASK-019 | 由 Trade 订单状态转换协调 Saga，依赖本地事务、Outbox 和可重放事件发布支付请求/结果及退款结果。落单后才允许发起支付；取消和支付成功在 Trade 内用同一订单的条件更新判定胜负。取消先落定时将迟到的成功支付转为幂等退款，支付先落定时按已支付规则走退款。沿用交易库存补偿幂等与对账，覆盖 TEST-007 的重复、乱序、宕机和补偿。 | ✅ | 2026-12-08 |
 
 ### Implementation Phase 9
 

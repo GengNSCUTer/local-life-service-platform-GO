@@ -101,6 +101,9 @@ service gateway-api {
 
     @handler CancelOrder
     post /voucher-order/:id/cancel
+
+    @handler StartPayment
+    post /voucher-order/:id/payment
 }
 
 service gateway-api {

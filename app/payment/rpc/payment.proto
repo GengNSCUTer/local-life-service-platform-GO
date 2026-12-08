@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package hmdp.payment.v1;
+option go_package = "./paymentpb";
+
+service Payment {
+  rpc GetPayment(PaymentID) returns (PaymentRecord);
+  rpc Capture(CaptureRequest) returns (PaymentRecord);
+}
+
+message PaymentID { string id = 1; }
+message CaptureRequest {
+  string payment_id = 1;
+  string event_id = 2;
+}
+message PaymentRecord {
+  string payment_id = 1;
+  string order_id = 2;
+  uint64 amount = 3;
+  string status = 4;
+}

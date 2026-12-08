@@ -42,6 +42,7 @@ type Admission struct {
 }
 
 type Service struct {
+	paymentEnabled   bool
 	db               *gorm.DB
 	redis            *redis.Client
 	shardRedis       *redis.ClusterClient

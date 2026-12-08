@@ -1,0 +1,61 @@
+package main
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"flag"
+	"net/netip"
+	"time"
+
+	"github.com/GengNSCUTer/local-life-service-platform-GO/app/payment/rpc/internal/config"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/app/payment/rpc/internal/server"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/app/payment/rpc/internal/svc"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/app/payment/rpc/paymentpb"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
+	platform "github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/payment"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/database"
+	"github.com/zeromicro/go-zero/core/conf"
+	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/service"
+	"github.com/zeromicro/go-zero/zrpc"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+)
+
+func main() {
+	file := flag.String("f", "app/payment/rpc/etc/payment.yaml", "the config file")
+	flag.Parse()
+	var cfg config.Config
+	conf.MustLoad(*file, &cfg, conf.UseEnv())
+	addr, err := netip.ParseAddrPort(cfg.ListenOn)
+	if err != nil || !addr.Addr().IsLoopback() || addr.Port() == 0 || len(cfg.CallerToken) < 32 ||
+		(cfg.Mode != service.DevMode && cfg.Mode != service.TestMode) {
+		logx.Must(errors.New("Payment RPC requires dev/test mode, loopback and a simulation caller token"))
+	}
+	cfg.Middlewares.Stat = false
+	db, pool, err := database.Open(platform.Load().MySQLConfig())
+	logx.Must(err)
+	defer pool.Close()
+	payments := payment.New(db)
+	check, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	err = payments.CheckSchema(check)
+	cancel()
+	logx.Must(err)
+	rpc := zrpc.MustNewServer(cfg.RpcServerConf, func(g *grpc.Server) {
+		paymentpb.RegisterPaymentServer(g, server.NewPaymentServer(&svc.ServiceContext{Payments: payments}))
+	})
+	defer rpc.Stop()
+	rpc.AddUnaryInterceptors(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+		values := metadata.ValueFromIncomingContext(ctx, auth.CallerTokenMetadata)
+		if len(values) != 1 || subtle.ConstantTimeCompare([]byte(values[0]), []byte(cfg.CallerToken)) != 1 {
+			return nil, status.Error(codes.PermissionDenied, "simulation caller required")
+		}
+		return next(ctx, req)
+	})
+	logx.Infof("starting simulated Payment RPC at %s", cfg.ListenOn)
+	rpc.Start()
+}

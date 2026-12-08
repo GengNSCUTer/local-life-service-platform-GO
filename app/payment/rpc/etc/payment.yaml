@@ -1,0 +1,8 @@
+Name: payment.rpc
+Mode: dev
+ListenOn: 127.0.0.1:18087
+Timeout: 3500
+Health: false
+DevServer:
+  Enabled: false
+CallerToken: "${HMDP_PAYMENT_RPC_CALLER_TOKEN}"

@@ -214,3 +214,17 @@ func CancelOrderHandler(s *svc.ServiceContext) http.HandlerFunc {
 		return result, nil
 	})
 }
+
+func StartPaymentHandler(s *svc.ServiceContext) http.HandlerFunc {
+	return tradeHandler(s, tradeMember, func(_ http.ResponseWriter, r *http.Request) (tradeResult, error) {
+		row, err := s.Trade.StartPayment(r.Context(), &tradepb.OrderID{Id: pathvar.Vars(r)["id"]})
+		if err != nil {
+			return tradeResult{}, err
+		}
+		code := http.StatusAccepted
+		if row.Status == "paid" {
+			code = http.StatusOK
+		}
+		return tradeResult{code: code, data: seckill.Payment{PaymentID: row.PaymentId, Amount: row.Amount, Status: row.Status}}, nil
+	})
+}

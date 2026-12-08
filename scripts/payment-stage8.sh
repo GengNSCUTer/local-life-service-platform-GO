@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Sourced by stage7-local.sh with disposable loopback databases and Kafka.
+verify_payment_saga() {
+    local trade_db=hmdp_stage8_trade payment_db=hmdp_stage8_payment payment_user=stage8_payment
+    local payment_password=stage8_local_payment sql topic
+    umask 077
+    "${mysql[@]}" -e "CREATE DATABASE $trade_db; CREATE DATABASE $payment_db;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON \`hmdp\\_stage8\\_trade\`.* TO '$MYSQL_USER'@'127.0.0.1';
+        CREATE USER '$payment_user'@'127.0.0.1' IDENTIFIED BY '$payment_password';
+        GRANT SELECT, INSERT, UPDATE, DELETE ON \`hmdp\\_stage8\\_payment\`.* TO '$payment_user'@'127.0.0.1';"
+    for sql in migrations/trade/*.sql; do "${mysql[@]}" "$trade_db" < "$sql" >/dev/null; done
+    for sql in migrations/payment/*.sql; do "${mysql[@]}" "$payment_db" < "$sql" >/dev/null; done
+    local output
+    if output=$(MYSQL_PWD=$payment_password "$MYSQL_BIN_DIR/mysql" --no-defaults -h127.0.0.1 -P "$((port+1))" -u "$payment_user" "$payment_db" \
+        -e "SELECT id FROM $trade_db.seckill_orders LIMIT 1" 2>&1); then
+        printf 'Payment account can read Trade\n' >&2; return 1
+    fi
+    [[ $output == *'ERROR 1142'* || $output == *'ERROR 1044'* ]]
+    if output=$(MYSQL_PWD=$MYSQL_PASSWORD "$MYSQL_BIN_DIR/mysql" --no-defaults -h127.0.0.1 -P "$((port+1))" -u "$MYSQL_USER" "$trade_db" \
+        -e "SELECT payment_id FROM $payment_db.simulated_payments LIMIT 1" 2>&1); then
+        printf 'Trade account can read Payment\n' >&2; return 1
+    fi
+    [[ $output == *'ERROR 1142'* || $output == *'ERROR 1044'* ]]
+    for topic in hmdp.trade.payment-command.v1 hmdp.payment.trade-result.v1; do
+        "$KAFKA_BIN_DIR/kafka-topics.sh" --bootstrap-server "$KAFKA_BROKERS" --create --topic "$topic" --partitions 3 --replication-factor 1
+    done
+    export MYSQL_DATABASE=$trade_db TRADE_SIMULATED_PAYMENT=true
+    export HMDP_PAYMENT_RPC_CALLER_TOKEN=$(openssl rand -hex 32)
+    local payment_addr="127.0.0.1:$((port+18))"
+    sed "s/127.0.0.1:18087/$payment_addr/" app/payment/rpc/etc/payment.yaml > "$work/payment.yaml"
+    go build -o "$work/payment-rpc" ./app/payment/rpc
+    go build -o "$work/payment-worker" ./app/payment/worker
+    MYSQL_DATABASE=$payment_db MYSQL_USER=$payment_user MYSQL_PASSWORD=$payment_password \
+        "$work/payment-rpc" -f "$work/payment.yaml" > "$work/payment-rpc.log" 2>&1 & second_pid=$!
+    local retry
+    for retry in $(seq 1 100); do
+        if (true >/dev/tcp/127.0.0.1/"$((port+18))") 2>/dev/null; then break; fi
+        kill -0 "$second_pid"
+        sleep .2
+    done
+    start_trade_gateway
+    seed_sessions 4 > "$work/sessions.log"
+    "${mysql[@]}" "$trade_db" -e "INSERT INTO tb_voucher (id, title, pay_value, type) VALUES ($voucher_id,'stage08 voucher',1234,1)"
+    local starts
+    starts=$(date -u -d '+3 seconds' +%FT%TZ)
+    "$work/api" prepare-seckill -voucher-id "$voucher_id" -stock 4 -starts-at "$starts" -ends-at "$(date -u -d '+20 minutes' +%FT%TZ)"
+    while (( $(date +%s) < $(date -d "$starts" +%s) )); do sleep .2; done
+    HMDP_STAGE08_WORK=$work HMDP_STAGE08_PAYMENT_ADDR=$payment_addr HMDP_STAGE08_PAYMENT_DB=$payment_db \
+        HMDP_STAGE08_PAYMENT_USER=$payment_user HMDP_STAGE08_PAYMENT_PASSWORD=$payment_password \
+        HMDP_STAGE08_VOUCHER=$voucher_id go test -count=1 -v ./tests/contract -run '^TestStage08PaymentSaga$' | tee "$work/payment-acceptance.log"
+    "$work/api" audit-seckill -voucher-id "$voucher_id" | tee "$work/payment-inventory-audit.json" | python3 -c \
+        'import json,sys; r=json.load(sys.stdin); assert r["status"]=="consistent" and r["confirmedOrders"]==1 and r["mysqlRemaining"]==r["redisRemaining"]==3, r; print(r)'
+}

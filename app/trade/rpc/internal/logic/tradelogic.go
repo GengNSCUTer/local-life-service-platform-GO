@@ -173,6 +173,24 @@ func (l *TradeLogic) CancelOrder(in *tradepb.OrderID) (*tradepb.Cancellation, er
 	return &tradepb.Cancellation{Order: codec.EncodeOrder(result.Order), CompensationPending: result.CompensationPending}, nil
 }
 
+func NewStartPaymentLogic(ctx context.Context, svc *svc.ServiceContext) *TradeLogic {
+	return &TradeLogic{ctx: ctx, services: svc}
+}
+
+func (l *TradeLogic) StartPayment(in *tradepb.OrderID) (*tradepb.OrderPayment, error) {
+	buyer := l.userID()
+	if err := orderRequest(buyer, in.Id); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(l.ctx, 3*time.Second)
+	defer cancel()
+	payment, err := l.services.Orders.StartPayment(ctx, in.Id, buyer)
+	if err != nil {
+		return nil, l.orderError(err)
+	}
+	return &tradepb.OrderPayment{PaymentId: payment.PaymentID, Amount: payment.Amount, Status: payment.Status}, nil
+}
+
 func orderRequest(userID uint64, id string) error {
 	if userID == 0 {
 		return status.Error(codes.Unauthenticated, "valid session required")
@@ -214,6 +232,10 @@ func (l *TradeLogic) orderError(err error) error {
 	switch {
 	case errors.Is(err, seckill.ErrOrderNotFound):
 		return status.Error(codes.NotFound, "order not found")
+	case errors.Is(err, seckill.ErrPaymentDisabled):
+		return status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, seckill.ErrPaymentState):
+		return status.Error(codes.Aborted, err.Error())
 	case errors.Is(err, seckill.ErrOrderState):
 		return status.Error(codes.Aborted, "order cannot be cancelled in its current state")
 	default:

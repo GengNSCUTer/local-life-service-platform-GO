@@ -42,11 +42,11 @@ func DecodeCreate(in *tradepb.CreateVoucherRequest) voucher.WriteRequest {
 }
 
 func EncodeOrder(row seckill.Order) *tradepb.Order {
-	return &tradepb.Order{OrderId: row.ID, VoucherId: row.VoucherID, Status: row.Status, CreatedAt: timestamppb.New(row.CreatedAt), CancelledAt: encodeTime(row.CancelledAt)}
+	return &tradepb.Order{OrderId: row.ID, VoucherId: row.VoucherID, Status: row.Status, PaymentStatus: row.PaymentStatus, CreatedAt: timestamppb.New(row.CreatedAt), CancelledAt: encodeTime(row.CancelledAt)}
 }
 
 func DecodeOrder(row *tradepb.Order) seckill.Order {
-	return seckill.Order{ID: row.OrderId, VoucherID: row.VoucherId, Status: row.Status, CreatedAt: row.CreatedAt.AsTime(), CancelledAt: decodeTime(row.CancelledAt)}
+	return seckill.Order{ID: row.OrderId, VoucherID: row.VoucherId, Status: row.Status, PaymentStatus: row.PaymentStatus, CreatedAt: row.CreatedAt.AsTime(), CancelledAt: decodeTime(row.CancelledAt)}
 }
 
 func encodeTime(t *time.Time) *timestamppb.Timestamp {

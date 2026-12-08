@@ -21,6 +21,7 @@ type (
 	OrderID              = tradepb.OrderID
 	OrderList            = tradepb.OrderList
 	OrderListRequest     = tradepb.OrderListRequest
+	OrderPayment         = tradepb.OrderPayment
 	Submission           = tradepb.Submission
 	SubmitRequest        = tradepb.SubmitRequest
 	Voucher              = tradepb.Voucher
@@ -36,6 +37,7 @@ type (
 		GetOrder(ctx context.Context, in *OrderID, opts ...grpc.CallOption) (*Order, error)
 		ListOrders(ctx context.Context, in *OrderListRequest, opts ...grpc.CallOption) (*OrderList, error)
 		CancelOrder(ctx context.Context, in *OrderID, opts ...grpc.CallOption) (*Cancellation, error)
+		StartPayment(ctx context.Context, in *OrderID, opts ...grpc.CallOption) (*OrderPayment, error)
 	}
 
 	defaultTrade struct {
@@ -82,4 +84,9 @@ func (m *defaultTrade) ListOrders(ctx context.Context, in *OrderListRequest, opt
 func (m *defaultTrade) CancelOrder(ctx context.Context, in *OrderID, opts ...grpc.CallOption) (*Cancellation, error) {
 	client := tradepb.NewTradeClient(m.cli.Conn())
 	return client.CancelOrder(ctx, in, opts...)
+}
+
+func (m *defaultTrade) StartPayment(ctx context.Context, in *OrderID, opts ...grpc.CallOption) (*OrderPayment, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.StartPayment(ctx, in, opts...)
 }

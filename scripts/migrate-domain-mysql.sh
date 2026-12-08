@@ -28,10 +28,11 @@ declare -A tables=(
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
 apply_migrations() {
-    local domain=$1 target=$2 phase=$3 file
+    local domain=$1 target=$2 phase=$3 file name
     for file in "$root"/migrations/"$domain"/*.sql; do
-        if [[ $phase == base && ${file##*/} == 025_* ]]; then continue; fi
-        if [[ $phase == profile && ${file##*/} != 025_* ]]; then continue; fi
+        name=${file##*/}
+        if [[ $phase == base && ${name:0:3} > 024 ]]; then continue; fi
+        if [[ $phase == extensions && ${name:0:3} < 025 ]]; then continue; fi
         "${mysql[@]}" "$target" < "$file" >/dev/null
     done
 }
@@ -123,6 +124,6 @@ for domain in "${domains[@]}"; do
     awk -v tables="${tables[$domain]}" 'BEGIN {n = split(tables, names); for (i=1; i<=n; i++) owned[names[i]] = 1} $1 in owned' \
         "$backup/source-fk.tsv" > "$backup/$domain-source-fk.tsv"
     diff -u "$backup/$domain-source-fk.tsv" "$backup/$domain-fk.tsv"
-    apply_migrations "$domain" "$target" profile
+    apply_migrations "$domain" "$target" extensions
     printf 'Copied and verified %s\n' "$target"
 done

@@ -64,6 +64,16 @@ func (s *Service) cancelOrder(ctx context.Context, event orderEvent, reason stri
 				if existing.Status != statusPending && existing.Status != statusConfirmed {
 					return ErrOrderState
 				}
+				if existing.PaymentStatus == paymentPaid {
+					payment, err := loadTradePayment(tx, event.ID)
+					if err != nil {
+						return err
+					}
+					if err := requestRefund(tx, existing, payment); err != nil {
+						return err
+					}
+					cancelled.PaymentStatus = paymentRefunding
+				}
 				if existing.Status == statusConfirmed {
 					if (existing.StockBucket != nil) != (activity.StockBuckets > 0) {
 						return errors.New("confirmed order has an inconsistent inventory layout")

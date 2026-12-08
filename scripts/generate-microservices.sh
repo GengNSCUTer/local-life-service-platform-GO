@@ -25,13 +25,14 @@ require_version protoc-gen-go-grpc 'protoc-gen-go-grpc 1.6.1'
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
-mkdir -p app/gateway/api app/user/rpc app/shop/rpc app/trade/rpc app/social/rpc
+mkdir -p app/gateway/api app/user/rpc app/shop/rpc app/trade/rpc app/social/rpc app/payment/rpc
 cp "$repo/go.mod" .
 cp "$repo/app/gateway/api/gateway.api" app/gateway/api/
 cp "$repo/app/user/rpc/user.proto" app/user/rpc/
 cp "$repo/app/shop/rpc/shop.proto" app/shop/rpc/
 cp "$repo/app/trade/rpc/trade.proto" app/trade/rpc/
 cp "$repo/app/social/rpc/social.proto" app/social/rpc/
+cp "$repo/app/payment/rpc/payment.proto" app/payment/rpc/
 
 goctl api go --home "$work/templates" --api app/gateway/api/gateway.api --dir app/gateway/api
 goctl rpc protoc app/user/rpc/user.proto --home "$work/templates" \
@@ -45,6 +46,9 @@ goctl rpc protoc app/trade/rpc/trade.proto --home "$work/templates" \
 
 goctl rpc protoc app/social/rpc/social.proto --home "$work/templates" \
     --go_out=app/social/rpc --go-grpc_out=app/social/rpc --zrpc_out=app/social/rpc --name-from-filename
+
+goctl rpc protoc app/payment/rpc/payment.proto --home "$work/templates" \
+    --go_out=app/payment/rpc --go-grpc_out=app/payment/rpc --zrpc_out=app/payment/rpc --name-from-filename
 
 files=(
     app/gateway/api/internal/handler/routes.go
@@ -65,6 +69,10 @@ files=(
     app/social/rpc/social/social.go
     app/social/rpc/socialpb/social.pb.go
     app/social/rpc/socialpb/social_grpc.pb.go
+    app/payment/rpc/internal/server/paymentserver.go
+    app/payment/rpc/payment/payment.go
+    app/payment/rpc/paymentpb/payment.pb.go
+    app/payment/rpc/paymentpb/payment_grpc.pb.go
 )
 result=0
 for file in "${files[@]}"; do
