@@ -8,6 +8,7 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -17,13 +18,13 @@ import (
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/gateway/api/internal/handler"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/gateway/api/internal/svc"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/deployment"
 	platformerrors "github.com/GengNSCUTer/local-life-service-platform-GO/common/errors"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	platform "github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/search"
-	"github.com/zeromicro/go-zero/core/service"
 	"github.com/zeromicro/go-zero/rest"
 	"github.com/zeromicro/go-zero/rest/httpx"
 	"github.com/zeromicro/go-zero/rest/router"
@@ -32,14 +33,23 @@ import (
 func main() {
 	file := flag.String("f", "app/gateway/api/etc/gateway-api.yaml", "the config file")
 	flag.Parse()
+	deployment.Prepare()
 
 	var c config.Config
 	conf.MustLoad(*file, &c, conf.UseEnv())
-	if (c.Mode != service.DevMode && c.Mode != service.TestMode) || c.Host != "127.0.0.1" {
-		logx.Must(errors.New("gateway requires dev or test mode on 127.0.0.1"))
-	}
-	if len(c.UserRPC.Endpoints) != 1 || !localEndpoint(c.UserRPC.Endpoints[0]) {
-		logx.Must(errors.New("gateway requires one loopback User RPC endpoint"))
+	if deployment.Kubernetes() {
+		if c.Mode != "pro" || c.Host != "0.0.0.0" || !c.DisableLegacyProxy {
+			logx.Must(errors.New("Kubernetes Gateway requires pro mode, a Pod listener and local routes"))
+		}
+		c.CallerToken = os.Getenv("HMDP_USER_RPC_CALLER_TOKEN")
+		c.Redis.Password = os.Getenv("HMDP_GATEWAY_REDIS_PASSWORD")
+	} else {
+		if !deployment.LocalMode(c.Mode) || c.Host != "127.0.0.1" {
+			logx.Must(errors.New("gateway requires dev or test mode on 127.0.0.1"))
+		}
+		if len(c.UserRPC.Endpoints) != 1 || !localEndpoint(c.UserRPC.Endpoints[0]) {
+			logx.Must(errors.New("gateway requires one loopback User RPC endpoint"))
+		}
 	}
 	if len(c.CallerToken) < 32 {
 		logx.Must(errors.New("User RPC caller token must be at least 32 bytes"))

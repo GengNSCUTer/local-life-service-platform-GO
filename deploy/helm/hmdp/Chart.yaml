@@ -1,0 +1,6 @@
+apiVersion: v2
+name: hmdp
+description: HMDP Gateway, domain RPCs and background workers
+version: 0.1.0
+appVersion: "0.10.0"
+kubeVersion: ">=1.28.0-0"

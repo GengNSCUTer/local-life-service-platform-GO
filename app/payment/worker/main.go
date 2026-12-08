@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/deployment"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/payment"
@@ -39,8 +40,13 @@ func run(ctx context.Context, logger *slog.Logger) (runErr error) {
 		return errors.Join(err, pool.Close())
 	}
 	defer func() { runErr = errors.Join(runErr, stop()) }()
-
 	defer func() { runErr = errors.Join(runErr, pool.Close()) }()
+	ready, stopHealth, err := deployment.StartWorkerHealth(ctx, cfg.WorkerHealthAddr)
+	if err != nil {
+		return err
+	}
+	defer func() { runErr = errors.Join(runErr, stopHealth()) }()
+
 	service := payment.New(db)
 	check, cancel := context.WithTimeout(ctx, 3*time.Second)
 	err = service.CheckSchema(check)
@@ -49,5 +55,10 @@ func run(ctx context.Context, logger *slog.Logger) (runErr error) {
 		return err
 	}
 	return paymentsaga.Run(ctx, db, cfg.KafkaBrokers, paymentsaga.Commands, paymentsaga.Results,
-		"hmdp-payment-commands-v1", service.ApplyCommand, logger, func() { logger.Info("Payment worker started") })
+		"hmdp-payment-commands-v1", service.ApplyCommand, logger, func() {
+			if ready != nil {
+				ready()
+			}
+			logger.Info("Payment worker started")
+		})
 }

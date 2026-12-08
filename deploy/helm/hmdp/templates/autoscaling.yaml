@@ -1,0 +1,46 @@
+{{- range $component, $c := .Values.components }}
+{{- $name := include "hmdp.name" (dict "release" $.Release.Name "component" $component) }}
+{{- if and $.Values.hpa.enabled (ne $c.kind "worker") }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: {{ $name }}}
+  minReplicas: {{ $c.replicas }}
+  maxReplicas: {{ $c.maxReplicas }}
+  behavior:
+    scaleDown: {stabilizationWindowSeconds: {{ $.Values.hpa.scaleDownWindow }}}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: {{ $.Values.hpa.targetCPU }}}
+{{- end }}
+{{- if and $.Values.keda.enabled $c.scaler }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ $name }}
+spec:
+  scaleTargetRef: {name: {{ $name }}}
+  minReplicaCount: {{ $c.replicas }}
+  maxReplicaCount: {{ $c.maxReplicas }}
+  pollingInterval: {{ $.Values.keda.pollingInterval }}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown: {stabilizationWindowSeconds: {{ $.Values.keda.scaleDownWindow }}}
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: {{ required "kafka.scalerBrokers must resolve from the KEDA namespace" $.Values.kafka.scalerBrokers | quote }}
+        consumerGroup: {{ $c.scaler.group | quote }}
+        topic: {{ $c.scaler.topic | quote }}
+        lagThreshold: {{ $c.scaler.lagThreshold | quote }}
+        offsetResetPolicy: earliest
+        allowIdleConsumers: "false"
+{{- end }}
+{{- end }}

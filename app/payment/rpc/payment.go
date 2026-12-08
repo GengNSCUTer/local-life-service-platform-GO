@@ -5,7 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"flag"
-	"net/netip"
+	"os"
 	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/payment/rpc/internal/config"
@@ -13,13 +13,13 @@ import (
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/payment/rpc/internal/svc"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/payment/rpc/paymentpb"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/deployment"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	platform "github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/payment"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/database"
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/core/logx"
-	"github.com/zeromicro/go-zero/core/service"
 	"github.com/zeromicro/go-zero/zrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -30,12 +30,15 @@ import (
 func main() {
 	file := flag.String("f", "app/payment/rpc/etc/payment.yaml", "the config file")
 	flag.Parse()
+	deployment.Prepare()
 	var cfg config.Config
 	conf.MustLoad(*file, &cfg, conf.UseEnv())
-	addr, err := netip.ParseAddrPort(cfg.ListenOn)
-	if err != nil || !addr.Addr().IsLoopback() || addr.Port() == 0 || len(cfg.CallerToken) < 32 ||
-		(cfg.Mode != service.DevMode && cfg.Mode != service.TestMode) {
-		logx.Must(errors.New("Payment RPC requires dev/test mode, loopback and a simulation caller token"))
+	if deployment.Kubernetes() {
+		cfg.CallerToken = os.Getenv("HMDP_PAYMENT_RPC_CALLER_TOKEN")
+	}
+	logx.Must(deployment.ValidateRPC(cfg.RpcServerConf, false))
+	if len(cfg.CallerToken) < 32 {
+		logx.Must(errors.New("Payment RPC caller token must be at least 32 bytes"))
 	}
 	cfg.Middlewares.Stat = false
 	settings := platform.Load()
@@ -59,7 +62,10 @@ func main() {
 		paymentpb.RegisterPaymentServer(g, server.NewPaymentServer(&svc.ServiceContext{Payments: payments}))
 	})
 	defer rpc.Stop()
-	rpc.AddUnaryInterceptors(registry.Server, func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+	rpc.AddUnaryInterceptors(registry.Server, func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+		if deployment.KubernetesHealthCheck(info.FullMethod) {
+			return next(ctx, req)
+		}
 		values := metadata.ValueFromIncomingContext(ctx, auth.CallerTokenMetadata)
 		if len(values) != 1 || subtle.ConstantTimeCompare([]byte(values[0]), []byte(cfg.CallerToken)) != 1 {
 			return nil, status.Error(codes.PermissionDenied, "simulation caller required")

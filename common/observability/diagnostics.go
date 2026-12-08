@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/pprof"
+	"os"
 	"time"
 )
 
@@ -18,8 +19,9 @@ func StartDiagnostics(addr string, profiling bool, registry *prometheus.Registry
 		return func() error { return nil }, nil
 	}
 	host, _, err := net.SplitHostPort(addr)
-	if err != nil || !net.ParseIP(host).IsLoopback() {
-		return nil, errors.New("OBSERVABILITY_ADDR requires a loopback IP and port, e.g. 127.0.0.1:9091")
+	podMetrics := os.Getenv("HMDP_KUBERNETES") == "true" && host == "0.0.0.0" && !profiling
+	if err != nil || (!net.ParseIP(host).IsLoopback() && !podMetrics) {
+		return nil, errors.New("OBSERVABILITY_ADDR requires loopback or metrics-only Kubernetes mode")
 	}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/deployment"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/database"
@@ -37,6 +38,12 @@ func run(ctx context.Context, logger *slog.Logger) (runErr error) {
 		return errors.Join(err, pool.Close())
 	}
 	defer func() { runErr = errors.Join(runErr, stop()) }()
+	defer func() { runErr = errors.Join(runErr, pool.Close()) }()
+	ready, stopHealth, err := deployment.StartWorkerHealth(ctx, cfg.WorkerHealthAddr)
+	if err != nil {
+		return err
+	}
+	defer func() { runErr = errors.Join(runErr, stopHealth()) }()
 
-	return errors.Join(user.RunProfileRelay(ctx, db, cfg.KafkaBrokers, logger), pool.Close())
+	return user.RunProfileRelay(ctx, db, cfg.KafkaBrokers, logger, ready)
 }

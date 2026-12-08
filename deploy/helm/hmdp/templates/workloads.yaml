@@ -1,0 +1,171 @@
+{{- $connections := 0 }}
+{{- range $component, $c := .Values.components }}
+{{- $labels := dict "release" $.Release.Name "component" $component "root" $ }}
+{{- $name := include "hmdp.name" $labels }}
+{{- $worker := eq $c.kind "worker" }}
+{{- $rpc := eq $c.kind "rpc" }}
+{{- $hpa := and $.Values.hpa.enabled (not $worker) }}
+{{- $keda := and $.Values.keda.enabled $c.scaler }}
+{{- $max := int $c.replicas }}
+{{- if or $hpa $keda }}
+{{- $max = int $c.maxReplicas }}
+{{- if lt $max (int $c.replicas) }}{{ fail (printf "%s maxReplicas must be at least replicas" $component) }}{{ end }}
+{{- end }}
+{{- if and $keda (gt $max (int $c.scaler.partitions)) }}{{ fail (printf "%s maxReplicas exceeds Kafka partitions" $component) }}{{ end }}
+{{- if lt (int $c.replicas) 1 }}{{ fail (printf "%s needs at least one replica" $component) }}{{ end }}
+{{- /* Budget for active replicas plus a full previous ReplicaSet still terminating and one surge Pod per deployment. */}}
+{{- $connections = add $connections (mul (add (mul $max 2) 1) (int (default 0 $c.mysqlPool))) }}
+{{- $port := ternary 8081 8080 $worker }}
+{{- $portName := ternary "grpc" "http" $rpc }}
+{{- if not $worker }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+data:
+  config.yaml: |
+    {{- include "hmdp.config" $labels | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  {{- if $rpc }}
+  clusterIP: None
+  publishNotReadyAddresses: false
+  {{- end }}
+  selector:
+    {{- include "hmdp.selector" $labels | nindent 4 }}
+  ports:
+    - name: {{ $portName }}
+      port: 8080
+      targetPort: {{ $portName }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "hmdp.selector" $labels | nindent 4 }}
+spec:
+  {{- if not (or $hpa $keda) }}
+  replicas: {{ $c.replicas }}
+  {{- end }}
+  minReadySeconds: 3
+  progressDeadlineSeconds: 300
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels:
+      {{- include "hmdp.selector" $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "hmdp.selector" $labels | nindent 8 }}
+      annotations:
+        hmdp.io/image-version: {{ $.Values.image.tag | quote }}
+        {{- if not $worker }}
+        checksum/config: {{ include "hmdp.config" $labels | sha256sum }}
+        {{- end }}
+        {{- with (index $.Values.secrets.create $c.domain) }}
+        checksum/secret: {{ toYaml . | sha256sum }}
+        {{- end }}
+        {{- with $.Values.secrets.create.callers }}
+        checksum/callers: {{ toYaml . | sha256sum }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      {{- with $.Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: hmdp
+          image: {{ printf "%s-%s:%s" $.Values.image.repository $component $.Values.image.tag | quote }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          {{- if not $worker }}
+          args: ["-f", "/etc/hmdp/config.yaml"]
+          lifecycle:
+            preStop:
+              exec: {command: ["/bin/sleep", "8"]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/hmdp, readOnly: true}
+          {{- end }}
+          ports:
+            - {name: {{ $portName }}, containerPort: {{ $port }}}
+            - {name: metrics, containerPort: 9091}
+          resources:
+            {{- toYaml (default $.Values.resources $c.resources) | nindent 12 }}
+          envFrom:
+            - secretRef:
+                name: {{ required (printf "secret name required for %s" $c.domain) (index $.Values.secrets.names $c.domain) | quote }}
+          env:
+            - {name: HMDP_KUBERNETES, value: "true"}
+            - {name: OBSERVABILITY_ADDR, value: "0.0.0.0:9091"}
+            - {name: PPROF_ENABLED, value: "false"}
+            - {name: WORKER_HEALTH_ADDR, value: "0.0.0.0:8081"}
+            - {name: REDIS_ADDR, value: {{ $.Values.redis.address | quote }}}
+            - {name: REDIS_POOL_SIZE, value: {{ $.Values.redis.poolSize | quote }}}
+            - {name: KAFKA_BROKERS, value: {{ $.Values.kafka.brokers | quote }}}
+            - {name: TRACE_OTLP_ENDPOINT, value: {{ $.Values.observability.traceEndpoint | quote }}}
+            - {name: TRACE_SAMPLE_RATIO, value: {{ $.Values.observability.traceSampleRatio | quote }}}
+            - {name: VOUCHER_ADMIN_USER_ID, value: {{ $.Values.admin.voucher | int64 | quote }}}
+            {{- if $c.mysqlPool }}
+            - {name: MYSQL_MAX_OPEN_CONNS, value: {{ $c.mysqlPool | quote }}}
+            {{- end }}
+            {{- if not $worker }}
+            {{- $token := ternary "HMDP_PAYMENT_RPC_CALLER_TOKEN" "HMDP_USER_RPC_CALLER_TOKEN" (eq $component "payment-rpc") }}
+            - name: {{ $token }}
+              valueFrom:
+                secretKeyRef: {name: {{ $.Values.secrets.names.callers | quote }}, key: {{ $token }}}
+            {{- end }}
+            {{- range $key, $value := $c.env }}
+            - {name: {{ $key }}, value: {{ $value | quote }}}
+            {{- end }}
+          startupProbe:
+            {{- if $rpc }}
+            grpc: {port: 8080}
+            {{- else }}
+            httpGet: {path: /health/live, port: http}
+            {{- end }}
+            periodSeconds: 2
+            failureThreshold: 45
+          readinessProbe:
+            {{- if $rpc }}
+            grpc: {port: 8080}
+            {{- else }}
+            httpGet: {path: /health/ready, port: http}
+            {{- end }}
+            periodSeconds: 2
+            failureThreshold: 2
+          livenessProbe:
+            {{- if $rpc }}
+            tcpSocket: {port: grpc}
+            {{- else }}
+            httpGet: {path: /health/live, port: http}
+            {{- end }}
+            periodSeconds: 10
+      {{- if not $worker }}
+      volumes:
+        - name: config
+          configMap: {name: {{ $name }}}
+      {{- end }}
+{{- end }}
+{{- if gt $connections (int64 .Values.mysql.connectionBudget) }}
+{{- fail (printf "MySQL rolling connection ceiling %d exceeds budget %v" $connections .Values.mysql.connectionBudget) }}
+{{- end }}

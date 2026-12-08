@@ -1,0 +1,133 @@
+image:
+  repository: ghcr.io/gengnscuter/hmdp
+  tag: 0.10.0
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+# Secret names refer to objects in this namespace. The chart may create them from secrets.create.
+secrets:
+  names:
+    callers: hmdp-callers
+    gateway: hmdp-gateway-runtime
+    user: hmdp-user-runtime
+    shop: hmdp-shop-runtime
+    trade: hmdp-trade-runtime
+    social: hmdp-social-runtime
+    payment: hmdp-payment-runtime
+  create: {}
+redis:
+  address: redis:6379
+  sessionUsername: hmdp-gateway
+  poolSize: 16
+kafka:
+  brokers: kafka:9092
+  # Broker addresses and advertised listeners must resolve from the KEDA namespace.
+  scalerBrokers: ""
+mysql:
+  connectionBudget: 275
+admin:
+  shop: 0
+  voucher: 0
+observability:
+  traceEndpoint: ""
+  traceSampleRatio: "0.01"
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  tlsSecret: ""
+networkPolicy:
+  enabled: true
+  ingressNamespaces: [ingress-nginx]
+  metricsNamespaces: [monitoring]
+hpa:
+  enabled: false
+  targetCPU: 65
+  scaleDownWindow: 120
+keda:
+  enabled: false
+  pollingInterval: 15
+  scaleDownWindow: 120
+resources:
+  requests: {cpu: 100m, memory: 96Mi}
+  limits: {cpu: "1", memory: 512Mi}
+components:
+  gateway:
+    domain: gateway
+    kind: http
+    replicas: 2
+    maxReplicas: 4
+  user-rpc:
+    domain: user
+    kind: rpc
+    replicas: 2
+    maxReplicas: 3
+    mysqlPool: 5
+  shop-rpc:
+    domain: shop
+    kind: rpc
+    replicas: 2
+    maxReplicas: 3
+    mysqlPool: 5
+  trade-rpc:
+    domain: trade
+    kind: rpc
+    replicas: 2
+    maxReplicas: 3
+    mysqlPool: 5
+    env: {TRADE_SIMULATED_PAYMENT: "true"}
+  social-rpc:
+    domain: social
+    kind: rpc
+    replicas: 2
+    maxReplicas: 3
+    mysqlPool: 5
+    env: {SOCIAL_PROFILE_PROJECTION: "true"}
+  payment-rpc:
+    domain: payment
+    kind: rpc
+    replicas: 1
+    maxReplicas: 2
+    mysqlPool: 3
+  user-worker:
+    domain: user
+    kind: worker
+    replicas: 1
+    mysqlPool: 3
+  trade-worker:
+    domain: trade
+    kind: worker
+    replicas: 1
+    maxReplicas: 3
+    mysqlPool: 6
+    env:
+      TRADE_SIMULATED_PAYMENT: "true"
+      KAFKA_CONSUMER_WORKERS: "1"
+      KAFKA_ORDER_PROCESS_CONCURRENCY: "1"
+    scaler:
+      topic: hmdp.seckill.order.v1
+      group: hmdp-seckill-orders-v1
+      partitions: 3
+      lagThreshold: 25
+  social-worker:
+    domain: social
+    kind: worker
+    replicas: 1
+    maxReplicas: 3
+    mysqlPool: 5
+    env: {SOCIAL_PROFILE_CONSUMER: "true", SOCIAL_PROFILE_PROJECTION: "true"}
+    scaler:
+      topic: hmdp.social.blog-published.v1
+      group: hmdp-social-notifications-v1
+      partitions: 3
+      lagThreshold: 25
+  payment-worker:
+    domain: payment
+    kind: worker
+    replicas: 1
+    maxReplicas: 3
+    mysqlPool: 4
+    scaler:
+      topic: hmdp.trade.payment-command.v1
+      group: hmdp-payment-commands-v1
+      partitions: 3
+      lagThreshold: 25

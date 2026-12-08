@@ -1,0 +1,25 @@
+image:
+  repository: hmdp-stage10/hmdp
+  tag: v1
+  pullPolicy: Never
+kafka:
+  scalerBrokers: kafka.hmdp-stage10.svc.cluster.local:9092
+hpa:
+  enabled: true
+  scaleDownWindow: 20
+keda:
+  enabled: true
+  pollingInterval: 5
+  scaleDownWindow: 20
+ingress:
+  enabled: true
+  className: traefik
+  host: stage10.test
+networkPolicy:
+  ingressNamespaces: [traefik]
+components:
+  shop-rpc:
+    replicas: 1
+    resources:
+      requests: {cpu: 15m, memory: 96Mi}
+      limits: {cpu: "1", memory: 512Mi}

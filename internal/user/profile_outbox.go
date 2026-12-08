@@ -59,7 +59,7 @@ func ExportProfiles(ctx context.Context, db *gorm.DB, output io.Writer) (int, er
 	return count, rows.Err()
 }
 
-func RunProfileRelay(ctx context.Context, db *gorm.DB, brokers []string, logger *slog.Logger) error {
+func RunProfileRelay(ctx context.Context, db *gorm.DB, brokers []string, logger *slog.Logger, ready func()) error {
 	if len(brokers) == 0 {
 		return errors.New("profile relay requires Kafka brokers")
 	}
@@ -71,6 +71,16 @@ func RunProfileRelay(ctx context.Context, db *gorm.DB, brokers []string, logger 
 	}
 	transport := &kafka.Transport{DialTimeout: 2 * time.Second}
 	defer transport.CloseIdleConnections()
+	if ready != nil {
+		client := kafka.Client{Addr: kafka.TCP(brokers...), Transport: transport, Timeout: 3 * time.Second}
+		metadata, err := client.Metadata(ctx, &kafka.MetadataRequest{Topics: []string{profileevent.Topic}})
+		if err != nil {
+			return err
+		}
+		if len(metadata.Topics) != 1 || metadata.Topics[0].Error != nil || len(metadata.Topics[0].Partitions) == 0 {
+			return errors.New("User profile Kafka topic is unavailable")
+		}
+	}
 	writer := &kafka.Writer{
 		Addr: kafka.TCP(brokers...), Topic: profileevent.Topic, Transport: transport,
 		Balancer: &kafka.Hash{}, RequiredAcks: kafka.RequireAll, MaxAttempts: 1,
@@ -79,6 +89,9 @@ func RunProfileRelay(ctx context.Context, db *gorm.DB, brokers []string, logger 
 	defer writer.Close()
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
+	if ready != nil {
+		ready()
+	}
 	for ctx.Err() == nil {
 		operation, cancel := context.WithTimeout(ctx, 5*time.Second)
 		count, err := publishProfileBatch(operation, db, writer.WriteMessages)

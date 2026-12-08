@@ -20,7 +20,7 @@ tags: [architecture, migration, go-zero, grpc]
 | 改造分支 | `refactor/microservices` |
 | 阶段推送 | 每完成一个阶段，将该阶段的代码、文档和验收记录提交到 `refactor/microservices`，并推送一次到 GitHub。 |
 | 单体对照基线 | `master` 的 `2f50fe126226eb76d51f15878e7bdc3a6257e50f`，已与 GitHub 核对 |
-| 当前执行进度 | 9/10。阶段 09 已完成服务治理、故障演练和性能验收，预热主档失败与漏发合计 0.049%。见[单体基线报告](baseline-microservices-1.md)、[接口与依赖清单](phase-01-microservices-inventory.md)、[阶段 02 联调记录](phase-02-go-zero-grpc.md)、[阶段 03 User / Gateway 联调](phase-03-user-gateway.md)、[阶段 04 Shop / etcd 联调](phase-04-shop-etcd.md)、[阶段 05 Trade 联调](phase-05-trade.md)、[阶段 06 Social 联调](phase-06-social.md)、[阶段 07 分库与资料投影](phase-07-domain-data.md)、[阶段 08 模拟支付](phase-08-simulated-payment.md)和[阶段 09 服务治理与性能](phase-09-performance.md) |
+| 当前执行进度 | 10/10。阶段 10 已完成 Kubernetes 部署与本地发布验收。见[单体基线报告](baseline-microservices-1.md)、[接口与依赖清单](phase-01-microservices-inventory.md)、[阶段 02 联调记录](phase-02-go-zero-grpc.md)、[阶段 03 User / Gateway 联调](phase-03-user-gateway.md)、[阶段 04 Shop / etcd 联调](phase-04-shop-etcd.md)、[阶段 05 Trade 联调](phase-05-trade.md)、[阶段 06 Social 联调](phase-06-social.md)、[阶段 07 分库与资料投影](phase-07-domain-data.md)、[阶段 08 模拟支付](phase-08-simulated-payment.md)、[阶段 09 服务治理与性能](phase-09-performance.md)和[阶段 10 Kubernetes 验收](phase-10-kubernetes.md) |
 | 工期 | 按下表逐阶段相加为 19–26 个学习与开发日，压测复测和停写演练单独计时 |
 
 ## 1. Requirements & Constraints
@@ -171,9 +171,9 @@ flowchart LR
 
 | Task | Description | Completed | Date |
 |------|-------------|-----------|------|
-| TASK-023 | 在 `deploy/docker/` 多阶段构建各进程，在 `deploy/kubernetes/` 记录验证所用部署配置，由 `deploy/helm/hmdp/` 管理正式部署模板。配置 Deployment、Service、Ingress、ConfigMap、Secret、探针和 SIGTERM 排空。实际测试 DNS 解析、gRPC 长连接多副本分配及下线摘除后，记录 Kubernetes 环境采用的解析和负载均衡方案。 | | |
-| TASK-024 | 为 API/RPC 配置 HPA，为 Kafka Consumer 配置 KEDA Lag 扩容。按实际 Kafka 分区数限制有效消费并行度，并测分区内并行度、MySQL 容量和连接预算。验证低负载回缩、积压恢复和 Worker 优雅终止。 | | |
-| TASK-025 | 在 `.github/workflows/microservices.yml` 固定工具链，运行生成差异检查、`go test`、`go vet`、镜像构建与 Helm 校验；对批准的发布入口做镜像推送和滚动部署，记录镜像版本、数据库兼容窗口及回滚到上一版的方法。完成 TEST-009。 | | |
+| TASK-023 | 在 `deploy/docker/` 多阶段构建各进程，在 `deploy/kubernetes/` 记录验证所用部署配置，由 `deploy/helm/hmdp/` 管理正式部署模板。配置 Deployment、Service、Ingress、ConfigMap、Secret、探针和 SIGTERM 排空。实际测试 DNS 解析、gRPC 长连接多副本分配及下线摘除后，记录 Kubernetes 环境采用的解析和负载均衡方案。 | ✅ | 2026-12-08 |
+| TASK-024 | 为 API/RPC 配置 HPA，为 Kafka Consumer 配置 KEDA Lag 扩容。按实际 Kafka 分区数限制有效消费并行度，并测分区内并行度、MySQL 容量和连接预算。验证低负载回缩、积压恢复和 Worker 优雅终止。 | ✅ | 2026-12-08 |
+| TASK-025 | 在 `.github/workflows/microservices.yml` 固定工具链，运行生成差异检查、`go test`、`go vet`、镜像构建与 Helm 校验；对批准的发布入口做镜像推送和滚动部署，记录镜像版本、数据库兼容窗口及回滚到上一版的方法。完成 TEST-009。 | ✅ | 2026-12-08 |
 
 ## 3. Alternatives
 

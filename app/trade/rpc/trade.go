@@ -6,7 +6,7 @@ import (
 	"errors"
 	"flag"
 	"log/slog"
-	"net/netip"
+	"os"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/shop/rpc/shop"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/shop/rpc/shoppb"
@@ -15,13 +15,13 @@ import (
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/trade/rpc/internal/svc"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/trade/rpc/tradepb"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/deployment"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/app"
 	platform "github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/core/logx"
-	"github.com/zeromicro/go-zero/core/service"
 	"github.com/zeromicro/go-zero/zrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -32,11 +32,15 @@ import (
 func main() {
 	file := flag.String("f", "app/trade/rpc/etc/trade.yaml", "the config file")
 	flag.Parse()
+	deployment.Prepare()
 	var c config.Config
 	conf.MustLoad(*file, &c, conf.UseEnv())
-	addr, err := netip.ParseAddrPort(c.ListenOn)
-	if err != nil || !addr.Addr().IsLoopback() || addr.Port() == 0 || len(c.CallerToken) < 32 || (c.Mode != service.DevMode && c.Mode != service.TestMode) {
-		logx.Must(errors.New("Trade RPC requires dev/test mode, loopback and a caller token"))
+	if deployment.Kubernetes() {
+		c.CallerToken = os.Getenv("HMDP_USER_RPC_CALLER_TOKEN")
+	}
+	logx.Must(deployment.ValidateRPC(c.RpcServerConf, false))
+	if len(c.CallerToken) < 32 {
+		logx.Must(errors.New("Trade RPC caller token must be at least 32 bytes"))
 	}
 	c.Middlewares.Stat = false
 	cfg := platform.Load()
@@ -56,7 +60,10 @@ func main() {
 	services := &svc.ServiceContext{TradeAPI: api, Shop: shop.NewShop(shops), CallerToken: c.CallerToken, AdminID: cfg.VoucherAdminUserID, UserLimit: cfg.SeckillUserLimit}
 	rpc := zrpc.MustNewServer(c.RpcServerConf, func(g *grpc.Server) { tradepb.RegisterTradeServer(g, server.NewTradeServer(services)) })
 	defer rpc.Stop()
-	rpc.AddUnaryInterceptors(registry.Server, func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+	rpc.AddUnaryInterceptors(registry.Server, func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+		if deployment.KubernetesHealthCheck(info.FullMethod) {
+			return next(ctx, req)
+		}
 		if values := metadata.ValueFromIncomingContext(ctx, auth.CallerTokenMetadata); len(values) != 1 || subtle.ConstantTimeCompare([]byte(values[0]), []byte(c.CallerToken)) != 1 {
 			return nil, status.Error(codes.PermissionDenied, "trusted trade caller required")
 		}

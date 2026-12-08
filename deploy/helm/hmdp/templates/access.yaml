@@ -1,0 +1,87 @@
+{{- if .Values.ingress.enabled }}
+{{- $host := required "ingress.host is required" .Values.ingress.host }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.ingress.tlsSecret }}
+  tls:
+    - hosts: [{{ $host | quote }}]
+      secretName: {{ . | quote }}
+  {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "hmdp.name" (dict "release" .Release.Name "component" "gateway") }}
+                port: {name: http}
+{{- end }}
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-internal
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: hmdp
+      app.kubernetes.io/instance: {{ .Release.Name | quote }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: hmdp
+              app.kubernetes.io/instance: {{ .Release.Name | quote }}
+      ports: [{port: 8080, protocol: TCP}]
+    {{- with .Values.networkPolicy.metricsNamespaces }}
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: {{ . | toJson }}
+      ports: [{port: 9091, protocol: TCP}]
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-gateway
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "hmdp.selector" (dict "release" .Release.Name "component" "gateway") | nindent 6 }}
+  policyTypes: [Ingress]
+  {{- with .Values.networkPolicy.ingressNamespaces }}
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: {{ . | toJson }}
+      ports: [{port: 8080, protocol: TCP}]
+  {{- end }}
+{{- end }}
+{{- range $domain, $data := .Values.secrets.create }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ required (printf "secret name missing for %s" $domain) (index $.Values.secrets.names $domain) | quote }}
+type: Opaque
+stringData:
+  {{- range $key, $value := $data }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+{{- end }}

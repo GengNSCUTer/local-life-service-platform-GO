@@ -5,7 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"flag"
-	"net/netip"
+	"os"
 	"strconv"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/user/rpc/internal/config"
@@ -13,11 +13,11 @@ import (
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/user/rpc/internal/svc"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/user/rpc/userpb"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/deployment"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	platform "github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/core/logx"
-	"github.com/zeromicro/go-zero/core/service"
 	"github.com/zeromicro/go-zero/zrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -28,15 +28,21 @@ import (
 func main() {
 	file := flag.String("f", "app/user/rpc/etc/user.yaml", "the config file")
 	flag.Parse()
+	deployment.Prepare()
 
 	var c config.Config
 	conf.MustLoad(*file, &c, conf.UseEnv())
-	addr, err := netip.ParseAddrPort(c.ListenOn)
-	if err != nil || !addr.Addr().IsLoopback() || addr.Port() == 0 || c.HasEtcd() || (c.Mode != service.DevMode && c.Mode != service.TestMode) {
-		logx.Must(errors.New("User RPC requires dev or test mode and a direct loopback listener"))
+	if deployment.Kubernetes() {
+		c.CallerToken = os.Getenv("HMDP_USER_RPC_CALLER_TOKEN")
 	}
+	logx.Must(deployment.ValidateRPC(c.RpcServerConf, false))
 	if len(c.CallerToken) < 32 {
 		logx.Must(errors.New("User RPC caller token must be at least 32 bytes"))
+	}
+	if deployment.Kubernetes() {
+		settings := platform.Load()
+		c.MySQL = settings.MySQLConfig()
+		c.StoreRedis.Password = settings.RedisPassword
 	}
 	// Login and logout carry credentials in the protobuf body.
 	c.Middlewares.Stat = false
@@ -66,6 +72,9 @@ func main() {
 
 func verifyGateway(token string) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+		if deployment.KubernetesHealthCheck(info.FullMethod) {
+			return next(ctx, req)
+		}
 		credentials := metadata.ValueFromIncomingContext(ctx, auth.CallerTokenMetadata)
 		if len(credentials) != 1 || subtle.ConstantTimeCompare([]byte(credentials[0]), []byte(token)) != 1 {
 			return nil, status.Error(codes.PermissionDenied, "gateway caller required")
