@@ -42,6 +42,7 @@ type Service struct {
 	outboxBatch        int
 	metrics            *metrics
 	profiles           ProfileSource
+	profileProjection  bool
 	shopExists         func(context.Context, uint64) (bool, error)
 }
 

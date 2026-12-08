@@ -8,8 +8,9 @@ import (
 
 type Config struct {
 	zrpc.RpcServerConf
-	CallerToken string
-	StoreRedis  auth.RedisConfig
-	MySQL       database.Config
-	DevCodes    bool `json:",default=false"`
+	CallerToken   string
+	StoreRedis    auth.RedisConfig
+	MySQL         database.Config
+	DevCodes      bool `json:",default=false"`
+	ProfileOutbox bool `json:",default=false"`
 }

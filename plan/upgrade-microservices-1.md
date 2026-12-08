@@ -20,7 +20,7 @@ tags: [architecture, migration, go-zero, grpc]
 | 改造分支 | `refactor/microservices` |
 | 阶段推送 | 每完成一个阶段，将该阶段的代码、文档和验收记录提交到 `refactor/microservices`，并推送一次到 GitHub。 |
 | 单体对照基线 | `master` 的 `2f50fe126226eb76d51f15878e7bdc3a6257e50f`，已与 GitHub 核对 |
-| 当前执行进度 | 6/10。阶段 06 已通过预热混压、百万粉丝推拉和强制退出恢复验收。见[单体基线报告](baseline-microservices-1.md)、[接口与依赖清单](phase-01-microservices-inventory.md)、[阶段 02 联调记录](phase-02-go-zero-grpc.md)、[阶段 03 User / Gateway 联调](phase-03-user-gateway.md)、[阶段 04 Shop / etcd 联调](phase-04-shop-etcd.md)、[阶段 05 Trade 联调](phase-05-trade.md)和[阶段 06 Social 联调](phase-06-social.md) |
+| 当前执行进度 | 7/10。阶段 07 已通过分库迁移、跨库授权和用户资料投影恢复验收。见[单体基线报告](baseline-microservices-1.md)、[接口与依赖清单](phase-01-microservices-inventory.md)、[阶段 02 联调记录](phase-02-go-zero-grpc.md)、[阶段 03 User / Gateway 联调](phase-03-user-gateway.md)、[阶段 04 Shop / etcd 联调](phase-04-shop-etcd.md)、[阶段 05 Trade 联调](phase-05-trade.md)、[阶段 06 Social 联调](phase-06-social.md)和[阶段 07 分库与资料投影](phase-07-domain-data.md) |
 | 工期 | 按下表逐阶段相加为 19–26 个学习与开发日，压测复测和停写演练单独计时 |
 
 ## 1. Requirements & Constraints
@@ -142,9 +142,9 @@ flowchart LR
 
 | Task | Description | Completed | Date |
 |------|-------------|-----------|------|
-| TASK-015 | 将迁移拆入 `migrations/{user,shop,trade,social}/`，保留旧迁移给基线进程。先验证空库安装，再用生产形态副本反复演练。按域停止写流量及后台写任务，备份后导入目标库，保留主键、自增值、库存桶、未完成任务与同域约束；核对行数、抽样字段和业务对账，再切 DSN 后恢复。旧库可用于新库开放写入前的回退；开放后回滚须先停写并同步差量、复核数据和任务水位。 | | |
-| TASK-016 | User 在账号创建或资料变化的本地事务写事件及单调递增的资料版本，Relay 待 Kafka 确认后标记投递。事件按 `user_id` 分区，包含 `event_id`、`schema_version`、`profile_version`、`occurred_at` 和 `id/nickName/icon`。当前 `internal/user` 的 `Register` 未注册资料修改 API，先覆盖真实的账号创建路径；待业务新增资料修改入口时再接入对应事件。Social 按更大版本覆盖，投影提交后才提交消费位点。 | | |
-| TASK-017 | 先启动投影消费并记录分区位点，再将带版本的 User 快照导入 Social，版本条件统一处理快照与实时事件。追平后切换热点读路径到本地投影。保留有界批量 RPC 用于过渡期差异抽查和回退。版本过旧或重复的事件不得覆盖较新资料；留存重建所需快照和消费位点。通过 TEST-006 的跨库授权校验及投影恢复用例。 | | |
+| TASK-015 | 将迁移拆入 `migrations/{user,shop,trade,social}/`，保留旧迁移给基线进程。先验证空库安装，再用生产形态副本反复演练。按域停止写流量及后台写任务，备份后导入目标库，保留主键、自增值、库存桶、未完成任务与同域约束；核对行数、抽样字段和业务对账，再切 DSN 后恢复。旧库可用于新库开放写入前的回退；开放后回滚须先停写并同步差量、复核数据和任务水位。 | ✅ | 2026-12-08 |
+| TASK-016 | User 在账号创建或资料变化的本地事务写事件及单调递增的资料版本，Relay 待 Kafka 确认后标记投递。事件按 `user_id` 分区，包含 `event_id`、`schema_version`、`profile_version`、`occurred_at` 和 `id/nickName/icon`。当前 `internal/user` 的 `Register` 未注册资料修改 API，先覆盖真实的账号创建路径；待业务新增资料修改入口时再接入对应事件。Social 按更大版本覆盖，投影提交后才提交消费位点。 | ✅ | 2026-12-08 |
+| TASK-017 | 先启动投影消费并记录分区位点，再将带版本的 User 快照导入 Social，版本条件统一处理快照与实时事件。追平后切换热点读路径到本地投影。保留有界批量 RPC 用于过渡期差异抽查和回退。版本过旧或重复的事件不得覆盖较新资料；留存重建所需快照和消费位点。通过 TEST-006 的跨库授权校验及投影恢复用例。 | ✅ | 2026-12-08 |
 
 ### Implementation Phase 8
 

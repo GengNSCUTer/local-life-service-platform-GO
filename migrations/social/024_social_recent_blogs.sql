@@ -1,0 +1,1 @@
+../024_social_recent_blogs.sql

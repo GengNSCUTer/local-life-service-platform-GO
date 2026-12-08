@@ -6,7 +6,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 : "${KAFKA_BIN_DIR:?set KAFKA_BIN_DIR to the Kafka bin directory}"
 redis_bin=${REDIS_BIN_DIR:-/usr/bin}
 mode=${1:-restore}
-case "$mode" in restore|soak|capacity|catalog|social|social-hot|orders|worker-scale|trade) ;; *) echo 'usage: scripts/stage7-local.sh [restore|soak|capacity|catalog|social|social-hot|orders|worker-scale|trade]' >&2; exit 2 ;; esac
+case "$mode" in restore|soak|capacity|catalog|social|social-hot|orders|worker-scale|trade|microservices-db) ;; *) echo 'usage: scripts/stage7-local.sh [restore|soak|capacity|catalog|social|social-hot|orders|worker-scale|trade|microservices-db]' >&2; exit 2 ;; esac
 port=${STAGE7_BASE_PORT:-29840}
 social_rpc=${SOCIAL_HOT_RPC:-0}
 [[ "$social_rpc" =~ ^[01]$ ]]
@@ -129,7 +129,7 @@ cleanup() {
     for dir in "${external_dirs[@]}"; do rm -r -- "$dir"; done
     rm -rf -- "$work/source" "$work/kafka-logs" "$work/restored" "$work/seckill-bench" "$work/etcd-data"
     if [[ "$mode" != capacity ]]; then
-        rm -f -- "$work/api" "$work/worker" "$work/trade-rpc" "$work/trade-worker" "$work/gateway" "$work/shop" "$work/social-rpc" "$work/social-worker" "$work/user-rpc"
+        rm -f -- "$work/api" "$work/worker" "$work/trade-rpc" "$work/trade-worker" "$work/gateway" "$work/shop" "$work/social-rpc" "$work/social-worker" "$work/user-rpc" "$work/user-worker" "$work/profile-sync"
     fi
 }
 trap cleanup EXIT
@@ -151,8 +151,10 @@ if [[ "$mode" == orders ]]; then
     for dir in "${external_dirs[@]}"; do findmnt -T "$dir" -no SOURCE,FSTYPE; done >> "$work/orders-storage.txt"
 fi
 
-go build -o "$work/api" ./cmd/api
-go build -o "$work/worker" ./cmd/worker
+if [[ "$mode" != microservices-db ]]; then
+    go build -o "$work/api" ./cmd/api
+    go build -o "$work/worker" ./cmd/worker
+fi
 # Java .properties files decode Unicode escapes in otherwise ASCII text.
 kafka_data=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1])[1:-1])' "$kafka_path")
 cat > "$work/kafka.properties" <<PROPS
@@ -334,6 +336,11 @@ start_redis "$work/source/redis"
 if [[ "$test_cluster" == 1 ]]; then start_cluster; fi
 "$KAFKA_BIN_DIR/kafka-storage.sh" format -t "$("$KAFKA_BIN_DIR/kafka-storage.sh" random-uuid)" -c "$work/kafka.properties" >/dev/null
 start_kafka "$work/kafka.properties"
+if [[ "$mode" == microservices-db ]]; then
+    source scripts/microservices-stage7.sh
+    verify_domain_migration
+    exit 0
+fi
 if [[ "$trade_rpc" == 1 || "$social_rpc" == 1 ]]; then
     source scripts/trade-stage5.sh
     prepare_trade_fixture

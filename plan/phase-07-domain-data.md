@@ -1,0 +1,69 @@
+# 阶段 07 · MySQL 按域隔离与用户资料投影
+
+| 服务 | 逻辑库及运行账号 | 持有的数据 |
+| --- | --- | --- |
+| User RPC、User Worker | `hmdp_user` | `tb_user`、资料版本及 `user_profile_outbox` |
+| Shop RPC | `hmdp_shop` | 店铺、类目、`shop_geo_versions` |
+| Trade RPC、Trade Worker | `hmdp_trade` | 优惠券、秒杀活动、订单、库存桶、补偿和库存初始化任务 |
+| Social RPC、Social Worker | `hmdp_social` | 帖子、评论、关注、互动计数、通知和 Fanout 状态、`social_user_profiles` |
+
+`migrations/{user,shop,trade,social}/` 按文件名排序执行。域目录用相对文件链接复用原有 SQL，Shop 和 Social 分别持有原 `008_social.sql` 中属于各自的 DDL。共享库仍可使用根目录的 `001` 到 `024` 迁移。两个域的 `025` 分别加入 User Outbox 与 Social 投影。
+
+## 迁移与切换
+
+1. 从应用根目录构建各 RPC、Worker 和 `profile-sync`。准备一个 MySQL 8 迁移账号及权限为 `0600` 的 MySQL `[client]` 配置文件。用以下命令初始化空环境，或在演练实例中从已执行根目录 `001` 到 `024` 的旧库复制。两条命令各自创建一组全新目标库。
+
+   ```bash
+   scripts/migrate-domain-mysql.sh "$MIGRATION_CNF" install hmdp_empty
+   scripts/migrate-domain-mysql.sh "$MIGRATION_CNF" copy hmdp hmdp "$BACKUP_DIR"
+   ```
+
+2. 切换前停止旧库所有写入口及后台写任务，包括定时运维、Trade 消费和补偿、Social Outbox 与 Fanout。记录现有 Kafka 消费组位点、Redis 持久化位置、未完成订单和任务数。保持旧库、目标库停写直至复制校验完成。脚本在同一 MySQL 实例内按域复制，会先备份整个旧库，随后逐表核对行数、主键排序的数据、增长水位和同域外键，再为 User 和 Social 应用阶段 07 的新增表结构。演练使用库存桶、已确认订单、待处理任务、回复评论、发布时钟和较高的自增水位。环境如有额外业务表，须先确认归属与字段兼容性，再更新迁移清单。
+3. 为四个账号分别配置 `SELECT, INSERT, UPDATE, DELETE`，连接来源和密码使用部署环境的实际值。MySQL 的库级授权会解释通配符，给库名里的下划线加转义。类似授权可交给 DBA，在独立连接上复核 `SHOW GRANTS`。
+
+   ```sql
+   GRANT SELECT, INSERT, UPDATE, DELETE ON `hmdp\_user`.* TO 'hmdp_user'@'APP_HOST';
+   GRANT SELECT, INSERT, UPDATE, DELETE ON `hmdp\_shop`.* TO 'hmdp_shop'@'APP_HOST';
+   GRANT SELECT, INSERT, UPDATE, DELETE ON `hmdp\_trade`.* TO 'hmdp_trade'@'APP_HOST';
+   GRANT SELECT, INSERT, UPDATE, DELETE ON `hmdp\_social`.* TO 'hmdp_social'@'APP_HOST';
+   ```
+
+4. User RPC 的部署 YAML 配置 `MySQL` 和 `ProfileOutbox: true`。Shop RPC 使用 `HMDP_SHOP_MYSQL_ADDR`、`HMDP_SHOP_MYSQL_USER`、`HMDP_SHOP_MYSQL_DATABASE` 和本进程的 `MYSQL_PASSWORD`。给 Trade RPC、Trade Worker、Social RPC、Social Worker 和 User Worker 分别配置本进程的 `MYSQL_ADDR`、`MYSQL_USER`、`MYSQL_PASSWORD`、`MYSQL_DATABASE`。Gateway 沿用 RPC 路由。对照切换前记录验证登录、库存桶与订单、通知与任务水位。按域恢复后台任务和写流量，留住旧库作为备份。
+
+## 资料同步和读切换
+
+User 在首次登录创建账号的同一个 MySQL 事务中写入资料版本 `1` 和 Outbox。旧账号在迁移时以版本 `1` 纳入快照。事件按十进制 `user_id` 作 Kafka 分区键，字段包括 `event_id`、`schema_version`、`profile_version`、`occurred_at` 及 `profile` 中的 `id`、`nickName`、`icon`。新增资料编辑入口时应在更新资料的事务中递增版本并写同结构的 Outbox。以事件和快照中允许的字段为准，避免拷贝手机号、密码等私有字段。
+
+User Worker 从 Outbox 取批次，等待 Kafka `acks=all` 后在 MySQL 标记已发送。Broker 确认与 MySQL 标记之间进程退出会发生重复投递。Social 消费者将事件应用到本地 MySQL 后同步提交位点，快照和实时事件都仅接受严格更高的资料版本。遇到无法识别的事件格式，消费者退出并保留待处理位点。保留失败日志的主题、分区、位点并按实际消息内容处理后恢复。可用 `user_profile_outbox` 中待发数量和 Kafka 消费组延迟检查积压。
+
+1. 在 Kafka 上创建 `hmdp.user.profile.v1`，按环境选择分区数、复制因子和保留期。确认重建期间所需位点仍在保留范围。启动 User Worker 和带 `SOCIAL_PROFILE_CONSUMER=true` 的 Social Worker。首次初始化使用空投影表及新消费组，默认组为 `hmdp-social-user-profiles-v1`，无提交位点时从最早可用记录开始。
+2. 确认消费组获分配分区，随后记录分区最早位点、末尾位点和当前提交位点。使用 User 的 `MYSQL_*` 环境导出，再用 Social 的 `MYSQL_*` 环境导入。导出按 ID 读取一次一致的查询结果，入库失败可用完整快照重跑。导出成功后再归档文件，并一起保存摘要和 Kafka 位点。
+
+   ```bash
+   kafka-get-offsets.sh --bootstrap-server "$KAFKA_BROKERS" --topic hmdp.user.profile.v1 --time earliest > profile-earliest.txt
+   kafka-get-offsets.sh --bootstrap-server "$KAFKA_BROKERS" --topic hmdp.user.profile.v1 --time latest > profile-before.txt
+   kafka-consumer-groups.sh --bootstrap-server "$KAFKA_BROKERS" --describe --group "$PROFILE_GROUP" > profile-group-before.txt
+   profile-sync export > profile.ndjson
+   sha256sum profile.ndjson > profile.ndjson.sha256
+   # 在 Social 环境执行
+   profile-sync import < profile.ndjson
+   profile-sync check < profile.ndjson
+   ```
+
+3. 快照导入后确认阶段内待发 Outbox 已经投递，记下新的分区末尾位点。等消费组各分区的下一个消费位点达到这份记录。空分区可使用其最早位点判断。再导出一份 User 快照执行 `profile-sync check`。相同版本须逐字段相同，资料缺失或版本落后会失败，资料版本超前视为已消费后续事件。记录抽样的 User `BatchGetPublicProfiles` 与 Social Feed 作者结果。
+4. Social RPC 设置 `SOCIAL_PROFILE_PROJECTION=true`，滚动重启。Feed、详情、评论等使用 Social 的批量资料读取。投影查不到的 ID 才走既有的有界批量 RPC。关注写入的用户存在性检查仍调用 User RPC。按阶段 06 的口径抽查查询结果及 `hmdp_social_profile_rpc_total{operation="batch"}`，已投影作者的 Feed 读取应省去该 RPC。
+
+### 回退与重建
+
+- 单独回退读路径时，在 Social RPC 上关闭 `SOCIAL_PROFILE_PROJECTION` 并滚动重启，保留消费组和投影。需要重建时先回退读路径，停投影消费者，在新投影和新消费组上从已归档快照及可读位点重放。默认的最早可用位点可直接重放。归档区间已被清理时，重新从 User 导出当前一致快照，并以本次记录的 Kafka 水位验收。
+- 分库前记录旧库与新库的写入边界。新库开放写入前，可停止新进程、恢复旧 DSN，检查后台任务与消息位点后再恢复旧入口。
+- 新库开放写入后先再次停写和停任务，分别备份四个新库和旧库，记录此时 Kafka、Redis 与补偿任务水位。用 binlog 或停写后的全量快照补齐切换后的插入、更新和删除。先在隔离的共享库副本中按旧 `001` 到 `024` 的字段合并各域原有业务表，`tb_user` 按旧字段清单导入。User Outbox 和 Social 投影随新库单独保留。复核行数、字段、外键、自增值、库存和订单对账、未完成任务及位点后再恢复旧进程。简单改 DSN 会遗失切换后的业务写入。
+
+## 验收复现
+
+```bash
+MYSQL_BIN_DIR=/path/to/mysql/bin REDIS_BIN_DIR=/path/to/redis/bin KAFKA_BIN_DIR=/path/to/kafka/bin \
+  scripts/stage7-local.sh microservices-db
+```
+
+2026 年 12 月 8 日，隔离 MySQL、Redis 和 Kafka 环境通过 TEST-006。四个空库安装成功，含库存桶与待处理任务的共享库副本连续复制两次，每次核对 31 张表。四个运行账号读写自身库，12 次跨域读取均被拒绝。真实 User 登录在 Outbox 写入失败时回滚账号，正常注册后只有一条事件。Social 重放了投影提交后、位点提交前退出的事件，在三个分区上追平 `4 / 1 / 0` 的验收水位。导入旧快照、重复、同版本冲突和低版本事件后，User 与 Social 资料一致，Feed 使用本地作者资料。生产切换按本手册单独执行。

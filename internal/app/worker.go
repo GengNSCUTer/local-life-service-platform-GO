@@ -26,6 +26,7 @@ func RunTradeWorker(ctx context.Context, cfg config.Config, logger *slog.Logger)
 
 // RunWorker owns the background jobs and serves only health endpoints.
 func RunWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+	cfg.SocialProfileConsumer = false
 	if cfg.ExternalTradeWorker && cfg.ExternalSocialWorker {
 		return errors.New("legacy worker has no enabled jobs")
 	}
@@ -33,6 +34,9 @@ func RunWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 }
 
 func RunSocialWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+	if cfg.SocialProfileConsumer && cfg.SocialProfileGroup == "" {
+		return errors.New("SOCIAL_PROFILE_GROUP must be set for the profile consumer")
+	}
 	return runWorker(ctx, cfg, logger, "hmdp-social-worker", false, true)
 }
 
@@ -72,6 +76,9 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger, name
 	}
 	if socialEnabled {
 		expected++
+		if cfg.SocialProfileConsumer {
+			expected++
+		}
 	}
 	var ready atomic.Int32
 	var draining atomic.Bool
@@ -129,11 +136,17 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger, name
 }
 
 func startBackground(ctx context.Context, cfg config.Config, deps *clients, service *seckill.Service, community *social.Service, vouchers *voucher.Service, ready func()) (<-chan error, int) {
-	done := make(chan error, tradeLoops+1)
+	done := make(chan error, tradeLoops+2)
 	count := 0
 	if community != nil {
 		count++
 		go func() { done <- community.RunWorkers(ctx, cfg.KafkaBrokers, deps.kafka, deps.kafkaTransport, ready) }()
+		if cfg.SocialProfileConsumer {
+			count++
+			go func() {
+				done <- social.RunProfileConsumer(ctx, deps.mysql, cfg.KafkaBrokers, cfg.SocialProfileGroup, ready)
+			}()
+		}
 	}
 	if service == nil {
 		return done, count

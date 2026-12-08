@@ -53,7 +53,40 @@ func (s *Service) detailAuthor(ctx context.Context, item blogView, err error) (b
 	return rows[0], err
 }
 
+func (s *Service) EnableProfileProjection() { s.profileProjection = true }
+
 func (s *Service) batchProfiles(ctx context.Context, ids []uint64) (map[uint64]auth.Profile, error) {
+	if !s.profileProjection || len(ids) == 0 {
+		return s.batchRemoteProfiles(ctx, ids)
+	}
+	var rows []auth.Profile
+	if err := s.db.WithContext(ctx).Table(projectionTable).Select("id, nick_name, icon").Where("id IN ?", ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	profiles := make(map[uint64]auth.Profile, len(ids))
+	for _, row := range rows {
+		profiles[row.ID] = row
+	}
+	missing := make([]uint64, 0, len(ids)-len(rows))
+	for _, id := range ids {
+		if _, ok := profiles[id]; !ok {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) == 0 {
+		return profiles, nil
+	}
+	remote, err := s.batchRemoteProfiles(ctx, missing)
+	if err != nil {
+		return nil, err
+	}
+	for id, profile := range remote {
+		profiles[id] = profile
+	}
+	return profiles, nil
+}
+
+func (s *Service) batchRemoteProfiles(ctx context.Context, ids []uint64) (map[uint64]auth.Profile, error) {
 	if s.metrics != nil {
 		s.metrics.profileCalls.WithLabelValues("batch").Inc()
 	}

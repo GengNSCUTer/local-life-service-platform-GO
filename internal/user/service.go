@@ -46,6 +46,8 @@ func New(db *gorm.DB, cache *redis.Client, logger *slog.Logger, devLogCodes bool
 	return &Service{accounts: repository{db: db}, cache: cache, logger: logger, devLogCodes: devLogCodes}
 }
 
+func (s *Service) EnableProfileOutbox() { s.accounts.profileOutbox = true }
+
 func validPhone(phone string) bool { return phonePattern.MatchString(phone) }
 
 func validLogin(phone, code string) bool { return validPhone(phone) && codePattern.MatchString(code) }

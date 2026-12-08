@@ -3,9 +3,12 @@ package user
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/profileevent"
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 )
@@ -19,7 +22,8 @@ type account struct {
 }
 
 type repository struct {
-	db *gorm.DB
+	db            *gorm.DB
+	profileOutbox bool
 }
 
 func (r repository) lookup(ctx context.Context, condition string, value any) (auth.Profile, error) {
@@ -37,7 +41,7 @@ func (r repository) findOrCreate(ctx context.Context, phone string) (auth.Profil
 		return result, err
 	}
 	newAccount := account{Phone: phone, NickName: "user_" + rand.Text()}
-	err = r.db.WithContext(ctx).Table(userTable).Create(&newAccount).Error
+	err = r.create(ctx, &newAccount)
 	if err == nil {
 		return auth.Profile{ID: newAccount.ID, NickName: newAccount.NickName}, nil
 	}
@@ -46,4 +50,26 @@ func (r repository) findOrCreate(ctx context.Context, phone string) (auth.Profil
 		return r.lookup(ctx, "phone = ?", phone)
 	}
 	return auth.Profile{}, err
+}
+
+func (r repository) create(ctx context.Context, row *account) error {
+	db := r.db.WithContext(ctx)
+	if !r.profileOutbox {
+		return db.Table(userTable).Create(row).Error
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Table(userTable).Create(row).Error; err != nil {
+			return err
+		}
+		event := profileevent.Event{
+			ID: rand.Text(), SchemaVersion: profileevent.SchemaVersion, Version: profileevent.InitialVersion,
+			OccurredAt: time.Now().UTC(), Profile: auth.Profile{ID: row.ID, NickName: row.NickName},
+		}
+		payload, err := json.Marshal(event)
+		if err != nil {
+			return err
+		}
+		return tx.Exec(`INSERT INTO user_profile_outbox (event_id, user_id, profile_version, payload)
+            VALUES (?, ?, ?, ?)`, event.ID, row.ID, event.Version, string(payload)).Error
+	})
 }

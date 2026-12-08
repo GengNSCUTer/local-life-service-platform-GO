@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"net/netip"
+	"os"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/shop/rpc/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/shop/rpc/internal/server"
@@ -27,6 +28,9 @@ func main() {
 	flag.Parse()
 	var c config.Config
 	conf.MustLoad(*file, &c, conf.UseEnv())
+	if user := os.Getenv("HMDP_SHOP_MYSQL_USER"); user != "" {
+		c.MySQL.User = user
+	}
 	addr, err := netip.ParseAddrPort(c.ListenOn)
 	if err != nil || !addr.Addr().Is4() || !addr.Addr().IsLoopback() || addr.Port() == 0 || !c.HasEtcd() || (c.Mode != service.DevMode && c.Mode != service.TestMode) || len(c.CallerToken) < 32 {
 		logx.Must(errors.New("Shop RPC requires dev/test mode, loopback, etcd and a caller token"))

@@ -44,9 +44,17 @@ func OpenSocialAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) 
 			return nil, nil, errors.Join(err, deps.close())
 		}
 	}
+	if cfg.SocialProfileProjection {
+		if err := social.CheckProfileProjection(ready, deps.mysql); err != nil {
+			return nil, nil, errors.Join(err, deps.close())
+		}
+	}
 	registry := diagnosticsRegistry(deps)
 	service := deps.socialService(cfg, logger)
 	service.RegisterMetrics(registry, false)
+	if cfg.SocialProfileProjection {
+		service.EnableProfileProjection()
+	}
 	stop, err := startDiagnostics(cfg.ObservabilityAddr, cfg.PprofEnabled, registry, logger)
 	if err != nil {
 		return nil, nil, errors.Join(err, deps.close())

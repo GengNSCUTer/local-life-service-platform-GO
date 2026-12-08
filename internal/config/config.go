@@ -7,6 +7,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/profileevent"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/database"
 )
 
 type Config struct {
@@ -64,6 +67,9 @@ type Config struct {
 	KafkaOrderMySQLBatch   bool
 	SeckillPendingTimeout  time.Duration
 
+	SocialProfileConsumer    bool
+	SocialProfileGroup       string
+	SocialProfileProjection  bool
 	SocialDetailL1           bool
 	SocialCounterBucketCount int
 	SocialCounterBucketHash  bool
@@ -181,6 +187,9 @@ func Load() Config {
 		KafkaOrderMySQLBatch:   orderMySQLBatch,
 		SeckillPendingTimeout:  durationEnv("SECKILL_PENDING_TIMEOUT", 15*time.Minute),
 
+		SocialProfileConsumer:    env("SOCIAL_PROFILE_CONSUMER", "false") == "true",
+		SocialProfileGroup:       env("SOCIAL_PROFILE_GROUP", profileevent.DefaultGroup),
+		SocialProfileProjection:  env("SOCIAL_PROFILE_PROJECTION", "false") == "true",
 		SocialDetailL1:           socialDetailL1,
 		SocialCounterBucketCount: positiveIntEnv("SOCIAL_COUNTER_BUCKET_COUNT", 16),
 		SocialCounterBucketHash:  env("SOCIAL_COUNTER_BUCKET_HASH", "false") == "true",
@@ -231,4 +240,13 @@ func nonNegativeIntEnv(key string, fallback int) int {
 		return fallback
 	}
 	return value
+}
+
+func (c Config) MySQLConfig() database.Config {
+	maxOpen := c.MySQLMaxOpenConns
+	if maxOpen < 1 {
+		maxOpen = 20
+	}
+	return database.Config{Addr: c.MySQLAddr, User: c.MySQLUser, Password: c.MySQLPassword,
+		Database: c.MySQLDatabase, MaxOpenConns: maxOpen}
 }
