@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/profileevent"
 	"github.com/segmentio/kafka-go"
+	"go.opentelemetry.io/otel/codes"
 	"gorm.io/gorm"
 )
 
@@ -69,7 +71,10 @@ func consumeProfile(ctx context.Context, db *gorm.DB, message kafka.Message, com
 	}
 	operation, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	operation, span := observability.Consume(operation, message, "kafka apply user profile")
+	defer span.End()
 	if err := applyProfile(operation, db, profile); err != nil {
+		span.SetStatus(codes.Error, "projection failed")
 		return err
 	}
 	return commit(operation, message)

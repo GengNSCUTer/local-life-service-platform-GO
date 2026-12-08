@@ -13,6 +13,7 @@ import (
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/payment/rpc/internal/svc"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/payment/rpc/paymentpb"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	platform "github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/payment"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/database"
@@ -37,9 +38,18 @@ func main() {
 		logx.Must(errors.New("Payment RPC requires dev/test mode, loopback and a simulation caller token"))
 	}
 	cfg.Middlewares.Stat = false
-	db, pool, err := database.Open(platform.Load().MySQLConfig())
+	settings := platform.Load()
+	cfg.Telemetry.Disabled = true
+	cfg.Middlewares.Trace = false
+	registry := observability.NewRegistry()
+	stopObservability, err := registry.Start(context.Background(), "hmdp-payment-rpc", settings.ObservabilityAddr, settings.TraceEndpoint, settings.TraceSampleRatio, settings.PprofEnabled)
+	logx.Must(err)
+	defer stopObservability()
+
+	db, pool, err := database.Open(settings.MySQLConfig())
 	logx.Must(err)
 	defer pool.Close()
+	registry.Database(pool)
 	payments := payment.New(db)
 	check, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	err = payments.CheckSchema(check)
@@ -49,7 +59,7 @@ func main() {
 		paymentpb.RegisterPaymentServer(g, server.NewPaymentServer(&svc.ServiceContext{Payments: payments}))
 	})
 	defer rpc.Stop()
-	rpc.AddUnaryInterceptors(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+	rpc.AddUnaryInterceptors(registry.Server, func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
 		values := metadata.ValueFromIncomingContext(ctx, auth.CallerTokenMetadata)
 		if len(values) != 1 || subtle.ConstantTimeCompare([]byte(values[0]), []byte(cfg.CallerToken)) != 1 {
 			return nil, status.Error(codes.PermissionDenied, "simulation caller required")

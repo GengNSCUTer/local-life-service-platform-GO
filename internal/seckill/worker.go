@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/observe"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/redis/go-redis/v9"
 	"github.com/segmentio/kafka-go"
 	"go.opentelemetry.io/otel/attribute"
@@ -234,14 +234,11 @@ func (s *Service) publishOnShard(ctx context.Context, writer *kafka.Writer, shar
 }
 
 func relayMessage(ctx context.Context, event orderEvent, payload []byte) (kafka.Message, trace.Span) {
-	ctx, span := observe.StartSpan(observe.RestoreTrace(ctx, event.TraceHeaders), "outbox.publish", trace.SpanKindProducer)
-	if span.IsRecording() {
-		span.SetAttributes(attribute.String("order.id", event.ID), attribute.String("messaging.destination.name", orderTopic))
-	}
 	// This time also covers producer batching when measuring age at consumption.
 	message := kafka.Message{Topic: orderTopic, Key: []byte(event.ID), Value: payload, Time: time.Now()}
-	for key, value := range observe.TraceHeaders(ctx) {
-		message.Headers = append(message.Headers, kafka.Header{Key: key, Value: []byte(value)})
+	span := observability.Produce(observability.RestoreTrace(ctx, event.TraceHeaders), orderTopic, &message)
+	if span.IsRecording() {
+		span.SetAttributes(attribute.String("order.id", event.ID))
 	}
 	return message, span
 }
@@ -420,21 +417,7 @@ func (s *Service) consume(ctx context.Context, reader *kafka.Reader, writer *kaf
 }
 
 func startOrderMessageSpan(ctx context.Context, message kafka.Message, options ...trace.SpanStartOption) (context.Context, trace.Span) {
-	var headers map[string]string
-	for _, header := range message.Headers {
-		if (header.Key != "traceparent" && header.Key != "tracestate") || len(header.Value) > 512 {
-			continue
-		}
-		if headers == nil {
-			headers = make(map[string]string, 2)
-		}
-		headers[header.Key] = string(header.Value)
-	}
-	ctx, span := observe.StartSpan(observe.RestoreTrace(ctx, headers), "kafka.process_order", trace.SpanKindConsumer, options...)
-	if span.IsRecording() {
-		span.SetAttributes(attribute.Int("messaging.destination.partition.id", message.Partition), attribute.Int64("messaging.kafka.offset", message.Offset))
-	}
-	return ctx, span
+	return observability.Consume(ctx, message, "kafka.process_order", options...)
 }
 
 func (s *Service) processMessage(ctx context.Context, writer *kafka.Writer, message kafka.Message) (processErr error) {
@@ -452,7 +435,7 @@ func (s *Service) processMessage(ctx context.Context, writer *kafka.Writer, mess
 		if span.IsRecording() {
 			span.SetAttributes(attribute.String("order.id", event.ID))
 		}
-		dbCtx, dbSpan := observe.StartSpan(ctx, "mysql.persist_order", trace.SpanKindClient)
+		dbCtx, dbSpan := observability.StartSpan(ctx, "mysql.persist_order", trace.SpanKindClient)
 		err := s.persistOrder(dbCtx, event)
 		if err != nil {
 			dbSpan.SetStatus(codes.Error, "order transaction failed")

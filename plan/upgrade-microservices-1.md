@@ -20,7 +20,7 @@ tags: [architecture, migration, go-zero, grpc]
 | 改造分支 | `refactor/microservices` |
 | 阶段推送 | 每完成一个阶段，将该阶段的代码、文档和验收记录提交到 `refactor/microservices`，并推送一次到 GitHub。 |
 | 单体对照基线 | `master` 的 `2f50fe126226eb76d51f15878e7bdc3a6257e50f`，已与 GitHub 核对 |
-| 当前执行进度 | 8/10。阶段 08 已通过模拟支付、退款、库存补偿和故障重放验收。见[单体基线报告](baseline-microservices-1.md)、[接口与依赖清单](phase-01-microservices-inventory.md)、[阶段 02 联调记录](phase-02-go-zero-grpc.md)、[阶段 03 User / Gateway 联调](phase-03-user-gateway.md)、[阶段 04 Shop / etcd 联调](phase-04-shop-etcd.md)、[阶段 05 Trade 联调](phase-05-trade.md)、[阶段 06 Social 联调](phase-06-social.md)、[阶段 07 分库与资料投影](phase-07-domain-data.md)和[阶段 08 模拟支付](phase-08-simulated-payment.md) |
+| 当前执行进度 | 9/10。阶段 09 已完成服务治理、故障演练和性能验收，预热主档失败与漏发合计 0.049%。见[单体基线报告](baseline-microservices-1.md)、[接口与依赖清单](phase-01-microservices-inventory.md)、[阶段 02 联调记录](phase-02-go-zero-grpc.md)、[阶段 03 User / Gateway 联调](phase-03-user-gateway.md)、[阶段 04 Shop / etcd 联调](phase-04-shop-etcd.md)、[阶段 05 Trade 联调](phase-05-trade.md)、[阶段 06 Social 联调](phase-06-social.md)、[阶段 07 分库与资料投影](phase-07-domain-data.md)、[阶段 08 模拟支付](phase-08-simulated-payment.md)和[阶段 09 服务治理与性能](phase-09-performance.md) |
 | 工期 | 按下表逐阶段相加为 19–26 个学习与开发日，压测复测和停写演练单独计时 |
 
 ## 1. Requirements & Constraints
@@ -161,9 +161,9 @@ flowchart LR
 
 | Task | Description | Completed | Date |
 |------|-------------|-----------|------|
-| TASK-020 | 为各进程设置端到端 Deadline 与下游预算，重用 go-zero 的治理和现有业务级背压。只对明确可重放的调用启用有限重试，对提交、验证码和支付等写接口核对幂等策略。按服务分配 DB/Redis 池和并发预算，核对扩容后的总连接数。 | | |
-| TASK-021 | 在 `common/observability/` 统一请求 ID、OTLP 上报及 HTTP、RPC、Kafka 上下文。用 `deploy/prometheus/` 迁移现有指标和告警，Grafana 展示按服务的延迟、错误、吞吐、Lag、Outbox 年龄、MySQL 等待和缓存回源，Jaeger 抽样核对完整链路。 | | |
-| TASK-022 | 执行 TEST-003、TEST-004、TEST-005、TEST-008，量化 Gateway→RPC 时延、吞吐及资源增量。分别演练 User/Shop 下线、Social 过载、etcd 暂停、Kafka 积压、Worker 强制退出、MySQL 池耗尽。指标比较使用相同负载和成功口径，分别记录冷启和预热。 | | |
+| TASK-020 | 为各进程设置端到端 Deadline 与下游预算，重用 go-zero 的治理和现有业务级背压。只对明确可重放的调用启用有限重试，对提交、验证码和支付等写接口核对幂等策略。按服务分配 DB/Redis 池和并发预算，核对扩容后的总连接数。 | ✅ | 2026-12-08 |
+| TASK-021 | 在 `common/observability/` 统一请求 ID、OTLP 上报及 HTTP、RPC、Kafka 上下文。用 `deploy/prometheus/` 迁移现有指标和告警，Grafana 展示按服务的延迟、错误、吞吐、Lag、Outbox 年龄、MySQL 等待和缓存回源，Jaeger 抽样核对完整链路。 | ✅ | 2026-12-08 |
+| TASK-022 | 执行 TEST-003、TEST-004、TEST-005、TEST-008，量化 Gateway→RPC 时延、吞吐及资源增量。分别演练 User/Shop 下线、Social 过载、etcd 暂停、Kafka 积压、Worker 强制退出、MySQL 池耗尽。指标比较使用相同负载和成功口径，分别记录冷启和预热。 | ✅ | 2026-12-08 |
 
 ### Implementation Phase 10
 

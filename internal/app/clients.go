@@ -79,6 +79,7 @@ func openClients(cfg config.Config, withKafka bool) (*clients, error) {
 		SentinelPassword:      cfg.RedisSentinelPassword,
 		Password:              cfg.RedisPassword,
 		ContextTimeoutEnabled: true,
+		PoolSize:              cfg.RedisPoolSize, MaxActiveConns: cfg.RedisPoolSize, PoolTimeout: cfg.RedisPoolTimeout,
 	}
 	var redisClient *redis.Client
 	if len(cfg.RedisSentinels) > 0 {
@@ -88,17 +89,20 @@ func openClients(cfg config.Config, withKafka bool) (*clients, error) {
 			Addr:                  cfg.RedisAddr,
 			Password:              cfg.RedisPassword,
 			ContextTimeoutEnabled: true,
+			PoolSize:              cfg.RedisPoolSize, MaxActiveConns: cfg.RedisPoolSize, PoolTimeout: cfg.RedisPoolTimeout,
 		})
 	}
 	deps := &clients{mysql: db, redis: redisClient}
 	if cfg.SocialNotificationRedisAddr != "" {
 		deps.notificationRedis = redis.NewClient(&redis.Options{Addr: cfg.SocialNotificationRedisAddr,
-			Password: cfg.SocialNotificationRedisPassword, ContextTimeoutEnabled: true})
+			Password: cfg.SocialNotificationRedisPassword, ContextTimeoutEnabled: true,
+			PoolSize: cfg.RedisPoolSize, MaxActiveConns: cfg.RedisPoolSize, PoolTimeout: cfg.RedisPoolTimeout})
 	}
 	if len(cfg.SeckillRedisCluster) > 0 {
 		deps.seckillRedis = redis.NewClusterClient(&redis.ClusterOptions{
 			Addrs: cfg.SeckillRedisCluster, Password: cfg.RedisPassword, ContextTimeoutEnabled: true,
 			ClusterStateReloadInterval: 3 * time.Second,
+			PoolSize:                   cfg.RedisPoolSize, MaxActiveConns: cfg.RedisPoolSize, PoolTimeout: cfg.RedisPoolTimeout,
 		})
 	}
 	if withKafka {

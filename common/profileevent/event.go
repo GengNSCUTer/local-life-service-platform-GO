@@ -25,11 +25,12 @@ type Profile struct {
 }
 
 type Event struct {
-	ID            string       `json:"event_id"`
-	SchemaVersion int          `json:"schema_version"`
-	Version       uint64       `json:"profile_version"`
-	OccurredAt    time.Time    `json:"occurred_at"`
-	Profile       auth.Profile `json:"profile"`
+	ID            string            `json:"event_id"`
+	SchemaVersion int               `json:"schema_version"`
+	Version       uint64            `json:"profile_version"`
+	OccurredAt    time.Time         `json:"occurred_at"`
+	Profile       auth.Profile      `json:"profile"`
+	Trace         map[string]string `json:"trace,omitempty"`
 }
 
 func (p Profile) Validate() error {

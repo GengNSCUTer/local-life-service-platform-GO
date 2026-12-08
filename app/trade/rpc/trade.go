@@ -9,14 +9,16 @@ import (
 	"net/netip"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/shop/rpc/shop"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/app/shop/rpc/shoppb"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/trade/rpc/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/trade/rpc/internal/server"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/trade/rpc/internal/svc"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/trade/rpc/tradepb"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/app"
 	platform "github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
-	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/observe"
+
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/service"
@@ -38,26 +40,23 @@ func main() {
 	}
 	c.Middlewares.Stat = false
 	cfg := platform.Load()
-	if cfg.TraceEndpoint != "" {
-		c.Telemetry.Disabled = true // Preserve the project OTLP exporter configured below.
-	}
-	ctx := context.Background()
-	stopTracing, err := observe.StartTracing(ctx, "hmdp-trade-rpc", cfg.TraceEndpoint, cfg.TraceSampleRatio)
+	c.Telemetry.Disabled = true
+	c.Middlewares.Trace = false
+	registry := observability.NewRegistry()
+	stopObservability, err := registry.Start(context.Background(), "hmdp-trade-rpc", cfg.ObservabilityAddr, cfg.TraceEndpoint, cfg.TraceSampleRatio, cfg.PprofEnabled)
 	logx.Must(err)
-	defer stopTracing()
-	api, closeAPI, err := app.OpenTradeAPI(ctx, cfg, slog.Default())
+	defer stopObservability()
+
+	api, closeAPI, err := app.OpenTradeAPI(context.Background(), cfg, slog.Default(), registry)
 	logx.Must(err)
 	defer closeAPI()
-	shops, err := zrpc.NewClient(c.ShopRPC)
+	shops, err := registry.NewRPCClient(c.ShopRPC, shoppb.Shop_Exists_FullMethodName)
 	logx.Must(err)
 	defer shops.Conn().Close()
 	services := &svc.ServiceContext{TradeAPI: api, Shop: shop.NewShop(shops), CallerToken: c.CallerToken, AdminID: cfg.VoucherAdminUserID, UserLimit: cfg.SeckillUserLimit}
 	rpc := zrpc.MustNewServer(c.RpcServerConf, func(g *grpc.Server) { tradepb.RegisterTradeServer(g, server.NewTradeServer(services)) })
 	defer rpc.Stop()
-	rpc.AddUnaryInterceptors(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
-		if ids := metadata.ValueFromIncomingContext(ctx, auth.RequestIDMetadata); len(ids) == 1 {
-			ctx = logx.WithFields(ctx, logx.Field("request_id", ids[0]))
-		}
+	rpc.AddUnaryInterceptors(registry.Server, func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
 		if values := metadata.ValueFromIncomingContext(ctx, auth.CallerTokenMetadata); len(values) != 1 || subtle.ConstantTimeCompare([]byte(values[0]), []byte(c.CallerToken)) != 1 {
 			return nil, status.Error(codes.PermissionDenied, "trusted trade caller required")
 		}

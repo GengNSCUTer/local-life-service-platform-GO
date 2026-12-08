@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/segmentio/kafka-go"
 	"gorm.io/gorm"
 )
@@ -26,14 +27,15 @@ var (
 )
 
 type Event struct {
-	ID         string    `json:"event_id"`
-	Version    int       `json:"schema_version"`
-	Kind       string    `json:"kind"`
-	OrderID    string    `json:"order_id"`
-	PaymentID  string    `json:"payment_id"`
-	Amount     uint64    `json:"amount"`
-	RefundID   string    `json:"refund_id,omitempty"`
-	OccurredAt time.Time `json:"occurred_at"`
+	ID         string            `json:"event_id"`
+	Version    int               `json:"schema_version"`
+	Kind       string            `json:"kind"`
+	OrderID    string            `json:"order_id"`
+	PaymentID  string            `json:"payment_id"`
+	Amount     uint64            `json:"amount"`
+	RefundID   string            `json:"refund_id,omitempty"`
+	OccurredAt time.Time         `json:"occurred_at"`
+	Trace      map[string]string `json:"trace,omitempty"`
 }
 
 func ValidPaymentID(id string) bool { return paymentIDPattern.MatchString(id) }
@@ -74,6 +76,7 @@ func decode(message kafka.Message, topic string) (Event, error) {
 }
 
 func Enqueue(tx *gorm.DB, event Event) error {
+	event.Trace = observability.TraceHeaders(tx.Statement.Context)
 	payload, err := json.Marshal(event)
 	if err != nil {
 		return err

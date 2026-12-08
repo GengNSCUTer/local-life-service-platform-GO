@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,6 +13,7 @@ import (
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/shop/rpc/shop"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
 	platformerrors "github.com/GengNSCUTer/local-life-service-platform-GO/common/errors"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	domain "github.com/GengNSCUTer/local-life-service-platform-GO/internal/shop"
 	"github.com/zeromicro/go-zero/core/breaker"
 	"github.com/zeromicro/go-zero/rest/httpx"
@@ -31,7 +31,7 @@ type shopEndpoint func(http.ResponseWriter, *http.Request, uint64) (any, error)
 
 func shopHandler(s *svc.ServiceContext, admin bool, run shopEndpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id := rand.Text()
+		id := observability.RequestID(r.Context())
 		w.Header().Set(userRequestID, id)
 		ctx := r.Context()
 		var userID uint64
@@ -94,7 +94,7 @@ func ShopDetailHandler(s *svc.ServiceContext) http.HandlerFunc {
 				visitor = cookie.Value
 			}
 			if !domain.ValidVisitor(visitor) {
-				visitor = rand.Text()
+				visitor = observability.RequestID(r.Context())
 				setCookie = true
 			}
 		}

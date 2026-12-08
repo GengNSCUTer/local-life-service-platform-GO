@@ -26,7 +26,7 @@ Compose 启动本地 MySQL、Redis 主节点、Redis 副本、三个 Redis Senti
 
 店铺分类、列表、详情与维护的迁移和联调见[店铺与缓存](docs/08-shop-and-cache.md)。
 
-微服务分库、用户资料 Kafka 同步与切换回退流程见[阶段 07 操作手册](plan/phase-07-domain-data.md)。模拟支付、退款与库存补偿见[阶段 08 联调手册](plan/phase-08-simulated-payment.md)。
+微服务分库、用户资料 Kafka 同步与切换回退流程见[阶段 07 操作手册](plan/phase-07-domain-data.md)。模拟支付、退款与库存补偿见[阶段 08 联调手册](plan/phase-08-simulated-payment.md)。服务治理、链路观测与压测见[阶段 09 验收](plan/phase-09-performance.md)。
 
 创建普通券和秒杀活动、库存预热重试与订单历史见[优惠券、活动和订单查询](docs/09-voucher-and-order.md)。升级前应用迁移 `016`。
 

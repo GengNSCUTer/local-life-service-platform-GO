@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/database"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/user"
@@ -23,11 +24,19 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, logger *slog.Logger) error {
+func run(ctx context.Context, logger *slog.Logger) (runErr error) {
 	cfg := config.Load()
 	db, pool, err := database.Open(cfg.MySQLConfig())
 	if err != nil {
 		return err
 	}
+	registry := observability.NewRegistry()
+	registry.Database(pool)
+	stop, err := registry.Start(ctx, "hmdp-user-worker", cfg.ObservabilityAddr, cfg.TraceEndpoint, cfg.TraceSampleRatio, cfg.PprofEnabled)
+	if err != nil {
+		return errors.Join(err, pool.Close())
+	}
+	defer func() { runErr = errors.Join(runErr, stop()) }()
+
 	return errors.Join(user.RunProfileRelay(ctx, db, cfg.KafkaBrokers, logger), pool.Close())
 }

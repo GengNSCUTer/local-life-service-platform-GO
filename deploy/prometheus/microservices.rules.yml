@@ -1,0 +1,27 @@
+groups:
+  - name: hmdp-microservices
+    rules:
+      - alert: HMDPGatewayServerErrors
+        expr: |
+          sum by (service) (rate(hmdp_http_request_duration_seconds_count{service="gateway",status=~"5.."}[5m]))
+            / sum by (service) (rate(hmdp_http_request_duration_seconds_count{service="gateway"}[5m])) > 0.01
+          and on (service) sum by (service) (increase(hmdp_http_request_duration_seconds_count{service="gateway"}[5m])) >= 100
+        for: 3m
+        annotations:
+          summary: Gateway server errors exceed 1% for {{ $labels.service }}
+      - alert: HMDPRPCDependencyFailures
+        expr: |
+          sum by (service, method) (rate(hmdp_rpc_duration_seconds_count{direction="client",code=~"Unavailable|DeadlineExceeded"}[5m])) > 1
+        for: 2m
+        annotations:
+          summary: "{{ $labels.service }} downstream {{ $labels.method }} has transport failures"
+      - alert: HMDPMySQLPoolWait
+        expr: rate(go_sql_wait_duration_seconds_total[5m]) > 0.5
+        for: 3m
+        annotations:
+          summary: MySQL pool wait exceeds half a second per second on {{ $labels.service }}
+      - alert: HMDPSeckillPendingAge
+        expr: max by (service) (hmdp_seckill_shard_pending_age_seconds and on (instance, shard) hmdp_seckill_shard_queue_sample_up == 1) > 60
+        for: 2m
+        annotations:
+          summary: Earliest unfinished reservation is over one minute old on {{ $labels.service }}

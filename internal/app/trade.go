@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/traffic"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/seckill"
@@ -20,7 +21,7 @@ type TradeAPI struct {
 	Limits   traffic.Limiter
 }
 
-func OpenTradeAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) (*TradeAPI, func() error, error) {
+func OpenTradeAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, registry *observability.Registry) (*TradeAPI, func() error, error) {
 	cfg.SocialNotificationRedisAddr = ""
 	deps, err := openClients(cfg, false)
 	if err != nil {
@@ -33,7 +34,7 @@ func OpenTradeAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 			return nil, nil, errors.Join(fmt.Errorf("Trade %s readiness: %w", probe.name, err), deps.close())
 		}
 	}
-	registry := diagnosticsRegistry(deps)
+	registerDependencies(registry, deps)
 	orders := deps.seckillService(cfg, logger)
 	if cfg.TradeSimulatedPayment {
 		if err := orders.EnablePayment(ready); err != nil {
@@ -42,10 +43,6 @@ func OpenTradeAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	}
 	orders.RegisterMetrics(registry, false)
 	limits := traffic.NewLimiter(deps.redis, registry)
-	stop, err := startDiagnostics(cfg.ObservabilityAddr, cfg.PprofEnabled, registry, logger)
-	if err != nil {
-		return nil, nil, errors.Join(err, deps.close())
-	}
 	api := &TradeAPI{Orders: orders, Vouchers: voucher.New(deps.mysql, logger, cfg.VoucherAdminUserID, orders), Limits: limits}
-	return api, func() error { return errors.Join(stop(), deps.close()) }, nil
+	return api, deps.close, nil
 }

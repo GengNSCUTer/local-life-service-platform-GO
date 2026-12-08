@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: HMDP
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

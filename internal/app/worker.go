@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/paymentsaga"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/observe"
@@ -46,7 +47,7 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger, name
 	if !tradeEnabled {
 		cfg.SeckillRedisCluster = nil
 	}
-	stopTracing, err := observe.StartTracing(ctx, name, cfg.TraceEndpoint, cfg.TraceSampleRatio)
+	stopTracing, err := observability.StartTracing(ctx, name, cfg.TraceEndpoint, cfg.TraceSampleRatio)
 	if err != nil {
 		return err
 	}

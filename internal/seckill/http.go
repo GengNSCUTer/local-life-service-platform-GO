@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/httpx"
-	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/observe"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/user"
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
@@ -152,7 +152,7 @@ func (s *Service) Submit(ctx context.Context, voucherID, userID uint64) Submissi
 }
 
 func (s *Service) reserve(ctx context.Context, voucherID, userID uint64) (_ []string, reserveErr error) {
-	ctx, span := observe.StartSpan(ctx, "redis.reserve", trace.SpanKindClient)
+	ctx, span := observability.StartSpan(ctx, "redis.reserve", trace.SpanKindClient)
 	defer func() {
 		if reserveErr != nil {
 			span.SetStatus(codes.Error, "Redis reservation failed")
@@ -204,7 +204,7 @@ func (s *Service) reserveOnShard(ctx context.Context, shard redisShard, voucherI
 }
 
 func (s *Service) reserveWithLayout(ctx context.Context, shard redisShard, voucherID, userID uint64, rebalance bool) ([]string, error) {
-	event := orderEvent{Version: 1, ID: shard.newOrderID(), VoucherID: voucherID, UserID: userID, CreatedAt: time.Now().UTC(), TraceHeaders: observe.TraceHeaders(ctx)}
+	event := orderEvent{Version: 1, ID: shard.newOrderID(), VoucherID: voucherID, UserID: userID, CreatedAt: time.Now().UTC(), TraceHeaders: observability.TraceHeaders(ctx)}
 	payload, err := json.Marshal(event)
 	if err != nil {
 		return nil, err

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/social"
 )
@@ -26,7 +27,7 @@ func (c *clients) socialService(cfg config.Config, logger *slog.Logger) *social.
 	return s
 }
 
-func OpenSocialAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) (*social.Service, func() error, error) {
+func OpenSocialAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, registry *observability.Registry) (*social.Service, func() error, error) {
 	cfg.SeckillRedisCluster = nil
 	deps, err := openClients(cfg, false)
 	if err != nil {
@@ -49,15 +50,11 @@ func OpenSocialAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) 
 			return nil, nil, errors.Join(err, deps.close())
 		}
 	}
-	registry := diagnosticsRegistry(deps)
+	registerDependencies(registry, deps)
 	service := deps.socialService(cfg, logger)
 	service.RegisterMetrics(registry, false)
 	if cfg.SocialProfileProjection {
 		service.EnableProfileProjection()
 	}
-	stop, err := startDiagnostics(cfg.ObservabilityAddr, cfg.PprofEnabled, registry, logger)
-	if err != nil {
-		return nil, nil, errors.Join(err, deps.close())
-	}
-	return service, func() error { return errors.Join(stop(), deps.close()) }, nil
+	return service, deps.close, nil
 }

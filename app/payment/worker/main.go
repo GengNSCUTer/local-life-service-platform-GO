@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/payment"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/paymentsaga"
@@ -31,6 +32,14 @@ func run(ctx context.Context, logger *slog.Logger) (runErr error) {
 	if err != nil {
 		return err
 	}
+	registry := observability.NewRegistry()
+	registry.Database(pool)
+	stop, err := registry.Start(ctx, "hmdp-payment-worker", cfg.ObservabilityAddr, cfg.TraceEndpoint, cfg.TraceSampleRatio, cfg.PprofEnabled)
+	if err != nil {
+		return errors.Join(err, pool.Close())
+	}
+	defer func() { runErr = errors.Join(runErr, stop()) }()
+
 	defer func() { runErr = errors.Join(runErr, pool.Close()) }()
 	service := payment.New(db)
 	check, cancel := context.WithTimeout(ctx, 3*time.Second)

@@ -9,12 +9,15 @@ import (
 	"net/netip"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/shop/rpc/shop"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/app/shop/rpc/shoppb"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/social/rpc/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/social/rpc/internal/server"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/social/rpc/internal/svc"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/social/rpc/socialpb"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/user/rpc/user"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/app/user/rpc/userpb"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/app"
 	platform "github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/zeromicro/go-zero/core/conf"
@@ -37,13 +40,21 @@ func main() {
 		logx.Must(errors.New("Social RPC requires dev/test mode, loopback and a caller token"))
 	}
 	c.Middlewares.Stat = false
-	users, err := zrpc.NewClient(c.UserRPC)
+	settings := platform.Load()
+	c.Telemetry.Disabled = true
+	c.Middlewares.Trace = false
+	registry := observability.NewRegistry()
+	stopObservability, err := registry.Start(context.Background(), "hmdp-social-rpc", settings.ObservabilityAddr, settings.TraceEndpoint, settings.TraceSampleRatio, settings.PprofEnabled)
+	logx.Must(err)
+	defer stopObservability()
+
+	users, err := registry.NewRPCClient(c.UserRPC, userpb.User_Exists_FullMethodName, userpb.User_BatchGetPublicProfiles_FullMethodName)
 	logx.Must(err)
 	defer users.Conn().Close()
-	shops, err := zrpc.NewClient(c.ShopRPC)
+	shops, err := registry.NewRPCClient(c.ShopRPC, shoppb.Shop_Exists_FullMethodName)
 	logx.Must(err)
 	defer shops.Conn().Close()
-	service, closeAPI, err := app.OpenSocialAPI(context.Background(), platform.Load(), slog.Default())
+	service, closeAPI, err := app.OpenSocialAPI(context.Background(), settings, slog.Default(), registry)
 	logx.Must(err)
 	defer closeAPI()
 	accounts := svc.Accounts{User: user.NewUser(users), Shop: shop.NewShop(shops), Token: c.CallerToken}
@@ -52,13 +63,10 @@ func main() {
 		socialpb.RegisterSocialServer(g, server.NewSocialServer(&svc.ServiceContext{Social: service}))
 	})
 	defer rpc.Stop()
-	rpc.AddUnaryInterceptors(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+	rpc.AddUnaryInterceptors(registry.Server, func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
 		values := metadata.ValueFromIncomingContext(ctx, auth.CallerTokenMetadata)
 		if len(values) != 1 || subtle.ConstantTimeCompare([]byte(values[0]), []byte(c.CallerToken)) != 1 {
 			return nil, status.Error(codes.PermissionDenied, "trusted social caller required")
-		}
-		if ids := metadata.ValueFromIncomingContext(ctx, auth.RequestIDMetadata); len(ids) == 1 {
-			ctx = logx.WithFields(ctx, logx.Field("request_id", ids[0]))
 		}
 		return next(ctx, req)
 	})

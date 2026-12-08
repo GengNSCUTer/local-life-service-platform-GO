@@ -55,7 +55,7 @@ SocialRPC:
   NonBlock: true
   Timeout: 3500
 YAML
-    "$work/user-rpc" -f "$work/user.yaml" > "$work/user-rpc.log" 2>&1 & user_rpc_pid=$!
+    OBSERVABILITY_ADDR="127.0.0.1:$((port+10))" "$work/user-rpc" -f "$work/user.yaml" > "$work/user-rpc.log" 2>&1 & user_rpc_pid=$!
     OBSERVABILITY_ADDR="127.0.0.1:$((port+26))" "$work/trade-rpc" -f "$work/trade.yaml" > "$work/trade.log" 2>&1 & trade_pid=$!
     WORKER_HEALTH_ADDR="127.0.0.1:$((port+27))" OBSERVABILITY_ADDR="127.0.0.1:$((port+25))" \
         "$work/trade-worker" > "$work/trade-worker.log" 2>&1 & dedicated_trade_worker_pid=$!
@@ -65,7 +65,7 @@ YAML
 start_social_gateway() {
     stop "$social_pid"
     OBSERVABILITY_ADDR="127.0.0.1:$((port+6))" "$work/social-rpc" -f "$work/social.yaml" >> "$work/social-rpc.log" 2>&1 & social_pid=$!
-    "$work/gateway" -f "$work/gateway.yaml" >> "$work/api.log" 2>&1 & api_pid=$!
+    OBSERVABILITY_ADDR="127.0.0.1:$((port+11))" "$work/gateway" -f "$work/gateway.yaml" >> "$work/api.log" 2>&1 & api_pid=$!
     wait_ready "$HTTP_ADDR"
     wait_social_route "$HTTP_ADDR"
 }
@@ -76,7 +76,7 @@ start_second_social_gateway() {
     sed -e "s/^Port: $port$/Port: $((port+8))/" -e "s/127\.0\.0\.1:$((port+24))/127.0.0.1:$((port+28))/" \
         "$work/gateway.yaml" > "$work/gateway-second.yaml"
     OBSERVABILITY_ADDR="127.0.0.1:$((port+9))" "$work/social-rpc" -f "$work/social-second.yaml" >> "$work/social-rpc-second.log" 2>&1 & second_social_pid=$!
-    "$work/gateway" -f "$work/gateway-second.yaml" >> "$work/api-second.log" 2>&1 & second_pid=$!
+    OBSERVABILITY_ADDR="127.0.0.1:$((port+12))" "$work/gateway" -f "$work/gateway-second.yaml" >> "$work/api-second.log" 2>&1 & second_pid=$!
     wait_ready "127.0.0.1:$((port+8))"
     wait_social_route "127.0.0.1:$((port+8))"
 }

@@ -75,11 +75,12 @@ MySQL:
   User: $MYSQL_USER
   Password: "$MYSQL_PASSWORD"
   Database: $MYSQL_DATABASE
+  MaxOpenConns: ${STAGE09_SHOP_CONNECTIONS:-20}
 StoreRedis:
   Addr: $REDIS_ADDR
   Password: "$REDIS_PASSWORD"
 YAML
-    "$work/shop" -f "$work/shop.yaml" > "$work/shop.log" 2>&1 & shop_pid=$!
+    OBSERVABILITY_ADDR="127.0.0.1:$((port+13))" "$work/shop" -f "$work/shop.yaml" > "$work/shop.log" 2>&1 & shop_pid=$!
     # Exercise the same etcd client discovery as the development Trade config.
     sed -i "s|  Endpoints: \[$shop_addr\]|  Etcd:\n    Hosts: [127.0.0.1:$((port+22))]\n    Key: hmdp.shop.stage5|" "$work/trade.yaml"
     for _ in $(seq 1 50); do

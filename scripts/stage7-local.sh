@@ -42,10 +42,11 @@ if sys.argv[2] == '1':
 if sys.argv[4] == '1':
     if port + 24 > 65535:
         sys.exit('Choose a lower STAGE7_BASE_PORT for the Trade fixture')
-    ports.extend(range(port + 17, port + 25))
+    ports.extend([port + 13, *range(port + 17, port + 25)])
 if sys.argv[5] == '1':
     if port + 29 > 65535:
         sys.exit('Choose a lower STAGE7_BASE_PORT for the Social fixture')
+    ports.extend(range(port + 11, port + 14))
     ports.extend(range(port + 17, port + 30))
 for number in ports:
     with socket.socket() as listener:
@@ -328,6 +329,9 @@ assert_inventory() {
 mkdir -p "$work/source"
 start_mysql "$mysql_data"
 for sql in migrations/*.sql; do "${mysql[@]}" "$MYSQL_DATABASE" < "$sql"; done
+if [[ "$social_rpc" == 1 && ${SOCIAL_PROFILE_PROJECTION:-false} == true ]]; then
+    "${mysql[@]}" "$MYSQL_DATABASE" < migrations/social/025_user_profile_projection.sql
+fi
 if [[ "$mode" == orders && ${ORDER_TEST_MYSQL_INTEGRATION:-0} == 1 ]]; then
     HMDP_SECKILL_TEST_DSN="$MYSQL_USER:$MYSQL_PASSWORD@tcp($MYSQL_ADDR)/$MYSQL_DATABASE?parseTime=true" \
         go test -race -count=1 -v ./internal/seckill > "$work/orders-mysql-integration.log"

@@ -19,6 +19,10 @@ run_social_hot() {
         targets+=("$((port+8))")
     fi
     python3 scripts/social_hot.py seed "${SOCIAL_HOT_BLOGS:-1000000}" "${SOCIAL_HOT_COMMENTS:-100000}" | "${mysql[@]}" "$MYSQL_DATABASE"
+    if [[ "$social_rpc" == 1 && ${SOCIAL_PROFILE_PROJECTION:-false} == true ]]; then
+        "${mysql[@]}" "$MYSQL_DATABASE" -e "INSERT INTO social_user_profiles (id, nick_name, icon, profile_version)
+            SELECT id, COALESCE(nick_name, ''), COALESCE(icon, ''), 1 FROM tb_user"
+    fi
     if [[ "$workload" == feed_matrix || "$workload" == inbox || "$workload" == notifications ]]; then
         python3 scripts/social_hot.py seed-sparse-feed | "${mysql[@]}" "$MYSQL_DATABASE"
     fi
@@ -59,6 +63,10 @@ run_social_hot() {
     fi
     if [[ "$workload" == smoke ]]; then
         if [[ "$social_rpc" == 1 ]]; then check_social_rpc_contract; fi
+        if [[ ${STAGE09_FAULTS:-0} == 1 && "$social_rpc" == 1 ]]; then
+            source scripts/observability-stage9.sh
+            stage09_faults
+        fi
         return
     fi
     if [[ -n ${SOCIAL_HOT_WARM_VIEWERS:-} ]]; then
@@ -172,9 +180,9 @@ social_hot_audit_inbox() {
 social_hot_sample_loop() {
     local sample_wait=
     trap 'if [[ -n "$sample_wait" ]]; then kill "$sample_wait" 2>/dev/null || true; wait "$sample_wait" 2>/dev/null || true; fi; exit 0' TERM
-    printf 'unix_time\toutbox\tfanout_pending\tapi_rss_kib\tapi_second_rss_kib\tworker_rss_kib\tredis_memory_bytes\n'
+    printf 'unix_time\toutbox\tfanout_pending\tapi_rss_kib\tapi_second_rss_kib\tworker_rss_kib\tredis_memory_bytes\ttrade_kafka_lag\ttrade_outbox\ttrade_pending_age_seconds\n'
     while true; do
-        local queues api_rss second_rss worker_rss redis_memory
+        local queues api_rss second_rss worker_rss redis_memory trade_metrics trade_offset
         queues=$(timeout 5 "${mysql[@]}" -N "$MYSQL_DATABASE" -e 'SELECT (SELECT COUNT(*) FROM social_blog_outbox),
             (SELECT COUNT(*) FROM social_fanout_shards WHERE due_at IS NOT NULL)') || queues=$'NA\tNA'
         api_rss=$(ps -o rss= -p "$api_pid" | tr -d ' ') || api_rss=NA
@@ -182,7 +190,14 @@ social_hot_sample_loop() {
         if [[ -n "$second_pid" ]]; then second_rss=$(ps -o rss= -p "$second_pid" | tr -d ' ') || second_rss=NA; fi
         worker_rss=$(ps -o rss= -p "$worker_pid" | tr -d ' ') || worker_rss=NA
         redis_memory=$(timeout 5 "${redis[@]}" INFO memory | awk -F '[:\r]' '$1 == "used_memory" { print $2 }') || redis_memory=NA
-        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$queues" "$api_rss" "$second_rss" "$worker_rss" "$redis_memory"
+        trade_offset=7
+        if [[ "$social_rpc" == 1 ]]; then trade_offset=25; fi
+        trade_metrics=$(curl -fsS --max-time 3 "http://127.0.0.1:$((port+trade_offset))/metrics" | awk '
+            /^hmdp_seckill_kafka_lag\{/ {lag += $2}
+            /^hmdp_seckill_queue_size\{queue="outbox"\}/ {outbox=$2}
+            /^hmdp_seckill_shard_pending_age_seconds\{/ {if ($2 > oldest) oldest=$2}
+            END {printf "%d\t%d\t%.3f", lag, outbox, oldest}') || trade_metrics=$'NA\tNA\tNA'
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$queues" "$api_rss" "$second_rss" "$worker_rss" "$redis_memory" "$trade_metrics"
         sleep 30 & sample_wait=$!
         wait "$sample_wait"
         sample_wait=
@@ -331,4 +346,14 @@ social_hot_snapshot() {
         curl -fsS "http://127.0.0.1:$((port+9))/metrics" > "$work/social-api-second-$1.prom"
     fi
     curl -fsS "http://127.0.0.1:$((port+7))/metrics" > "$work/social-worker-$1.prom"
+    if [[ "$social_rpc" == 1 ]]; then
+        local name offset spec
+        for spec in gateway:11 user:10 shop:13 trade:26 trade-worker:25; do
+            IFS=: read -r name offset <<< "$spec"
+            curl -fsS --max-time 3 "http://127.0.0.1:$((port+offset))/metrics" > "$work/$name-$1.prom"
+        done
+        if [[ -n "$second_pid" ]]; then
+            curl -fsS --max-time 3 "http://127.0.0.1:$((port+12))/metrics" > "$work/gateway-second-$1.prom"
+        fi
+    fi
 }

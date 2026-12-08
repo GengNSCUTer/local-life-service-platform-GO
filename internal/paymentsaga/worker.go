@@ -8,7 +8,10 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/segmentio/kafka-go"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 )
 
@@ -77,7 +80,7 @@ func checkTopics(ctx context.Context, brokers []string, topics ...string) error 
 func relay(ctx context.Context, db *gorm.DB, writer *kafka.Writer, logger *slog.Logger) error {
 	for ctx.Err() == nil {
 		operation, cancel := context.WithTimeout(ctx, 5*time.Second)
-		count, err := publishBatch(operation, db, writer.WriteMessages)
+		count, err := publishBatch(operation, db, writer.Topic, writer.WriteMessages)
 		cancel()
 		if err != nil && ctx.Err() == nil {
 			logger.Warn("publish payment outbox", "error", err)
@@ -92,7 +95,7 @@ func relay(ctx context.Context, db *gorm.DB, writer *kafka.Writer, logger *slog.
 	return nil
 }
 
-func publishBatch(ctx context.Context, db *gorm.DB, publish func(context.Context, ...kafka.Message) error) (int, error) {
+func publishBatch(ctx context.Context, db *gorm.DB, topic string, publish func(context.Context, ...kafka.Message) error) (int, error) {
 	var rows []struct {
 		ID      uint64
 		OrderID string
@@ -108,11 +111,25 @@ func publishBatch(ctx context.Context, db *gorm.DB, publish func(context.Context
 		}
 		ids := make([]uint64, 0, len(rows))
 		messages := make([]kafka.Message, 0, len(rows))
+		spans := make([]trace.Span, 0, len(rows))
 		for _, row := range rows {
 			ids = append(ids, row.ID)
-			messages = append(messages, kafka.Message{Key: []byte(row.OrderID), Value: row.Payload})
+			message := kafka.Message{Key: []byte(row.OrderID), Value: row.Payload}
+			producer := ctx
+			if event, err := decode(message, topic); err == nil {
+				producer = observability.RestoreTrace(ctx, event.Trace)
+			}
+			spans = append(spans, observability.Produce(producer, topic, &message))
+			messages = append(messages, message)
 		}
-		if err := publish(ctx, messages...); err != nil {
+		err := publish(ctx, messages...)
+		for _, span := range spans {
+			if err != nil {
+				span.SetStatus(codes.Error, "publication failed")
+			}
+			span.End()
+		}
+		if err != nil {
 			return err
 		}
 		return tx.Exec("UPDATE payment_event_outbox SET published_at = UTC_TIMESTAMP(3) WHERE id IN ?", ids).Error
@@ -138,7 +155,12 @@ func consume(ctx context.Context, reader *kafka.Reader, topic string, apply func
 		}
 		for ctx.Err() == nil {
 			operation, cancel := context.WithTimeout(ctx, 5*time.Second)
+			operation, span := observability.Consume(operation, message, "kafka apply "+event.Kind)
 			err := apply(operation, event)
+			if err != nil {
+				span.SetStatus(codes.Error, "application failed")
+			}
+			span.End()
 			cancel()
 			if err == nil {
 				break

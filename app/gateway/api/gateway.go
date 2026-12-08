@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"net/http"
@@ -17,6 +18,8 @@ import (
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/gateway/api/internal/svc"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
 	platformerrors "github.com/GengNSCUTer/local-life-service-platform-GO/common/errors"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
+	platform "github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/search"
@@ -41,6 +44,14 @@ func main() {
 	if len(c.CallerToken) < 32 {
 		logx.Must(errors.New("User RPC caller token must be at least 32 bytes"))
 	}
+	settings := platform.Load()
+	registry := observability.NewRegistry()
+	registry.EnableHTTPMetrics()
+	stopObservability, err := registry.Start(context.Background(), "hmdp-gateway", settings.ObservabilityAddr, settings.TraceEndpoint, settings.TraceSampleRatio, settings.PprofEnabled)
+	logx.Must(err)
+	defer stopObservability()
+	c.Telemetry.Disabled = true
+	c.Middlewares.Trace = false
 	var proxy http.Handler
 	if !c.DisableLegacyProxy {
 		target, err := url.Parse(c.LegacyAPI)
@@ -50,7 +61,7 @@ func main() {
 		if target.Hostname() == c.Host && target.Port() == strconv.Itoa(c.Port) {
 			logx.Must(errors.New("legacy API port must differ from the gateway port"))
 		}
-		proxy = legacyProxy(target)
+		proxy = registry.HTTP("legacy", observability.WithHTTPBudget(10*time.Second, legacyProxy(target)))
 	} else if c.ShopRPC == nil || c.TradeRPC == nil || c.SocialRPC == nil || !c.MediaLocal {
 		logx.Must(errors.New("Gateway without a legacy proxy requires Shop, Trade, Social and local media"))
 	}
@@ -68,11 +79,11 @@ func main() {
 	}
 	server := rest.MustNewServer(c.RestConf,
 		rest.WithRouter(&compatRouter{Router: router.NewRouter(), legacy: proxy, methods: make(map[string]*search.Tree), shopEnabled: c.ShopRPC != nil,
-			tradeEnabled: c.TradeRPC != nil, socialEnabled: c.SocialRPC != nil, mediaEnabled: c.MediaLocal}),
+			tradeEnabled: c.TradeRPC != nil, socialEnabled: c.SocialRPC != nil, mediaEnabled: c.MediaLocal, registry: registry}),
 		rest.WithNotFoundHandler(notFound), rest.WithNotAllowedHandler(notAllowed),
 	)
 	defer server.Stop()
-	ctx, closeClients, err := svc.NewServiceContext(c)
+	ctx, closeClients, err := svc.NewServiceContext(c, registry)
 	logx.Must(err)
 	defer func() {
 		if err := closeClients(); err != nil {
@@ -107,10 +118,11 @@ type compatRouter struct {
 	socialEnabled bool
 	mediaEnabled  bool
 	methods       map[string]*search.Tree
+	registry      *observability.Registry
 }
 
 func (r *compatRouter) Handle(method, route string, handler http.Handler) error {
-	if err := r.Router.Handle(method, route, handler); err != nil {
+	if err := r.Router.Handle(method, route, r.registry.HTTP(route, handler)); err != nil {
 		return err
 	}
 	if r.legacy != nil {

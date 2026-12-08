@@ -54,6 +54,8 @@ type Config struct {
 	MySQLPassword          string
 	MySQLDatabase          string
 	MySQLMaxOpenConns      int
+	RedisPoolSize          int
+	RedisPoolTimeout       time.Duration
 	RedisAddr              string
 	RedisPassword          string
 	RedisSentinels         []string
@@ -175,6 +177,8 @@ func Load() Config {
 		MySQLPassword:          env("MYSQL_PASSWORD", "hmdp_dev_mysql"),
 		MySQLDatabase:          env("MYSQL_DATABASE", "hmdp"),
 		MySQLMaxOpenConns:      positiveIntEnv("MYSQL_MAX_OPEN_CONNS", 20),
+		RedisPoolSize:          nonNegativeIntEnv("REDIS_POOL_SIZE", 32),
+		RedisPoolTimeout:       positiveDurationEnv("REDIS_POOL_TIMEOUT", 300*time.Millisecond),
 		RedisAddr:              env("REDIS_ADDR", localAddr("REDIS_PORT", "26379")),
 		RedisPassword:          env("REDIS_PASSWORD", "hmdp_dev_redis"),
 		RedisSentinels:         sentinels,
@@ -251,4 +255,12 @@ func (c Config) MySQLConfig() database.Config {
 	}
 	return database.Config{Addr: c.MySQLAddr, User: c.MySQLUser, Password: c.MySQLPassword,
 		Database: c.MySQLDatabase, MaxOpenConns: maxOpen}
+}
+
+func positiveDurationEnv(key string, fallback time.Duration) time.Duration {
+	value, err := time.ParseDuration(env(key, fallback.String()))
+	if err != nil || value <= 0 {
+		return fallback
+	}
+	return value
 }

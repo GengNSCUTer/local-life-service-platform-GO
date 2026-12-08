@@ -10,8 +10,11 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/profileevent"
 	"github.com/segmentio/kafka-go"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 )
 
@@ -110,11 +113,26 @@ func publishProfileBatch(ctx context.Context, db *gorm.DB, publish func(context.
 		}
 		ids := make([]uint64, 0, len(pending))
 		messages := make([]kafka.Message, 0, len(pending))
+		spans := make([]trace.Span, 0, len(pending))
 		for _, row := range pending {
 			ids = append(ids, row.ID)
-			messages = append(messages, kafka.Message{Key: profileevent.Key(row.UserID), Value: row.Payload})
+			message := kafka.Message{Key: profileevent.Key(row.UserID), Value: row.Payload}
+			var event profileevent.Event
+			producer := ctx
+			if err := json.Unmarshal(row.Payload, &event); err == nil {
+				producer = observability.RestoreTrace(ctx, event.Trace)
+			}
+			spans = append(spans, observability.Produce(producer, profileevent.Topic, &message))
+			messages = append(messages, message)
 		}
-		if err := publish(ctx, messages...); err != nil {
+		err := publish(ctx, messages...)
+		for _, span := range spans {
+			if err != nil {
+				span.SetStatus(codes.Error, "publication failed")
+			}
+			span.End()
+		}
+		if err != nil {
 			return err
 		}
 		return tx.Exec("UPDATE user_profile_outbox SET published_at = UTC_TIMESTAMP(3) WHERE id IN ?", ids).Error

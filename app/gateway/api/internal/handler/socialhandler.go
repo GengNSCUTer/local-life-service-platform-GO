@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	pb "github.com/GengNSCUTer/local-life-service-platform-GO/app/social/rpc/socialpb"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
 	platformerrors "github.com/GengNSCUTer/local-life-service-platform-GO/common/errors"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/social"
 	"github.com/zeromicro/go-zero/rest/httpx"
 	"github.com/zeromicro/go-zero/rest/pathvar"
@@ -31,7 +31,7 @@ type socialEndpoint func(http.ResponseWriter, *http.Request) (*pb.Payload, error
 func withSocial(s *svc.ServiceContext, access socialAccess, success int, run socialEndpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		requestID := rand.Text()
+		requestID := observability.RequestID(r.Context())
 		w.Header().Set(userRequestID, requestID)
 		var viewer uint64
 		if access == socialMember || (access == socialOptional && r.Header.Get("Authorization") != "") {

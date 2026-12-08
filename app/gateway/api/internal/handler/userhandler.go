@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net"
@@ -14,6 +13,7 @@ import (
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/user/rpc/user"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
 	platformerrors "github.com/GengNSCUTer/local-life-service-platform-GO/common/errors"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/traffic/quota"
 	"github.com/zeromicro/go-zero/rest/httpx"
 	"github.com/zeromicro/go-zero/rest/pathvar"
@@ -22,13 +22,13 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const userRequestID = "X-Request-ID"
+const userRequestID = observability.RequestIDHeader
 
 type userEndpoint func(http.ResponseWriter, *http.Request, auth.Session) (any, error)
 
 func userHandler(s *svc.ServiceContext, protected bool, run userEndpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		requestID := rand.Text()
+		requestID := observability.RequestID(r.Context())
 		w.Header().Set(userRequestID, requestID)
 		ctx := r.Context()
 		var session auth.Session

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/media"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/observe"
@@ -31,7 +32,7 @@ func RunAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 }
 
 func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, startWorkers bool) (runErr error) {
-	stopTracing, err := observe.StartTracing(ctx, "hmdp-api", cfg.TraceEndpoint, cfg.TraceSampleRatio)
+	stopTracing, err := observability.StartTracing(ctx, "hmdp-api", cfg.TraceEndpoint, cfg.TraceSampleRatio)
 	if err != nil {
 		return err
 	}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/user/rpc/internal/config"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/database"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/user"
 )
@@ -15,7 +16,7 @@ type ServiceContext struct {
 	Users *user.Service
 }
 
-func NewServiceContext(c config.Config) (*ServiceContext, func() error, error) {
+func NewServiceContext(c config.Config, registry *observability.Registry) (*ServiceContext, func() error, error) {
 	db, pool, err := database.Open(c.MySQL)
 	if err != nil {
 		return nil, nil, err
@@ -28,6 +29,8 @@ func NewServiceContext(c config.Config) (*ServiceContext, func() error, error) {
 		}
 	}
 	cache := c.StoreRedis.NewClient()
+	registry.Database(pool)
+	registry.Redis("primary", cache)
 	users := user.New(db, cache, slog.New(slog.DiscardHandler), c.DevCodes)
 	if c.ProfileOutbox {
 		users.EnableProfileOutbox()

@@ -13,6 +13,8 @@ import (
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/user/rpc/internal/svc"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/user/rpc/userpb"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
+	platform "github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/service"
@@ -38,7 +40,15 @@ func main() {
 	}
 	// Login and logout carry credentials in the protobuf body.
 	c.Middlewares.Stat = false
-	ctx, closeClients, err := svc.NewServiceContext(c)
+	settings := platform.Load()
+	c.Telemetry.Disabled = true
+	c.Middlewares.Trace = false
+	registry := observability.NewRegistry()
+	stopObservability, err := registry.Start(context.Background(), "hmdp-user-rpc", settings.ObservabilityAddr, settings.TraceEndpoint, settings.TraceSampleRatio, settings.PprofEnabled)
+	logx.Must(err)
+	defer stopObservability()
+
+	ctx, closeClients, err := svc.NewServiceContext(c, registry)
 	logx.Must(err)
 	defer func() {
 		if err := closeClients(); err != nil {
@@ -49,7 +59,7 @@ func main() {
 		userpb.RegisterUserServer(grpcServer, server.NewUserServer(ctx))
 	})
 	defer rpcServer.Stop()
-	rpcServer.AddUnaryInterceptors(verifyGateway(c.CallerToken))
+	rpcServer.AddUnaryInterceptors(registry.Server, verifyGateway(c.CallerToken))
 	logx.Infof("starting User RPC at %s", c.ListenOn)
 	rpcServer.Start()
 }
@@ -74,9 +84,6 @@ func verifyGateway(token string) grpc.UnaryServerInterceptor {
 			}
 		default:
 			return nil, status.Error(codes.PermissionDenied, "gateway method not allowed")
-		}
-		if ids := metadata.ValueFromIncomingContext(ctx, auth.RequestIDMetadata); len(ids) == 1 {
-			ctx = logx.WithFields(ctx, logx.Field("request_id", ids[0]))
 		}
 		return next(ctx, req)
 	}

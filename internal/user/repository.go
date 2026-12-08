@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/profileevent"
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
@@ -63,7 +64,7 @@ func (r repository) create(ctx context.Context, row *account) error {
 		}
 		event := profileevent.Event{
 			ID: rand.Text(), SchemaVersion: profileevent.SchemaVersion, Version: profileevent.InitialVersion,
-			OccurredAt: time.Now().UTC(), Profile: auth.Profile{ID: row.ID, NickName: row.NickName},
+			Trace: observability.TraceHeaders(ctx), OccurredAt: time.Now().UTC(), Profile: auth.Profile{ID: row.ID, NickName: row.NickName},
 		}
 		payload, err := json.Marshal(event)
 		if err != nil {

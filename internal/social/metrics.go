@@ -38,6 +38,7 @@ func (s *Service) RegisterMetrics(reg prometheus.Registerer, worker bool) {
 		reg.MustRegister(
 			s.metrics.outboxBatch,
 			s.metrics.outboxClaim,
+			s.outboxOldest(),
 			s.metrics.fanoutAge,
 			s.fanoutGauge("hmdp_social_fanout_pending_tasks", "Pending fanout shards, or -1 when sampling fails.", "due_at IS NOT NULL"),
 			s.fanoutGauge("hmdp_social_fanout_failed_shards", "Failed fanout shards awaiting review, or -1 when sampling fails.", "failed_at IS NOT NULL"),
@@ -66,5 +67,20 @@ func (s *Service) fanoutGauge(name, help, condition string) prometheus.GaugeFunc
 			return -1
 		}
 		return float64(count)
+	})
+}
+
+func (s *Service) outboxOldest() prometheus.GaugeFunc {
+	return prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "hmdp_social_outbox_oldest_seconds", Help: "Age of the oldest unpublished Social event, or -1 when sampling fails.",
+	}, func() float64 {
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		defer cancel()
+		var age float64
+		if err := s.db.WithContext(ctx).Raw(`SELECT COALESCE(GREATEST(0, TIMESTAMPDIFF(MICROSECOND, MIN(created_at), CURRENT_TIMESTAMP(3))) / 1000000, 0)
+            FROM social_blog_outbox`).Scan(&age).Error; err != nil {
+			return -1
+		}
+		return age
 	})
 }

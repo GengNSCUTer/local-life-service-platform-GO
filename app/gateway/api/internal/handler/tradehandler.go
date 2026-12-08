@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -12,6 +11,7 @@ import (
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/trade/rpc/tradepb"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
 	platformerrors "github.com/GengNSCUTer/local-life-service-platform-GO/common/errors"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/seckill"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/voucher"
 	"github.com/zeromicro/go-zero/rest/httpx"
@@ -40,7 +40,7 @@ const (
 func tradeHandler(s *svc.ServiceContext, access tradeAccess, run tradeEndpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		requestID := rand.Text()
+		requestID := observability.RequestID(r.Context())
 		w.Header().Set(userRequestID, requestID)
 		var identity uint64
 		if access != tradePublic {

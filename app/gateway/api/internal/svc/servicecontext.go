@@ -14,6 +14,7 @@ import (
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/trade/rpc/tradepb"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/user/rpc/user"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/user/rpc/userpb"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	platform "github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/media"
 	"github.com/redis/go-redis/v9"
@@ -33,11 +34,11 @@ type ServiceContext struct {
 	AuthCodeIPLimit int
 }
 
-func NewServiceContext(c config.Config) (*ServiceContext, func() error, error) {
+func NewServiceContext(c config.Config, registry *observability.Registry) (*ServiceContext, func() error, error) {
 	zrpc.DontLogClientContentForMethod(userpb.User_SendCode_FullMethodName)
 	zrpc.DontLogClientContentForMethod(userpb.User_Login_FullMethodName)
 	zrpc.DontLogClientContentForMethod(userpb.User_Logout_FullMethodName)
-	client, err := zrpc.NewClient(c.UserRPC)
+	client, err := registry.NewRPCClient(c.UserRPC)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -45,6 +46,7 @@ func NewServiceContext(c config.Config) (*ServiceContext, func() error, error) {
 		User: user.NewUser(client), Cache: c.Redis.NewClient(), CallerToken: c.CallerToken, AuthCodeIPLimit: c.AuthCodeIPLimit,
 		ShopAdminID: c.ShopAdminID, VoucherAdminID: c.VoucherAdminID,
 	}
+	registry.Redis("session", svc.Cache)
 	closeClients := []func() error{client.Conn().Close, svc.Cache.Close}
 	closeAll := func() error {
 		var result error
@@ -55,7 +57,7 @@ func NewServiceContext(c config.Config) (*ServiceContext, func() error, error) {
 	}
 	if c.ShopRPC != nil {
 		zrpc.DontLogClientContentForMethod(shoppb.Shop_Detail_FullMethodName)
-		shops, err := zrpc.NewClient(*c.ShopRPC)
+		shops, err := registry.NewRPCClient(*c.ShopRPC)
 		if err != nil {
 			return nil, nil, errors.Join(err, closeAll())
 		}
@@ -64,7 +66,7 @@ func NewServiceContext(c config.Config) (*ServiceContext, func() error, error) {
 	}
 	if c.TradeRPC != nil {
 		zrpc.DontLogClientContentForMethod(tradepb.Trade_CreateVoucher_FullMethodName)
-		trades, err := zrpc.NewClient(*c.TradeRPC)
+		trades, err := registry.NewRPCClient(*c.TradeRPC)
 		if err != nil {
 			return nil, nil, errors.Join(err, closeAll())
 		}
@@ -74,7 +76,7 @@ func NewServiceContext(c config.Config) (*ServiceContext, func() error, error) {
 	if c.SocialRPC != nil {
 		zrpc.DontLogClientContentForMethod(socialpb.Social_Publish_FullMethodName)
 		zrpc.DontLogClientContentForMethod(socialpb.Social_CreateComment_FullMethodName)
-		client, err := zrpc.NewClient(*c.SocialRPC)
+		client, err := registry.NewRPCClient(*c.SocialRPC)
 		if err != nil {
 			return nil, nil, errors.Join(err, closeAll())
 		}

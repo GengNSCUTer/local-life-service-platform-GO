@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/shop/rpc/internal/config"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/database"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/shop"
-	"github.com/prometheus/client_golang/prometheus"
 )
 
 type ServiceContext struct {
@@ -18,12 +18,14 @@ type ServiceContext struct {
 	AdminID uint64
 }
 
-func NewServiceContext(c config.Config) (*ServiceContext, func() error, error) {
+func NewServiceContext(c config.Config, registry *observability.Registry) (*ServiceContext, func() error, error) {
 	db, pool, err := database.Open(c.MySQL)
 	if err != nil {
 		return nil, nil, err
 	}
 	cache := c.StoreRedis.NewClient()
+	registry.Database(pool)
+	registry.Redis("primary", cache)
 	closeClients := func() error { return errors.Join(pool.Close(), cache.Close()) }
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -35,7 +37,7 @@ func NewServiceContext(c config.Config) (*ServiceContext, func() error, error) {
 	}
 	shops := shop.New(db, cache, slog.Default(), c.AdminID)
 	if c.BreakerEnabled {
-		shops.EnableBreaker(prometheus.DefaultRegisterer)
+		shops.EnableBreaker(registry)
 	}
 	return &ServiceContext{Shops: shops, AdminID: c.AdminID}, closeClients, nil
 }
