@@ -32,7 +32,11 @@ func TestStage08PaymentSaga(t *testing.T) {
 	if work == "" {
 		t.Skip("run scripts/stage7-local.sh payment")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 210*time.Second)
+	timeout := 210 * time.Second
+	if os.Getenv("HMDP_PAYMENT_ATTEMPTS_TEST") == "1" {
+		timeout = 320 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
 	open := func(name string) *sql.DB {
 		options := mysql.NewConfig()
@@ -61,13 +65,16 @@ func TestStage08PaymentSaga(t *testing.T) {
 		return result
 	}
 	client := &http.Client{Timeout: 8 * time.Second}
-	httpRequest := func(method, path string, user int) (int, map[string]any, error) {
+	httpRequest := func(method, path string, user int, keys ...string) (int, map[string]any, error) {
 		request, err := http.NewRequestWithContext(ctx, method, "http://"+os.Getenv("HTTP_ADDR")+path, nil)
 		if err != nil {
 			return 0, nil, err
 		}
 		if user != 0 {
 			request.Header.Set("Authorization", "Bearer stage7-"+strconv.Itoa(user))
+		}
+		if len(keys) == 1 {
+			request.Header.Set("Idempotency-Key", keys[0])
 		}
 		res, err := client.Do(request)
 		if err != nil {
@@ -357,6 +364,9 @@ func TestStage08PaymentSaga(t *testing.T) {
 			request: request, provider: provider, trusted: trusted, publish: publish,
 			paymentWorker: paymentWorker, stopPayment: stopPayment, tradeWorker: tradeWorker, stopTrade: stopTrade,
 		})
+	}
+	if os.Getenv("HMDP_PAYMENT_ATTEMPTS_TEST") == "1" {
+		verifyPaymentAttempts(t, ctx, trusted, tradeDB, paymentDB, provider, request, httpRequest)
 	}
 }
 

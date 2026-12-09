@@ -66,12 +66,13 @@ func (x *PaymentID) GetId() string {
 }
 
 type CaptureRequest struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	PaymentId        string                 `protobuf:"bytes,1,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
-	EventId          string                 `protobuf:"bytes,2,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
-	SuppressCallback bool                   `protobuf:"varint,3,opt,name=suppress_callback,json=suppressCallback,proto3" json:"suppress_callback,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	PaymentId          string                 `protobuf:"bytes,1,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
+	EventId            string                 `protobuf:"bytes,2,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	SuppressCallback   bool                   `protobuf:"varint,3,opt,name=suppress_callback,json=suppressCallback,proto3" json:"suppress_callback,omitempty"`
+	LateChannelCapture bool                   `protobuf:"varint,4,opt,name=late_channel_capture,json=lateChannelCapture,proto3" json:"late_channel_capture,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *CaptureRequest) Reset() {
@@ -121,6 +122,13 @@ func (x *CaptureRequest) GetEventId() string {
 func (x *CaptureRequest) GetSuppressCallback() bool {
 	if x != nil {
 		return x.SuppressCallback
+	}
+	return false
+}
+
+func (x *CaptureRequest) GetLateChannelCapture() bool {
+	if x != nil {
+		return x.LateChannelCapture
 	}
 	return false
 }
@@ -193,28 +201,292 @@ func (x *PaymentRecord) GetStatus() string {
 	return ""
 }
 
+type FailPaymentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PaymentId     string                 `protobuf:"bytes,1,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
+	ChannelClosed bool                   `protobuf:"varint,2,opt,name=channel_closed,json=channelClosed,proto3" json:"channel_closed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FailPaymentRequest) Reset() {
+	*x = FailPaymentRequest{}
+	mi := &file_app_payment_rpc_payment_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FailPaymentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FailPaymentRequest) ProtoMessage() {}
+
+func (x *FailPaymentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_payment_rpc_payment_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FailPaymentRequest.ProtoReflect.Descriptor instead.
+func (*FailPaymentRequest) Descriptor() ([]byte, []int) {
+	return file_app_payment_rpc_payment_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *FailPaymentRequest) GetPaymentId() string {
+	if x != nil {
+		return x.PaymentId
+	}
+	return ""
+}
+
+func (x *FailPaymentRequest) GetChannelClosed() bool {
+	if x != nil {
+		return x.ChannelClosed
+	}
+	return false
+}
+
+type RefundRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	PaymentId      string                 `protobuf:"bytes,1,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
+	IdempotencyKey string                 `protobuf:"bytes,2,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	Amount         uint64                 `protobuf:"varint,3,opt,name=amount,proto3" json:"amount,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *RefundRequest) Reset() {
+	*x = RefundRequest{}
+	mi := &file_app_payment_rpc_payment_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RefundRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RefundRequest) ProtoMessage() {}
+
+func (x *RefundRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_payment_rpc_payment_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RefundRequest.ProtoReflect.Descriptor instead.
+func (*RefundRequest) Descriptor() ([]byte, []int) {
+	return file_app_payment_rpc_payment_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *RefundRequest) GetPaymentId() string {
+	if x != nil {
+		return x.PaymentId
+	}
+	return ""
+}
+
+func (x *RefundRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *RefundRequest) GetAmount() uint64 {
+	if x != nil {
+		return x.Amount
+	}
+	return 0
+}
+
+type RefundResultRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PaymentId     string                 `protobuf:"bytes,1,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
+	RefundId      string                 `protobuf:"bytes,2,opt,name=refund_id,json=refundId,proto3" json:"refund_id,omitempty"`
+	Status        string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RefundResultRequest) Reset() {
+	*x = RefundResultRequest{}
+	mi := &file_app_payment_rpc_payment_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RefundResultRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RefundResultRequest) ProtoMessage() {}
+
+func (x *RefundResultRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_payment_rpc_payment_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RefundResultRequest.ProtoReflect.Descriptor instead.
+func (*RefundResultRequest) Descriptor() ([]byte, []int) {
+	return file_app_payment_rpc_payment_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *RefundResultRequest) GetPaymentId() string {
+	if x != nil {
+		return x.PaymentId
+	}
+	return ""
+}
+
+func (x *RefundResultRequest) GetRefundId() string {
+	if x != nil {
+		return x.RefundId
+	}
+	return ""
+}
+
+func (x *RefundResultRequest) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+type RefundRecord struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RefundId      string                 `protobuf:"bytes,1,opt,name=refund_id,json=refundId,proto3" json:"refund_id,omitempty"`
+	PaymentId     string                 `protobuf:"bytes,2,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
+	Amount        uint64                 `protobuf:"varint,3,opt,name=amount,proto3" json:"amount,omitempty"`
+	Status        string                 `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RefundRecord) Reset() {
+	*x = RefundRecord{}
+	mi := &file_app_payment_rpc_payment_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RefundRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RefundRecord) ProtoMessage() {}
+
+func (x *RefundRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_app_payment_rpc_payment_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RefundRecord.ProtoReflect.Descriptor instead.
+func (*RefundRecord) Descriptor() ([]byte, []int) {
+	return file_app_payment_rpc_payment_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *RefundRecord) GetRefundId() string {
+	if x != nil {
+		return x.RefundId
+	}
+	return ""
+}
+
+func (x *RefundRecord) GetPaymentId() string {
+	if x != nil {
+		return x.PaymentId
+	}
+	return ""
+}
+
+func (x *RefundRecord) GetAmount() uint64 {
+	if x != nil {
+		return x.Amount
+	}
+	return 0
+}
+
+func (x *RefundRecord) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
 var File_app_payment_rpc_payment_proto protoreflect.FileDescriptor
 
 const file_app_payment_rpc_payment_proto_rawDesc = "" +
 	"\n" +
 	"\x1dapp/payment/rpc/payment.proto\x12\x0fhmdp.payment.v1\"\x1b\n" +
 	"\tPaymentID\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"w\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"\xa9\x01\n" +
 	"\x0eCaptureRequest\x12\x1d\n" +
 	"\n" +
 	"payment_id\x18\x01 \x01(\tR\tpaymentId\x12\x19\n" +
 	"\bevent_id\x18\x02 \x01(\tR\aeventId\x12+\n" +
-	"\x11suppress_callback\x18\x03 \x01(\bR\x10suppressCallback\"y\n" +
+	"\x11suppress_callback\x18\x03 \x01(\bR\x10suppressCallback\x120\n" +
+	"\x14late_channel_capture\x18\x04 \x01(\bR\x12lateChannelCapture\"y\n" +
 	"\rPaymentRecord\x12\x1d\n" +
 	"\n" +
 	"payment_id\x18\x01 \x01(\tR\tpaymentId\x12\x19\n" +
 	"\border_id\x18\x02 \x01(\tR\aorderId\x12\x16\n" +
 	"\x06amount\x18\x03 \x01(\x04R\x06amount\x12\x16\n" +
-	"\x06status\x18\x04 \x01(\tR\x06status2\x9f\x01\n" +
+	"\x06status\x18\x04 \x01(\tR\x06status\"Z\n" +
+	"\x12FailPaymentRequest\x12\x1d\n" +
+	"\n" +
+	"payment_id\x18\x01 \x01(\tR\tpaymentId\x12%\n" +
+	"\x0echannel_closed\x18\x02 \x01(\bR\rchannelClosed\"o\n" +
+	"\rRefundRequest\x12\x1d\n" +
+	"\n" +
+	"payment_id\x18\x01 \x01(\tR\tpaymentId\x12'\n" +
+	"\x0fidempotency_key\x18\x02 \x01(\tR\x0eidempotencyKey\x12\x16\n" +
+	"\x06amount\x18\x03 \x01(\x04R\x06amount\"i\n" +
+	"\x13RefundResultRequest\x12\x1d\n" +
+	"\n" +
+	"payment_id\x18\x01 \x01(\tR\tpaymentId\x12\x1b\n" +
+	"\trefund_id\x18\x02 \x01(\tR\brefundId\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\"z\n" +
+	"\fRefundRecord\x12\x1b\n" +
+	"\trefund_id\x18\x01 \x01(\tR\brefundId\x12\x1d\n" +
+	"\n" +
+	"payment_id\x18\x02 \x01(\tR\tpaymentId\x12\x16\n" +
+	"\x06amount\x18\x03 \x01(\x04R\x06amount\x12\x16\n" +
+	"\x06status\x18\x04 \x01(\tR\x06status2\x9d\x03\n" +
 	"\aPayment\x12H\n" +
 	"\n" +
 	"GetPayment\x12\x1a.hmdp.payment.v1.PaymentID\x1a\x1e.hmdp.payment.v1.PaymentRecord\x12J\n" +
-	"\aCapture\x12\x1f.hmdp.payment.v1.CaptureRequest\x1a\x1e.hmdp.payment.v1.PaymentRecordB\rZ\v./paymentpbb\x06proto3"
+	"\aCapture\x12\x1f.hmdp.payment.v1.CaptureRequest\x1a\x1e.hmdp.payment.v1.PaymentRecord\x12R\n" +
+	"\vFailPayment\x12#.hmdp.payment.v1.FailPaymentRequest\x1a\x1e.hmdp.payment.v1.PaymentRecord\x12N\n" +
+	"\rRequestRefund\x12\x1e.hmdp.payment.v1.RefundRequest\x1a\x1d.hmdp.payment.v1.RefundRecord\x12X\n" +
+	"\x11ApplyRefundResult\x12$.hmdp.payment.v1.RefundResultRequest\x1a\x1d.hmdp.payment.v1.RefundRecordB\rZ\v./paymentpbb\x06proto3"
 
 var (
 	file_app_payment_rpc_payment_proto_rawDescOnce sync.Once
@@ -228,19 +500,29 @@ func file_app_payment_rpc_payment_proto_rawDescGZIP() []byte {
 	return file_app_payment_rpc_payment_proto_rawDescData
 }
 
-var file_app_payment_rpc_payment_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_app_payment_rpc_payment_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_app_payment_rpc_payment_proto_goTypes = []any{
-	(*PaymentID)(nil),      // 0: hmdp.payment.v1.PaymentID
-	(*CaptureRequest)(nil), // 1: hmdp.payment.v1.CaptureRequest
-	(*PaymentRecord)(nil),  // 2: hmdp.payment.v1.PaymentRecord
+	(*PaymentID)(nil),           // 0: hmdp.payment.v1.PaymentID
+	(*CaptureRequest)(nil),      // 1: hmdp.payment.v1.CaptureRequest
+	(*PaymentRecord)(nil),       // 2: hmdp.payment.v1.PaymentRecord
+	(*FailPaymentRequest)(nil),  // 3: hmdp.payment.v1.FailPaymentRequest
+	(*RefundRequest)(nil),       // 4: hmdp.payment.v1.RefundRequest
+	(*RefundResultRequest)(nil), // 5: hmdp.payment.v1.RefundResultRequest
+	(*RefundRecord)(nil),        // 6: hmdp.payment.v1.RefundRecord
 }
 var file_app_payment_rpc_payment_proto_depIdxs = []int32{
 	0, // 0: hmdp.payment.v1.Payment.GetPayment:input_type -> hmdp.payment.v1.PaymentID
 	1, // 1: hmdp.payment.v1.Payment.Capture:input_type -> hmdp.payment.v1.CaptureRequest
-	2, // 2: hmdp.payment.v1.Payment.GetPayment:output_type -> hmdp.payment.v1.PaymentRecord
-	2, // 3: hmdp.payment.v1.Payment.Capture:output_type -> hmdp.payment.v1.PaymentRecord
-	2, // [2:4] is the sub-list for method output_type
-	0, // [0:2] is the sub-list for method input_type
+	3, // 2: hmdp.payment.v1.Payment.FailPayment:input_type -> hmdp.payment.v1.FailPaymentRequest
+	4, // 3: hmdp.payment.v1.Payment.RequestRefund:input_type -> hmdp.payment.v1.RefundRequest
+	5, // 4: hmdp.payment.v1.Payment.ApplyRefundResult:input_type -> hmdp.payment.v1.RefundResultRequest
+	2, // 5: hmdp.payment.v1.Payment.GetPayment:output_type -> hmdp.payment.v1.PaymentRecord
+	2, // 6: hmdp.payment.v1.Payment.Capture:output_type -> hmdp.payment.v1.PaymentRecord
+	2, // 7: hmdp.payment.v1.Payment.FailPayment:output_type -> hmdp.payment.v1.PaymentRecord
+	6, // 8: hmdp.payment.v1.Payment.RequestRefund:output_type -> hmdp.payment.v1.RefundRecord
+	6, // 9: hmdp.payment.v1.Payment.ApplyRefundResult:output_type -> hmdp.payment.v1.RefundRecord
+	5, // [5:10] is the sub-list for method output_type
+	0, // [0:5] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
 	0, // [0:0] is the sub-list for extension extendee
 	0, // [0:0] is the sub-list for field type_name
@@ -257,7 +539,7 @@ func file_app_payment_rpc_payment_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_app_payment_rpc_payment_proto_rawDesc), len(file_app_payment_rpc_payment_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -62,7 +62,7 @@ func (s *Service) applyDeferredRefund(ctx context.Context, id string) error {
 		if payment.OrderID != row.OrderID || payment.Amount != row.Amount || payment.Status == pending {
 			return nil
 		}
-		if payment.Status == closed || payment.Status == refunded {
+		if payment.Status == closed || payment.Status == refunded || payment.Status == failed {
 			return tx.Exec("DELETE FROM payment_deferred_refunds WHERE payment_id = ?", id).Error
 		}
 		var published int64
@@ -77,14 +77,18 @@ func (s *Service) applyDeferredRefund(ctx context.Context, id string) error {
 			return err
 		}
 		operation := tx.WithContext(observability.RestoreTrace(ctx, traceHeaders))
-		applicationErr = recordMovement(operation, payment, "refund", row.RefundID, refunded)
+		applicationErr = completeFullRefund(operation, payment, row.RefundID)
 		if applicationErr == nil {
-			event := paymentsaga.NewEvent(paymentsaga.Refunded, payment.OrderID, id, payment.Amount).UseVersion(payment.ProtocolVersion)
+			event := payment.event(paymentsaga.Refunded)
 			applicationErr = paymentsaga.Enqueue(operation, event)
 		}
 		if applicationErr != nil {
 			if err := tx.RollbackTo("payment_refund").Error; err != nil {
 				return err
+			}
+			if errors.Is(applicationErr, errRefundsInFlight) {
+				applicationErr = nil
+				return query.Update("next_attempt_at", gorm.Expr(nextChannelCheck)).Error
 			}
 			return failTask(query, "next_attempt_at", row.RetryTask, applicationErr)
 		}

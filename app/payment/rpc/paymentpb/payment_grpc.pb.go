@@ -19,8 +19,11 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Payment_GetPayment_FullMethodName = "/hmdp.payment.v1.Payment/GetPayment"
-	Payment_Capture_FullMethodName    = "/hmdp.payment.v1.Payment/Capture"
+	Payment_GetPayment_FullMethodName        = "/hmdp.payment.v1.Payment/GetPayment"
+	Payment_Capture_FullMethodName           = "/hmdp.payment.v1.Payment/Capture"
+	Payment_FailPayment_FullMethodName       = "/hmdp.payment.v1.Payment/FailPayment"
+	Payment_RequestRefund_FullMethodName     = "/hmdp.payment.v1.Payment/RequestRefund"
+	Payment_ApplyRefundResult_FullMethodName = "/hmdp.payment.v1.Payment/ApplyRefundResult"
 )
 
 // PaymentClient is the client API for Payment service.
@@ -29,6 +32,9 @@ const (
 type PaymentClient interface {
 	GetPayment(ctx context.Context, in *PaymentID, opts ...grpc.CallOption) (*PaymentRecord, error)
 	Capture(ctx context.Context, in *CaptureRequest, opts ...grpc.CallOption) (*PaymentRecord, error)
+	FailPayment(ctx context.Context, in *FailPaymentRequest, opts ...grpc.CallOption) (*PaymentRecord, error)
+	RequestRefund(ctx context.Context, in *RefundRequest, opts ...grpc.CallOption) (*RefundRecord, error)
+	ApplyRefundResult(ctx context.Context, in *RefundResultRequest, opts ...grpc.CallOption) (*RefundRecord, error)
 }
 
 type paymentClient struct {
@@ -59,12 +65,45 @@ func (c *paymentClient) Capture(ctx context.Context, in *CaptureRequest, opts ..
 	return out, nil
 }
 
+func (c *paymentClient) FailPayment(ctx context.Context, in *FailPaymentRequest, opts ...grpc.CallOption) (*PaymentRecord, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PaymentRecord)
+	err := c.cc.Invoke(ctx, Payment_FailPayment_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *paymentClient) RequestRefund(ctx context.Context, in *RefundRequest, opts ...grpc.CallOption) (*RefundRecord, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RefundRecord)
+	err := c.cc.Invoke(ctx, Payment_RequestRefund_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *paymentClient) ApplyRefundResult(ctx context.Context, in *RefundResultRequest, opts ...grpc.CallOption) (*RefundRecord, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RefundRecord)
+	err := c.cc.Invoke(ctx, Payment_ApplyRefundResult_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PaymentServer is the server API for Payment service.
 // All implementations must embed UnimplementedPaymentServer
 // for forward compatibility.
 type PaymentServer interface {
 	GetPayment(context.Context, *PaymentID) (*PaymentRecord, error)
 	Capture(context.Context, *CaptureRequest) (*PaymentRecord, error)
+	FailPayment(context.Context, *FailPaymentRequest) (*PaymentRecord, error)
+	RequestRefund(context.Context, *RefundRequest) (*RefundRecord, error)
+	ApplyRefundResult(context.Context, *RefundResultRequest) (*RefundRecord, error)
 	mustEmbedUnimplementedPaymentServer()
 }
 
@@ -80,6 +119,15 @@ func (UnimplementedPaymentServer) GetPayment(context.Context, *PaymentID) (*Paym
 }
 func (UnimplementedPaymentServer) Capture(context.Context, *CaptureRequest) (*PaymentRecord, error) {
 	return nil, status.Error(codes.Unimplemented, "method Capture not implemented")
+}
+func (UnimplementedPaymentServer) FailPayment(context.Context, *FailPaymentRequest) (*PaymentRecord, error) {
+	return nil, status.Error(codes.Unimplemented, "method FailPayment not implemented")
+}
+func (UnimplementedPaymentServer) RequestRefund(context.Context, *RefundRequest) (*RefundRecord, error) {
+	return nil, status.Error(codes.Unimplemented, "method RequestRefund not implemented")
+}
+func (UnimplementedPaymentServer) ApplyRefundResult(context.Context, *RefundResultRequest) (*RefundRecord, error) {
+	return nil, status.Error(codes.Unimplemented, "method ApplyRefundResult not implemented")
 }
 func (UnimplementedPaymentServer) mustEmbedUnimplementedPaymentServer() {}
 func (UnimplementedPaymentServer) testEmbeddedByValue()                 {}
@@ -138,6 +186,60 @@ func _Payment_Capture_Handler(srv interface{}, ctx context.Context, dec func(int
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Payment_FailPayment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FailPaymentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PaymentServer).FailPayment(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Payment_FailPayment_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PaymentServer).FailPayment(ctx, req.(*FailPaymentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Payment_RequestRefund_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RefundRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PaymentServer).RequestRefund(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Payment_RequestRefund_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PaymentServer).RequestRefund(ctx, req.(*RefundRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Payment_ApplyRefundResult_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RefundResultRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PaymentServer).ApplyRefundResult(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Payment_ApplyRefundResult_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PaymentServer).ApplyRefundResult(ctx, req.(*RefundResultRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Payment_ServiceDesc is the grpc.ServiceDesc for Payment service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -152,6 +254,18 @@ var Payment_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Capture",
 			Handler:    _Payment_Capture_Handler,
+		},
+		{
+			MethodName: "FailPayment",
+			Handler:    _Payment_FailPayment_Handler,
+		},
+		{
+			MethodName: "RequestRefund",
+			Handler:    _Payment_RequestRefund_Handler,
+		},
+		{
+			MethodName: "ApplyRefundResult",
+			Handler:    _Payment_ApplyRefundResult_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

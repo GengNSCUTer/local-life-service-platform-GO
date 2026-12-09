@@ -177,14 +177,17 @@ func NewStartPaymentLogic(ctx context.Context, svc *svc.ServiceContext) *TradeLo
 	return &TradeLogic{ctx: ctx, services: svc}
 }
 
-func (l *TradeLogic) StartPayment(in *tradepb.OrderID) (*tradepb.OrderPayment, error) {
+func (l *TradeLogic) StartPayment(in *tradepb.StartPaymentRequest) (*tradepb.OrderPayment, error) {
 	buyer := l.userID()
 	if err := orderRequest(buyer, in.Id); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(l.ctx, 3*time.Second)
 	defer cancel()
-	payment, err := l.services.Orders.StartPayment(ctx, in.Id, buyer)
+	if !seckill.ValidPaymentStartKey(in.IdempotencyKey) {
+		return nil, status.Error(codes.InvalidArgument, "invalid idempotency key")
+	}
+	payment, err := l.services.Orders.StartPayment(ctx, in.Id, buyer, in.IdempotencyKey)
 	if err != nil {
 		return nil, l.orderError(err)
 	}

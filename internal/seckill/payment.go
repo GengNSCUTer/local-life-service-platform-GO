@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/paymentsaga"
@@ -20,22 +21,25 @@ const (
 	paymentRefunding = "refunding"
 	paymentRefunded  = "refunded"
 	paymentClosed    = "closed"
+	paymentFailed    = "failed"
 )
 
 var (
 	ErrPaymentDisabled = errors.New("simulated payment is disabled")
 	ErrPaymentState    = errors.New("order cannot start payment")
+	paymentStartKey    = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,96}$`)
 )
 
 type Payment struct {
 	PaymentID       string `json:"paymentId"`
 	Amount          uint64 `json:"amount"`
-	Status          string `json:"status" gorm:"-"`
+	Status          string `json:"status"`
+	AttemptNo       uint32 `json:"-"`
 	ProtocolVersion int    `json:"-"`
 }
 
 func (s *Service) EnablePayment(ctx context.Context, expiry bool, timeout time.Duration) error {
-	for _, query := range []string{"SELECT payment_status, payment_due_at, payment_close_requested_at FROM seckill_orders LIMIT 0", "SELECT payment_id, protocol_version FROM trade_payments LIMIT 0"} {
+	for _, query := range []string{"SELECT payment_status, payment_due_at, payment_close_requested_at, current_payment_id FROM seckill_orders LIMIT 0", "SELECT payment_id, attempt_no FROM trade_payment_attempts LIMIT 0"} {
 		rows, err := s.db.WithContext(ctx).Raw(query).Rows()
 		if err != nil {
 			return fmt.Errorf("check Trade payment schema: %w", err)
@@ -54,9 +58,14 @@ func (s *Service) EnablePayment(ctx context.Context, expiry bool, timeout time.D
 	return nil
 }
 
-func (s *Service) StartPayment(ctx context.Context, orderID string, buyer uint64) (Payment, error) {
+func ValidPaymentStartKey(key string) bool { return key == "" || paymentStartKey.MatchString(key) }
+
+func (s *Service) StartPayment(ctx context.Context, orderID string, buyer uint64, key string) (Payment, error) {
 	if !s.paymentEnabled {
 		return Payment{}, ErrPaymentDisabled
+	}
+	if !ValidPaymentStartKey(key) {
+		return Payment{}, ErrPaymentState
 	}
 	var payment Payment
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -67,41 +76,74 @@ func (s *Service) StartPayment(ctx context.Context, orderID string, buyer uint64
 		if order.UserID != buyer {
 			return ErrOrderNotFound
 		}
+		if key != "" {
+			err = tx.Table("trade_payment_attempts AS p").Select("p.*").
+				Joins("JOIN trade_payment_start_requests r ON r.payment_id = p.payment_id").
+				Take(&payment, "r.order_id = ? AND r.idempotency_key = ?", order.ID, key).Error
+			if err == nil {
+				if order.CurrentPaymentID != nil && *order.CurrentPaymentID == payment.PaymentID {
+					payment.Status = order.PaymentStatus
+				}
+				return nil
+			}
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		}
 		if order.Status != statusConfirmed {
 			return ErrPaymentState
 		}
 		now := time.Now()
 		if order.PaymentCloseRequestedAt != nil ||
-			((order.PaymentStatus == paymentUnpaid || order.PaymentStatus == paymentPending) && order.PaymentDueAt != nil && !order.PaymentDueAt.After(now)) {
+			((order.PaymentStatus == paymentUnpaid || order.PaymentStatus == paymentPending || order.PaymentStatus == paymentFailed) &&
+				order.PaymentDueAt != nil && !order.PaymentDueAt.After(now)) {
 			return ErrPaymentState
 		}
 		if order.PaymentStatus != paymentUnpaid {
-			payment, err = loadTradePayment(tx, orderID)
-			payment.Status = order.PaymentStatus
-			return err
-		}
-		var voucher struct{ PayValue uint64 }
-		if err := tx.Table("tb_voucher").Select("pay_value").Take(&voucher, "id = ?", order.VoucherID).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
+			payment, err = loadTradePayment(tx, order.ID)
+			if err != nil {
+				return err
+			}
+			if order.PaymentStatus != paymentFailed || key == "" || order.PaymentDueAt == nil {
+				payment.Status = order.PaymentStatus
+				return bindPaymentRequest(tx, order.ID, key, payment.PaymentID)
+			}
+			if payment.Status != paymentFailed && payment.Status != paymentClosed {
 				return ErrPaymentState
 			}
-			return err
+			payment.AttemptNo++
+		} else {
+			var voucher struct{ PayValue uint64 }
+			if err := tx.Table("tb_voucher").Select("pay_value").Take(&voucher, "id = ?", order.VoucherID).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrPaymentState
+				}
+				return err
+			}
+			payment = Payment{Amount: voucher.PayValue, AttemptNo: 1}
 		}
-		payment = Payment{PaymentID: rand.Text(), Amount: voucher.PayValue, Status: paymentPending, ProtocolVersion: 1}
+		payment.PaymentID, payment.Status, payment.ProtocolVersion = rand.Text(), paymentPending, 1
 		due := order.PaymentDueAt
-		if s.paymentTimeout > 0 {
+		if s.paymentTimeout > 0 || payment.AttemptNo > 1 {
 			payment.ProtocolVersion = 2
 			if due == nil {
 				due = s.paymentDeadline(now)
 			}
 		}
-		if err := tx.Exec("INSERT INTO trade_payments (order_id, payment_id, amount, protocol_version) VALUES (?, ?, ?, ?)", orderID, payment.PaymentID, payment.Amount, payment.ProtocolVersion).Error; err != nil {
+		if err := tx.Exec(`INSERT INTO trade_payment_attempts (order_id, payment_id, amount, protocol_version, attempt_no)
+			VALUES (?, ?, ?, ?, ?)`, order.ID, payment.PaymentID, payment.Amount, payment.ProtocolVersion, payment.AttemptNo).Error; err != nil {
+			return err
+		}
+		if err := tx.Table("seckill_orders").Where("id = ?", order.ID).Update("current_payment_id", payment.PaymentID).Error; err != nil {
+			return err
+		}
+		if err := bindPaymentRequest(tx, order.ID, key, payment.PaymentID); err != nil {
 			return err
 		}
 		if err := updatePaymentState(tx, order, paymentPending, due); err != nil {
 			return err
 		}
-		return paymentsaga.Enqueue(tx, paymentsaga.NewEvent(paymentsaga.Request, orderID, payment.PaymentID, payment.Amount).UseVersion(payment.ProtocolVersion))
+		return paymentsaga.Enqueue(tx, payment.event(paymentsaga.Request, order.ID))
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if errors.Is(err, ErrOrderNotFound) {
 		if order, findErr := s.FindOrder(ctx, orderID, buyer); findErr == nil && order.Status == statusPending {
@@ -109,6 +151,19 @@ func (s *Service) StartPayment(ctx context.Context, orderID string, buyer uint64
 		}
 	}
 	return payment, err
+}
+
+func bindPaymentRequest(tx *gorm.DB, orderID, key, paymentID string) error {
+	if key == "" {
+		return nil
+	}
+	return tx.Exec(`INSERT INTO trade_payment_start_requests (order_id, idempotency_key, payment_id) VALUES (?, ?, ?)`,
+		orderID, key, paymentID).Error
+}
+
+func (payment Payment) event(kind, orderID string) paymentsaga.Event {
+	return paymentsaga.NewEvent(kind, orderID, payment.PaymentID, payment.Amount).
+		UseVersion(payment.ProtocolVersion).WithAttempt(payment.AttemptNo)
 }
 
 func (s *Service) ApplyPaymentResult(tx *gorm.DB, event paymentsaga.Event) error {
@@ -132,37 +187,75 @@ func (s *Service) ApplyPaymentResult(tx *gorm.DB, event paymentsaga.Event) error
 	if err != nil {
 		return err
 	}
-	payment, err := loadTradePayment(tx, event.OrderID)
+	payment, err := loadResultPayment(tx, event)
 	if err != nil {
 		return err
 	}
-	if payment.PaymentID != event.PaymentID || payment.Amount != event.Amount || payment.ProtocolVersion != event.PaymentVersion() {
-		return paymentsaga.ErrInvalid
-	}
+	current := order.CurrentPaymentID != nil && *order.CurrentPaymentID == payment.PaymentID
 	switch event.Kind {
+	case paymentsaga.Failed:
+		return markAttemptFailed(tx, order, payment, current, paymentFailed)
 	case paymentsaga.Capture:
-		switch order.PaymentStatus {
-		case paymentPaid, paymentRefunding, paymentRefunded:
+		switch payment.Status {
+		case "captured", paymentRefunding, paymentRefunded:
 			return nil
-		case paymentPending:
-			switch order.Status {
-			case statusConfirmed:
-				return updatePaymentState(tx, order, paymentPaid, nil)
-			case statusCancelled:
+		}
+		if !current || order.Status == statusCancelled {
+			if current {
 				return requestRefund(tx, order, payment)
 			}
+			return enqueueAttemptRefund(tx, order.ID, payment)
+		}
+		if order.Status == statusConfirmed {
+			if err := setAttemptStatus(tx, payment, "captured"); err != nil {
+				return err
+			}
+			return updatePaymentState(tx, order, paymentPaid, nil)
 		}
 	case paymentsaga.Refunded:
-		if order.Status == statusCancelled {
-			switch order.PaymentStatus {
-			case paymentRefunded:
-				return nil
-			case paymentRefunding:
+		if payment.Status == paymentRefunded {
+			return nil
+		}
+		if payment.Status == paymentRefunding {
+			if err := setAttemptStatus(tx, payment, paymentRefunded); err != nil {
+				return err
+			}
+			if current && order.Status == statusCancelled {
 				return updatePaymentState(tx, order, paymentRefunded, nil)
 			}
+			return nil
 		}
 	}
 	return paymentsaga.ErrInvalid
+}
+
+func markAttemptFailed(tx *gorm.DB, order Order, payment Payment, current bool, state string) error {
+	if payment.Status != paymentPending {
+		return nil
+	}
+	if err := setAttemptStatus(tx, payment, state); err != nil {
+		return err
+	}
+	if current && order.PaymentStatus == paymentPending {
+		return updatePaymentState(tx, order, paymentFailed, order.PaymentDueAt)
+	}
+	return nil
+}
+
+func loadResultPayment(tx *gorm.DB, event paymentsaga.Event) (Payment, error) {
+	var payment Payment
+	err := tx.Table("trade_payment_attempts").Take(&payment, "payment_id = ? AND order_id = ?", event.PaymentID, event.OrderID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return payment, paymentsaga.ErrInvalid
+	}
+	if err == nil && (payment.Amount != event.Amount || payment.ProtocolVersion != event.PaymentVersion() || payment.AttemptNo != event.AttemptNumber()) {
+		return payment, paymentsaga.ErrInvalid
+	}
+	return payment, err
+}
+
+func setAttemptStatus(tx *gorm.DB, payment Payment, status string) error {
+	return tx.Table("trade_payment_attempts").Where("payment_id = ?", payment.PaymentID).Update("status", status).Error
 }
 
 func lockPaymentOrder(tx *gorm.DB, orderID string) (Order, error) {
@@ -176,7 +269,8 @@ func lockPaymentOrder(tx *gorm.DB, orderID string) (Order, error) {
 
 func loadTradePayment(tx *gorm.DB, orderID string) (Payment, error) {
 	var payment Payment
-	err := tx.Table("trade_payments").Take(&payment, "order_id = ?", orderID).Error
+	err := tx.Table("trade_payment_attempts AS p").Select("p.*").
+		Joins("JOIN seckill_orders o ON o.current_payment_id = p.payment_id").Take(&payment, "o.id = ?", orderID).Error
 	return payment, err
 }
 
@@ -195,5 +289,12 @@ func requestRefund(tx *gorm.DB, order Order, payment Payment) error {
 	if err := updatePaymentState(tx, order, paymentRefunding, nil); err != nil {
 		return err
 	}
-	return paymentsaga.Enqueue(tx, paymentsaga.NewEvent(paymentsaga.Refund, order.ID, payment.PaymentID, payment.Amount).UseVersion(payment.ProtocolVersion))
+	return enqueueAttemptRefund(tx, order.ID, payment)
+}
+
+func enqueueAttemptRefund(tx *gorm.DB, orderID string, payment Payment) error {
+	if err := setAttemptStatus(tx, payment, paymentRefunding); err != nil {
+		return err
+	}
+	return paymentsaga.Enqueue(tx, payment.event(paymentsaga.Refund, orderID))
 }

@@ -754,6 +754,58 @@ func (x *Order) GetPaymentStatus() string {
 	return ""
 }
 
+type StartPaymentRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Id             string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	IdempotencyKey string                 `protobuf:"bytes,2,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *StartPaymentRequest) Reset() {
+	*x = StartPaymentRequest{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartPaymentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartPaymentRequest) ProtoMessage() {}
+
+func (x *StartPaymentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartPaymentRequest.ProtoReflect.Descriptor instead.
+func (*StartPaymentRequest) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *StartPaymentRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *StartPaymentRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
 type OrderPayment struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	PaymentId     string                 `protobuf:"bytes,1,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
@@ -765,7 +817,7 @@ type OrderPayment struct {
 
 func (x *OrderPayment) Reset() {
 	*x = OrderPayment{}
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[11]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -777,7 +829,7 @@ func (x *OrderPayment) String() string {
 func (*OrderPayment) ProtoMessage() {}
 
 func (x *OrderPayment) ProtoReflect() protoreflect.Message {
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[11]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -790,7 +842,7 @@ func (x *OrderPayment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrderPayment.ProtoReflect.Descriptor instead.
 func (*OrderPayment) Descriptor() ([]byte, []int) {
-	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{11}
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *OrderPayment) GetPaymentId() string {
@@ -824,7 +876,7 @@ type Cancellation struct {
 
 func (x *Cancellation) Reset() {
 	*x = Cancellation{}
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[12]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -836,7 +888,7 @@ func (x *Cancellation) String() string {
 func (*Cancellation) ProtoMessage() {}
 
 func (x *Cancellation) ProtoReflect() protoreflect.Message {
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[12]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -849,7 +901,7 @@ func (x *Cancellation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Cancellation.ProtoReflect.Descriptor instead.
 func (*Cancellation) Descriptor() ([]byte, []int) {
-	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{12}
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Cancellation) GetOrder() *Order {
@@ -877,7 +929,7 @@ type Failure struct {
 
 func (x *Failure) Reset() {
 	*x = Failure{}
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[13]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -889,7 +941,7 @@ func (x *Failure) String() string {
 func (*Failure) ProtoMessage() {}
 
 func (x *Failure) ProtoReflect() protoreflect.Message {
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[13]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -902,7 +954,7 @@ func (x *Failure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Failure.ProtoReflect.Descriptor instead.
 func (*Failure) Descriptor() ([]byte, []int) {
-	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{13}
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Failure) GetVoucherId() uint64 {
@@ -1001,7 +1053,10 @@ const file_app_trade_rpc_trade_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12=\n" +
 	"\fcancelled_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\vcancelledAt\x12%\n" +
-	"\x0epayment_status\x18\x06 \x01(\tR\rpaymentStatus\"]\n" +
+	"\x0epayment_status\x18\x06 \x01(\tR\rpaymentStatus\"N\n" +
+	"\x13StartPaymentRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12'\n" +
+	"\x0fidempotency_key\x18\x02 \x01(\tR\x0eidempotencyKey\"]\n" +
 	"\fOrderPayment\x12\x1d\n" +
 	"\n" +
 	"payment_id\x18\x01 \x01(\tR\tpaymentId\x12\x16\n" +
@@ -1015,7 +1070,7 @@ const file_app_trade_rpc_trade_proto_rawDesc = "" +
 	"voucher_id\x18\x01 \x01(\x04R\tvoucherId\x12\x1f\n" +
 	"\vretry_after\x18\x02 \x01(\rR\n" +
 	"retryAfter\x12%\n" +
-	"\x0epublic_message\x18\x03 \x01(\tR\rpublicMessage2\xbe\x04\n" +
+	"\x0epublic_message\x18\x03 \x01(\tR\rpublicMessage2\xca\x04\n" +
 	"\x05Trade\x12M\n" +
 	"\fListVouchers\x12!.hmdp.trade.v1.VoucherListRequest\x1a\x1a.hmdp.trade.v1.VoucherList\x12N\n" +
 	"\rCreateVoucher\x12#.hmdp.trade.v1.CreateVoucherRequest\x1a\x18.hmdp.trade.v1.VoucherID\x12G\n" +
@@ -1024,8 +1079,8 @@ const file_app_trade_rpc_trade_proto_rawDesc = "" +
 	"\bGetOrder\x12\x16.hmdp.trade.v1.OrderID\x1a\x14.hmdp.trade.v1.Order\x12G\n" +
 	"\n" +
 	"ListOrders\x12\x1f.hmdp.trade.v1.OrderListRequest\x1a\x18.hmdp.trade.v1.OrderList\x12B\n" +
-	"\vCancelOrder\x12\x16.hmdp.trade.v1.OrderID\x1a\x1b.hmdp.trade.v1.Cancellation\x12C\n" +
-	"\fStartPayment\x12\x16.hmdp.trade.v1.OrderID\x1a\x1b.hmdp.trade.v1.OrderPaymentB\vZ\t./tradepbb\x06proto3"
+	"\vCancelOrder\x12\x16.hmdp.trade.v1.OrderID\x1a\x1b.hmdp.trade.v1.Cancellation\x12O\n" +
+	"\fStartPayment\x12\".hmdp.trade.v1.StartPaymentRequest\x1a\x1b.hmdp.trade.v1.OrderPaymentB\vZ\t./tradepbb\x06proto3"
 
 var (
 	file_app_trade_rpc_trade_proto_rawDescOnce sync.Once
@@ -1039,7 +1094,7 @@ func file_app_trade_rpc_trade_proto_rawDescGZIP() []byte {
 	return file_app_trade_rpc_trade_proto_rawDescData
 }
 
-var file_app_trade_rpc_trade_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_app_trade_rpc_trade_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_app_trade_rpc_trade_proto_goTypes = []any{
 	(*VoucherID)(nil),             // 0: hmdp.trade.v1.VoucherID
 	(*VoucherListRequest)(nil),    // 1: hmdp.trade.v1.VoucherListRequest
@@ -1052,22 +1107,23 @@ var file_app_trade_rpc_trade_proto_goTypes = []any{
 	(*OrderListRequest)(nil),      // 8: hmdp.trade.v1.OrderListRequest
 	(*OrderList)(nil),             // 9: hmdp.trade.v1.OrderList
 	(*Order)(nil),                 // 10: hmdp.trade.v1.Order
-	(*OrderPayment)(nil),          // 11: hmdp.trade.v1.OrderPayment
-	(*Cancellation)(nil),          // 12: hmdp.trade.v1.Cancellation
-	(*Failure)(nil),               // 13: hmdp.trade.v1.Failure
-	(*timestamppb.Timestamp)(nil), // 14: google.protobuf.Timestamp
+	(*StartPaymentRequest)(nil),   // 11: hmdp.trade.v1.StartPaymentRequest
+	(*OrderPayment)(nil),          // 12: hmdp.trade.v1.OrderPayment
+	(*Cancellation)(nil),          // 13: hmdp.trade.v1.Cancellation
+	(*Failure)(nil),               // 14: hmdp.trade.v1.Failure
+	(*timestamppb.Timestamp)(nil), // 15: google.protobuf.Timestamp
 }
 var file_app_trade_rpc_trade_proto_depIdxs = []int32{
 	3,  // 0: hmdp.trade.v1.VoucherList.items:type_name -> hmdp.trade.v1.Voucher
-	14, // 1: hmdp.trade.v1.Voucher.created_at:type_name -> google.protobuf.Timestamp
-	14, // 2: hmdp.trade.v1.Voucher.updated_at:type_name -> google.protobuf.Timestamp
-	14, // 3: hmdp.trade.v1.Voucher.begin_time:type_name -> google.protobuf.Timestamp
-	14, // 4: hmdp.trade.v1.Voucher.end_time:type_name -> google.protobuf.Timestamp
-	14, // 5: hmdp.trade.v1.CreateVoucherRequest.begin_time:type_name -> google.protobuf.Timestamp
-	14, // 6: hmdp.trade.v1.CreateVoucherRequest.end_time:type_name -> google.protobuf.Timestamp
+	15, // 1: hmdp.trade.v1.Voucher.created_at:type_name -> google.protobuf.Timestamp
+	15, // 2: hmdp.trade.v1.Voucher.updated_at:type_name -> google.protobuf.Timestamp
+	15, // 3: hmdp.trade.v1.Voucher.begin_time:type_name -> google.protobuf.Timestamp
+	15, // 4: hmdp.trade.v1.Voucher.end_time:type_name -> google.protobuf.Timestamp
+	15, // 5: hmdp.trade.v1.CreateVoucherRequest.begin_time:type_name -> google.protobuf.Timestamp
+	15, // 6: hmdp.trade.v1.CreateVoucherRequest.end_time:type_name -> google.protobuf.Timestamp
 	10, // 7: hmdp.trade.v1.OrderList.items:type_name -> hmdp.trade.v1.Order
-	14, // 8: hmdp.trade.v1.Order.created_at:type_name -> google.protobuf.Timestamp
-	14, // 9: hmdp.trade.v1.Order.cancelled_at:type_name -> google.protobuf.Timestamp
+	15, // 8: hmdp.trade.v1.Order.created_at:type_name -> google.protobuf.Timestamp
+	15, // 9: hmdp.trade.v1.Order.cancelled_at:type_name -> google.protobuf.Timestamp
 	10, // 10: hmdp.trade.v1.Cancellation.order:type_name -> hmdp.trade.v1.Order
 	1,  // 11: hmdp.trade.v1.Trade.ListVouchers:input_type -> hmdp.trade.v1.VoucherListRequest
 	4,  // 12: hmdp.trade.v1.Trade.CreateVoucher:input_type -> hmdp.trade.v1.CreateVoucherRequest
@@ -1076,15 +1132,15 @@ var file_app_trade_rpc_trade_proto_depIdxs = []int32{
 	7,  // 15: hmdp.trade.v1.Trade.GetOrder:input_type -> hmdp.trade.v1.OrderID
 	8,  // 16: hmdp.trade.v1.Trade.ListOrders:input_type -> hmdp.trade.v1.OrderListRequest
 	7,  // 17: hmdp.trade.v1.Trade.CancelOrder:input_type -> hmdp.trade.v1.OrderID
-	7,  // 18: hmdp.trade.v1.Trade.StartPayment:input_type -> hmdp.trade.v1.OrderID
+	11, // 18: hmdp.trade.v1.Trade.StartPayment:input_type -> hmdp.trade.v1.StartPaymentRequest
 	2,  // 19: hmdp.trade.v1.Trade.ListVouchers:output_type -> hmdp.trade.v1.VoucherList
 	0,  // 20: hmdp.trade.v1.Trade.CreateVoucher:output_type -> hmdp.trade.v1.VoucherID
 	0,  // 21: hmdp.trade.v1.Trade.InitializeVoucher:output_type -> hmdp.trade.v1.VoucherID
 	6,  // 22: hmdp.trade.v1.Trade.Submit:output_type -> hmdp.trade.v1.Submission
 	10, // 23: hmdp.trade.v1.Trade.GetOrder:output_type -> hmdp.trade.v1.Order
 	9,  // 24: hmdp.trade.v1.Trade.ListOrders:output_type -> hmdp.trade.v1.OrderList
-	12, // 25: hmdp.trade.v1.Trade.CancelOrder:output_type -> hmdp.trade.v1.Cancellation
-	11, // 26: hmdp.trade.v1.Trade.StartPayment:output_type -> hmdp.trade.v1.OrderPayment
+	13, // 25: hmdp.trade.v1.Trade.CancelOrder:output_type -> hmdp.trade.v1.Cancellation
+	12, // 26: hmdp.trade.v1.Trade.StartPayment:output_type -> hmdp.trade.v1.OrderPayment
 	19, // [19:27] is the sub-list for method output_type
 	11, // [11:19] is the sub-list for method input_type
 	11, // [11:11] is the sub-list for extension type_name
@@ -1105,7 +1161,7 @@ func file_app_trade_rpc_trade_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_app_trade_rpc_trade_proto_rawDesc), len(file_app_trade_rpc_trade_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   14,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

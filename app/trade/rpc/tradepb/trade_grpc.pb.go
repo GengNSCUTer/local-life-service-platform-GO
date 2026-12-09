@@ -40,7 +40,7 @@ type TradeClient interface {
 	GetOrder(ctx context.Context, in *OrderID, opts ...grpc.CallOption) (*Order, error)
 	ListOrders(ctx context.Context, in *OrderListRequest, opts ...grpc.CallOption) (*OrderList, error)
 	CancelOrder(ctx context.Context, in *OrderID, opts ...grpc.CallOption) (*Cancellation, error)
-	StartPayment(ctx context.Context, in *OrderID, opts ...grpc.CallOption) (*OrderPayment, error)
+	StartPayment(ctx context.Context, in *StartPaymentRequest, opts ...grpc.CallOption) (*OrderPayment, error)
 }
 
 type tradeClient struct {
@@ -121,7 +121,7 @@ func (c *tradeClient) CancelOrder(ctx context.Context, in *OrderID, opts ...grpc
 	return out, nil
 }
 
-func (c *tradeClient) StartPayment(ctx context.Context, in *OrderID, opts ...grpc.CallOption) (*OrderPayment, error) {
+func (c *tradeClient) StartPayment(ctx context.Context, in *StartPaymentRequest, opts ...grpc.CallOption) (*OrderPayment, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(OrderPayment)
 	err := c.cc.Invoke(ctx, Trade_StartPayment_FullMethodName, in, out, cOpts...)
@@ -142,7 +142,7 @@ type TradeServer interface {
 	GetOrder(context.Context, *OrderID) (*Order, error)
 	ListOrders(context.Context, *OrderListRequest) (*OrderList, error)
 	CancelOrder(context.Context, *OrderID) (*Cancellation, error)
-	StartPayment(context.Context, *OrderID) (*OrderPayment, error)
+	StartPayment(context.Context, *StartPaymentRequest) (*OrderPayment, error)
 	mustEmbedUnimplementedTradeServer()
 }
 
@@ -174,7 +174,7 @@ func (UnimplementedTradeServer) ListOrders(context.Context, *OrderListRequest) (
 func (UnimplementedTradeServer) CancelOrder(context.Context, *OrderID) (*Cancellation, error) {
 	return nil, status.Error(codes.Unimplemented, "method CancelOrder not implemented")
 }
-func (UnimplementedTradeServer) StartPayment(context.Context, *OrderID) (*OrderPayment, error) {
+func (UnimplementedTradeServer) StartPayment(context.Context, *StartPaymentRequest) (*OrderPayment, error) {
 	return nil, status.Error(codes.Unimplemented, "method StartPayment not implemented")
 }
 func (UnimplementedTradeServer) mustEmbedUnimplementedTradeServer() {}
@@ -325,7 +325,7 @@ func _Trade_CancelOrder_Handler(srv interface{}, ctx context.Context, dec func(i
 }
 
 func _Trade_StartPayment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(OrderID)
+	in := new(StartPaymentRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -337,7 +337,7 @@ func _Trade_StartPayment_Handler(srv interface{}, ctx context.Context, dec func(
 		FullMethod: Trade_StartPayment_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(TradeServer).StartPayment(ctx, req.(*OrderID))
+		return srv.(TradeServer).StartPayment(ctx, req.(*StartPaymentRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }

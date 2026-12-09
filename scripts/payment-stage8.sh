@@ -10,6 +10,10 @@ verify_payment_saga() {
     else
         export TRADE_PAYMENT_EXPIRY=false
     fi
+    if [[ ${HMDP_PAYMENT_ATTEMPTS_TEST:-0} == 1 ]]; then
+        [[ ${HMDP_PAYMENT_EXPIRY_TEST:-0} == 1 ]] || { printf 'Enable HMDP_PAYMENT_EXPIRY_TEST for the attempts fixture\n' >&2; return 1; }
+        buyers=11 remaining=8
+    fi
     umask 077
     "${mysql[@]}" -e "CREATE DATABASE $trade_db; CREATE DATABASE $payment_db;
         GRANT SELECT, INSERT, UPDATE, DELETE ON \`hmdp\\_stage8\\_trade\`.* TO '$MYSQL_USER'@'127.0.0.1';
@@ -29,7 +33,7 @@ verify_payment_saga() {
     fi
     [[ $output == *'ERROR 1142'* || $output == *'ERROR 1044'* ]]
     if output=$(MYSQL_PWD=$MYSQL_PASSWORD "$MYSQL_BIN_DIR/mysql" --no-defaults -h127.0.0.1 -P "$((port+1))" -u "$MYSQL_USER" "$trade_db" \
-        -e "SELECT payment_id FROM $payment_db.simulated_payments LIMIT 1" 2>&1); then
+        -e "SELECT payment_id FROM $payment_db.payment_attempts LIMIT 1" 2>&1); then
         printf 'Trade account can read Payment\n' >&2; return 1
     fi
     [[ $output == *'ERROR 1142'* || $output == *'ERROR 1044'* ]]

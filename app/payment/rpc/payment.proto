@@ -6,6 +6,9 @@ option go_package = "./paymentpb";
 service Payment {
   rpc GetPayment(PaymentID) returns (PaymentRecord);
   rpc Capture(CaptureRequest) returns (PaymentRecord);
+  rpc FailPayment(FailPaymentRequest) returns (PaymentRecord);
+  rpc RequestRefund(RefundRequest) returns (RefundRecord);
+  rpc ApplyRefundResult(RefundResultRequest) returns (RefundRecord);
 }
 
 message PaymentID { string id = 1; }
@@ -13,10 +16,32 @@ message CaptureRequest {
   string payment_id = 1;
   string event_id = 2;
   bool suppress_callback = 3;
+  bool late_channel_capture = 4;
 }
 message PaymentRecord {
   string payment_id = 1;
   string order_id = 2;
+  uint64 amount = 3;
+  string status = 4;
+}
+
+message FailPaymentRequest {
+  string payment_id = 1;
+  bool channel_closed = 2;
+}
+message RefundRequest {
+  string payment_id = 1;
+  string idempotency_key = 2;
+  uint64 amount = 3;
+}
+message RefundResultRequest {
+  string payment_id = 1;
+  string refund_id = 2;
+  string status = 3;
+}
+message RefundRecord {
+  string refund_id = 1;
+  string payment_id = 2;
   uint64 amount = 3;
   string status = 4;
 }

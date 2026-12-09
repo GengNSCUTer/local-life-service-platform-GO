@@ -82,9 +82,11 @@ flowchart TD
 
 | Task | Description | Completed | Date |
 | --- | --- | --- | --- |
-| TASK-007 | 在 `migrations/trade/` 与 `migrations/payment/` 新增付款尝试表，以 `payment_id` 为主键，并约束 `order_id` 与尝试序号唯一。Trade 保存当前尝试 ID，付款尝试保存独立且稳定的商户单号、渠道、金额、币种和状态。迁移阶段 08 的唯一付款为第 1 次尝试，并按已结状态校验映射。 | | |
-| TASK-008 | 改造 `internal/seckill/payment.go` 的 `StartPayment` 与 `ApplyPaymentResult`，为同一次发起请求持久化幂等键。仅允许已确认、在期限内且上一笔渠道尝试已明确失败或关闭的订单创建新尝试。迟到回调按原尝试归档，确认存在多扣时发起独立补偿退款，订单只认一笔有效收款。 | | |
-| TASK-009 | 在 Payment 增加 `refunds`，存独立 `refund_id`、渠道退款单号、金额、幂等键和状态。在 `internal/payment/refunds.go` 的 `RequestRefund` 锁定原付款，原子预占本次退款额度，在 `ApplyRefundResult` 应用已确认结果。渠道结果未知时保留额度，确认失败后释放额度。原订单全额取消入口复用该流程，拒绝与在途退款合计超额。 | | |
+| TASK-007 | 在 `migrations/trade/` 与 `migrations/payment/` 新增付款尝试表，以 `payment_id` 为主键，并约束 `order_id` 与尝试序号唯一。Trade 保存当前尝试 ID，付款尝试保存独立且稳定的商户单号、渠道、金额、币种和状态。迁移阶段 08 的唯一付款为第 1 次尝试，并按已结状态校验映射。 | ✅ | 2026-12-09 |
+| TASK-008 | 改造 `internal/seckill/payment.go` 的 `StartPayment` 与 `ApplyPaymentResult`，为同一次发起请求持久化幂等键。仅允许已确认、在期限内且上一笔渠道尝试已明确失败或关闭的订单创建新尝试。迟到回调按原尝试归档，确认存在多扣时发起独立补偿退款，订单只认一笔有效收款。 | ✅ | 2026-12-09 |
+| TASK-009 | 在 Payment 增加 `refunds`，存独立 `refund_id`、渠道退款单号、金额、幂等键和状态。在 `internal/payment/refunds.go` 的 `RequestRefund` 锁定原付款，原子预占本次退款额度，在 `ApplyRefundResult` 应用已确认结果。渠道结果未知时保留额度，确认失败后释放额度。原订单全额取消入口复用该流程，拒绝与在途退款合计超额。 | ✅ | 2026-12-09 |
+
+部署、接口和验收命令见 [付款重试与部分退款](phase-08-simulated-payment.md#付款重试与部分退款)。
 
 ### Implementation Phase 4
 

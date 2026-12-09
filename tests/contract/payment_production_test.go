@@ -82,7 +82,8 @@ func verifyPaymentExpiry(t *testing.T, f expiryFixture) {
 		t.Fatal(err)
 	}
 	execute(f.tradeDB, "UPDATE seckill_orders SET payment_status='pending', payment_due_at=NULL WHERE id=?", legacyOrder)
-	execute(f.tradeDB, "INSERT INTO trade_payments (order_id,payment_id,amount) VALUES (?,?,1234)", legacyOrder, legacy)
+	execute(f.tradeDB, "INSERT INTO trade_payment_attempts (order_id,payment_id,amount) VALUES (?,?,1234)", legacyOrder, legacy)
+	execute(f.tradeDB, "UPDATE seckill_orders SET current_payment_id = ? WHERE id = ?", legacy, legacyOrder)
 	execute(f.tradeDB, "INSERT INTO payment_event_outbox (event_id,order_id,payload) VALUES (?,?,?)", legacyRequest.ID, legacyOrder, payload)
 	f.tradeWorker("expiry-verification")
 	if number(f.tradeDB, `SELECT COUNT(*) FROM seckill_orders WHERE id=? AND payment_due_at BETWEEN
@@ -90,7 +91,7 @@ func verifyPaymentExpiry(t *testing.T, f expiryFixture) {
 		t.Fatal("upgraded pending order did not acquire its grace window")
 	}
 	awaitStage08(t, f.ctx, "legacy payment published and consumed on v1", func() bool {
-		return number(f.paymentDB, "SELECT COUNT(*) FROM simulated_payments WHERE payment_id=? AND protocol_version=1 AND status='pending'", legacy) == 1
+		return number(f.paymentDB, "SELECT COUNT(*) FROM payment_attempts WHERE payment_id=? AND protocol_version=1 AND status='pending'", legacy) == 1
 	})
 	missedOrder, missed := checkout(5, true)
 	queryOrder, query := checkout(6, true)
@@ -156,7 +157,7 @@ func verifyPaymentExpiry(t *testing.T, f expiryFixture) {
 	}{
 		{"SELECT COUNT(*) FROM payment_ledger WHERE kind='capture'", 6},
 		{"SELECT COUNT(*) FROM payment_ledger WHERE kind='refund'", 3},
-		{"SELECT COUNT(*) FROM simulated_payments WHERE status='closed'", 3},
+		{"SELECT COUNT(*) FROM payment_attempts WHERE status='closed'", 3},
 		{"SELECT COUNT(*) FROM payment_channel_checks", 0},
 		{"SELECT COUNT(*) FROM payment_event_outbox WHERE published_at IS NULL", 0},
 	} {

@@ -32,3 +32,18 @@ func (s *PaymentServer) Capture(ctx context.Context, in *paymentpb.CaptureReques
 	l := logic.NewCaptureLogic(ctx, s.svcCtx)
 	return l.Capture(in)
 }
+
+func (s *PaymentServer) FailPayment(ctx context.Context, in *paymentpb.FailPaymentRequest) (*paymentpb.PaymentRecord, error) {
+	l := logic.NewFailPaymentLogic(ctx, s.svcCtx)
+	return l.FailPayment(in)
+}
+
+func (s *PaymentServer) RequestRefund(ctx context.Context, in *paymentpb.RefundRequest) (*paymentpb.RefundRecord, error) {
+	l := logic.NewRequestRefundLogic(ctx, s.svcCtx)
+	return l.RequestRefund(in)
+}
+
+func (s *PaymentServer) ApplyRefundResult(ctx context.Context, in *paymentpb.RefundResultRequest) (*paymentpb.RefundRecord, error) {
+	l := logic.NewApplyRefundResultLogic(ctx, s.svcCtx)
+	return l.ApplyRefundResult(in)
+}

@@ -17,6 +17,7 @@ const (
 	captured = "captured"
 	refunded = "refunded"
 	closed   = "closed"
+	failed   = "failed"
 )
 
 var (
@@ -32,6 +33,7 @@ type Payment struct {
 	Amount          uint64
 	Status          string
 	ProtocolVersion int
+	AttemptNo       uint32
 }
 
 type Service struct{ db *gorm.DB }
@@ -42,9 +44,10 @@ func ValidCallbackID(id string) bool { return callbackIDPattern.MatchString(id) 
 
 func (s *Service) CheckSchema(ctx context.Context) error {
 	for _, query := range []string{
-		"SELECT payment_id, protocol_version FROM simulated_payments LIMIT 0",
+		"SELECT payment_id, attempt_no FROM payment_attempts LIMIT 0",
 		"SELECT event_id FROM payment_callbacks LIMIT 0",
 		"SELECT reference_id FROM payment_ledger LIMIT 0",
+		"SELECT refund_id, idempotency_key FROM refunds LIMIT 0",
 		"SELECT payment_id, next_attempt_at, manual_at FROM payment_deferred_refunds LIMIT 0",
 		"SELECT payment_id, query_blocked_until, close_blocked_until FROM simulated_channel_payments LIMIT 0",
 		"SELECT payment_id, next_check_at, close_requested, manual_at FROM payment_channel_checks LIMIT 0",
@@ -65,7 +68,7 @@ func (s *Service) Find(ctx context.Context, id string) (Payment, error) {
 }
 
 // Capture simulates a channel debit and optionally omits callback delivery.
-func (s *Service) Capture(ctx context.Context, id, eventID string, suppressCallback bool) (Payment, error) {
+func (s *Service) Capture(ctx context.Context, id, eventID string, suppressCallback, late bool) (Payment, error) {
 	var payment Payment
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
@@ -73,24 +76,24 @@ func (s *Service) Capture(ctx context.Context, id, eventID string, suppressCallb
 		if err != nil {
 			return err
 		}
-		if payment.Status == closed {
+		if (payment.Status == closed || payment.Status == failed) && !late {
 			return ErrClosed
 		}
 		if err := registerCallbackID(tx, id, eventID); err != nil {
 			return err
 		}
-		if payment.Status != pending {
+		if payment.Status == captured || payment.Status == refunded {
 			return nil
 		}
 		channel := simulatedChannel{tx: tx}
 		if err := channel.ensure(id); err != nil {
 			return err
 		}
-		result, err := channel.capture(id, eventID)
+		result, err := channel.capture(id, eventID, late)
 		if err != nil {
 			return err
 		}
-		if suppressCallback {
+		if suppressCallback && payment.Status == pending {
 			return scheduleChannelCheck(tx, id, false)
 		}
 		return applyCapture(tx, &payment, result.CaptureReference)
@@ -121,9 +124,9 @@ func registerCallbackID(tx *gorm.DB, id, eventID string) error {
 func (s *Service) ApplyCommand(tx *gorm.DB, event paymentsaga.Event) error {
 	switch event.Kind {
 	case paymentsaga.Request, paymentsaga.Close:
-		if err := tx.Exec(`INSERT INTO simulated_payments (payment_id, order_id, amount, protocol_version) VALUES (?, ?, ?, ?)
-			ON DUPLICATE KEY UPDATE payment_id = simulated_payments.payment_id`,
-			event.PaymentID, event.OrderID, event.Amount, event.PaymentVersion()).Error; err != nil {
+		if err := tx.Exec(`INSERT INTO payment_attempts (payment_id, order_id, amount, protocol_version, attempt_no) VALUES (?, ?, ?, ?, ?)
+			ON DUPLICATE KEY UPDATE payment_id = payment_attempts.payment_id`,
+			event.PaymentID, event.OrderID, event.Amount, event.PaymentVersion(), event.AttemptNumber()).Error; err != nil {
 			return err
 		}
 	case paymentsaga.Refund:
@@ -140,11 +143,11 @@ func (s *Service) ApplyCommand(tx *gorm.DB, event paymentsaga.Event) error {
 	if err != nil {
 		return err
 	}
-	if payment.OrderID != event.OrderID || payment.Amount != event.Amount || payment.ProtocolVersion != event.PaymentVersion() {
+	if payment.OrderID != event.OrderID || payment.Amount != event.Amount || payment.ProtocolVersion != event.PaymentVersion() || payment.AttemptNo != event.AttemptNumber() {
 		return paymentsaga.ErrInvalid
 	}
 	if event.Kind == paymentsaga.Refund {
-		if payment.Status == refunded || payment.Status == closed {
+		if payment.Status == refunded || payment.Status == closed || payment.Status == failed {
 			return nil
 		}
 		return deferRefund(tx, event)
@@ -160,17 +163,65 @@ func (s *Service) ApplyCommand(tx *gorm.DB, event paymentsaga.Event) error {
 
 func get(db *gorm.DB, id string) (Payment, error) {
 	var payment Payment
-	err := db.Table("simulated_payments").Take(&payment, "payment_id = ?", id).Error
+	err := db.Table("payment_attempts").Take(&payment, "payment_id = ?", id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return payment, ErrNotFound
 	}
 	return payment, err
 }
 
-func recordMovement(tx *gorm.DB, payment Payment, kind, reference, next string) error {
-	if err := tx.Exec(`INSERT INTO payment_ledger (payment_id, kind, reference_id, amount) VALUES (?, ?, ?, ?)`,
-		payment.PaymentID, kind, reference, payment.Amount).Error; err != nil {
-		return err
-	}
-	return tx.Table("simulated_payments").Where("payment_id = ?", payment.PaymentID).Update("status", next).Error
+func (payment Payment) event(kind string) paymentsaga.Event {
+	return paymentsaga.NewEvent(kind, payment.OrderID, payment.PaymentID, payment.Amount).
+		UseVersion(payment.ProtocolVersion).WithAttempt(payment.AttemptNo)
+}
+
+func setPaymentStatus(tx *gorm.DB, id, status string) error {
+	return tx.Table("payment_attempts").Where("payment_id = ?", id).Update("status", status).Error
+}
+
+func recordMovement(tx *gorm.DB, id, kind, reference string, amount uint64) error {
+	return tx.Exec(`INSERT INTO payment_ledger (payment_id, kind, reference_id, amount) VALUES (?, ?, ?, ?)`,
+		id, kind, reference, amount).Error
+}
+
+// Fail records an explicit simulated channel failure. An observed capture takes priority.
+func (s *Service) Fail(ctx context.Context, id string, channelClosed bool) (Payment, error) {
+	var payment Payment
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		payment, err = get(tx.Clauses(clause.Locking{Strength: "UPDATE"}), id)
+		if err != nil || payment.Status != pending {
+			return err
+		}
+		channel := simulatedChannel{tx: tx}
+		if err := channel.ensure(id); err != nil {
+			return err
+		}
+		result, err := channel.QueryPayment(id)
+		if err != nil {
+			return err
+		}
+		if result.Status == captured {
+			return applyCapture(tx, &payment, result.CaptureReference)
+		}
+		if channelClosed {
+			if err := channel.ClosePayment(id, result); err != nil {
+				return err
+			}
+			payment.Status = closed
+			return applyClose(tx, payment)
+		}
+		if err := tx.Table("simulated_channel_payments").Where("payment_id = ?", id).Update("status", failed).Error; err != nil {
+			return err
+		}
+		if err := setPaymentStatus(tx, id, failed); err != nil {
+			return err
+		}
+		if err := paymentsaga.Enqueue(tx, payment.event(paymentsaga.Failed)); err != nil {
+			return err
+		}
+		payment.Status = failed
+		return removeChannelCheck(tx, id)
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	return payment, err
 }

@@ -1,6 +1,6 @@
 # 阶段 08 · 模拟支付与退款 Saga
 
-Trade 的订单状态继续使用 `pending`、`confirmed`、`cancelled`。`confirmed` 表示订单已落库且库存扣减完成。独立的 `paymentStatus` 表示支付进度，金额取下单时关联优惠券的 `pay_value`，在发起支付时固化为整数最小货币单位。每个订单分配一笔模拟付款，每笔付款至多全额退款一次。
+Trade 的订单状态继续使用 `pending`、`confirmed`、`cancelled`。`confirmed` 表示订单已落库且库存扣减完成。独立的 `paymentStatus` 表示支付进度，金额取下单时关联优惠券的 `pay_value`，在发起支付时固化为整数最小货币单位。本页前半部分记录阶段 08 的初始单笔付款流程。当前分支支持多次付款尝试和部分退款，见[付款重试与部分退款](#付款重试与部分退款)。
 
 | 触发条件 | Trade | Payment |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ Trade 的订单状态继续使用 `pending`、`confirmed`、`cancelled`。`confi
 
 ## 启动与联调
 
-当前分支的支付服务按本页的付款超时部署步骤和支付消息投递升级步骤部署。下列步骤记录阶段 08 的初始部署及 `v1` 接口。
+当前分支的支付服务按本页的付款超时、支付消息投递和付款尝试升级步骤部署。下列步骤记录阶段 08 的初始部署及 `v1` 接口。
 
 1. 在阶段 07 的 Trade 库依次执行 `migrations/trade/026_simulated_payment.sql` 和 `migrations/trade/027_payment_outbox.sql`。创建 `hmdp_payment` 并执行 `migrations/payment/` 下的 SQL。Payment RPC 和 Worker 使用该库的专用 `MYSQL_*` 环境及 CRUD 账号，Trade 进程继续使用自己的库和账号。
 2. 创建 Kafka 主题 `hmdp.trade.payment-command.v1` 和 `hmdp.payment.trade-result.v1`。两域分别发布命令和结果，都以 `order_id` 为分区键。消费组分别为 `hmdp-payment-commands-v1` 和 `hmdp-trade-payment-results-v1`。Worker 在 Kafka 确认后标记 Outbox，在业务事务提交后提交消费位点。退款命令在 Payment 中持久化，等待对应付款创建、扣款成功且扣款事件发布后再应用，进程重启后继续处理。已有 Payment 库需先执行 `003_deferred_refunds.sql`。短暂的退款失败保留未提交位点并重试。进程重启从已提交位点续跑，重复投递由相同的付款、退款和状态条件收敛。
@@ -97,3 +97,27 @@ MYSQL_BIN_DIR=/path/to/mysql/bin REDIS_BIN_DIR=/path/to/redis/bin KAFKA_BIN_DIR=
 ```
 
 2026 年 12 月 9 日，TEST-002 和 TEST-003 通过真实 MySQL 和 Kafka 联调。覆盖 Relay 领取后退出及 Kafka 确认后退出的接管、过期令牌防护、异常消息同分区隔离、事件 ID 内容冲突及审计重放。查单与关单故障会持久化退避时间，退款第八次失败后进入人工核查，重启后通过审计命令恢复。原 `v1` 和启用付款超时的 `v2` Saga 回归通过。`v2` 场景结束时 MySQL 与 Redis 各剩 7 件，保留 3 笔已付款订单，待库存补偿为 0。存量库升级演练确认两域未发布的 `v1` 事件可立即领取，已发布标记、待退款、关单调度和历史扣款流水得到保留。
+
+## 付款重试与部分退款
+
+两域按 `payment_id` 保存尝试记录，订单内尝试号唯一。Trade 在订单上保存当前尝试，商户单号使用稳定的付款 ID。币种为 CNY，金额沿用首次付款时固化的价格。存量付款迁移为第 1 次尝试，已退款流水同步回填为成功退款记录，原消息、待退款任务和关单调度继续处理。
+
+- 买家调用 `POST /voucher-order/:id/payment`，同一次请求使用相同的 `Idempotency-Key`。不同键在结果未知时仍定位同一笔尝试。订单保持 `confirmed`、仍在原付款期限内且前次尝试明确失败或关闭时，新键可发起下一次尝试。旧键始终解析到其原尝试。已有客户端省略该请求头时，同一订单继续返回当前尝试。
+- 旧尝试的迟到扣款按原付款单记账，并生成单独的全额补偿退款。订单支付状态由当前尝试推进。由付款到期触发且最终得到渠道关单确认的订单，继续取消订单并释放库存。
+- 部分退款通过内部 Payment RPC `RequestRefund` 申请。同一付款和幂等键复用退款单，金额变更返回冲突。`ApplyRefundResult` 接收 `unknown`、`succeeded` 和 `failed`，分别保留占用、完成退款和释放占用。成功与待确认金额合计受付款实收限制。取消订单时等待在途部分退款结果，再退剩余额度。取消命令抵达 Payment 后拒绝新的部分退款。
+- 使用模拟渠道验收时，内部 `FailPayment` 可返回明确失败，`channel_closed=true` 可模拟渠道主动关闭。`Capture` 的 `late_channel_capture=true` 用于回放渠道已确认的迟到扣款。退款创建和结果提交使用 Payment RPC 内部凭据。
+
+### 阶段 3 部署
+
+1. 暂停订单支付写入和模拟渠道调用，停止 Trade RPC、Payment RPC 及两域 Worker，保留消费组位点与在途任务。升级前备份两域数据库。
+2. 执行 Trade `030_payment_attempts.sql` 和 Payment `007_payment_attempts_and_refunds.sql`，核对存量尝试、退款和资金流水。迁移重命名了旧付款表，原应用版本需配合对应数据库版本。已发生重付或部分退款时需要保留新数据结构才能完整表达资金记录。
+3. 同步更新 Gateway 和上述进程，再恢复流量。在 Trade RPC 和 Trade Worker 启用 `TRADE_PAYMENT_EXPIRY=true`，并设置相同的 `TRADE_PAYMENT_TIMEOUT`，使订单具备重付所需的付款期限。
+
+### 阶段 3 验收
+
+```bash
+MYSQL_BIN_DIR=/path/to/mysql/bin REDIS_BIN_DIR=/path/to/redis/bin KAFKA_BIN_DIR=/path/to/kafka/bin \
+  HMDP_PAYMENT_ATTEMPTS_TEST=1 HMDP_PAYMENT_EXPIRY_TEST=1 HMDP_PAYMENT_DELIVERY_TEST=1 scripts/stage7-local.sh payment
+```
+
+2026 年 12 月 9 日，TEST-004 和 TEST-005 在真实 MySQL、Redis 和 Kafka 上通过。已验证明确失败及关闭后重付、结果未知时并发重付复用原单、旧尝试迟到扣款只退款一次。对 10,000 分实收并发申请 3,000、5,000、3,000 分，成功与预占金额始终不超额。部分退款成功合计 7,000 分，取消订单等待剩余在途退款确认失败后退回 3,000 分。验收结束时 MySQL 与 Redis 各剩 8 件库存，待库存补偿为 0。独立存量库升级核对了当前尝试、在途退款、已结退款、原始流水、回调和关单调度。原 `v1`、`v2` 支付链路及阶段 2 的消息投递回归通过。

@@ -217,7 +217,9 @@ func CancelOrderHandler(s *svc.ServiceContext) http.HandlerFunc {
 
 func StartPaymentHandler(s *svc.ServiceContext) http.HandlerFunc {
 	return tradeHandler(s, tradeMember, func(_ http.ResponseWriter, r *http.Request) (tradeResult, error) {
-		row, err := s.Trade.StartPayment(r.Context(), &tradepb.OrderID{Id: pathvar.Vars(r)["id"]})
+		row, err := s.Trade.StartPayment(r.Context(), &tradepb.StartPaymentRequest{
+			Id: pathvar.Vars(r)["id"], IdempotencyKey: r.Header.Get("Idempotency-Key"),
+		})
 		if err != nil {
 			return tradeResult{}, err
 		}

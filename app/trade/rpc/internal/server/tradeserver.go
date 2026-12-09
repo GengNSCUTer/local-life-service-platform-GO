@@ -58,7 +58,7 @@ func (s *TradeServer) CancelOrder(ctx context.Context, in *tradepb.OrderID) (*tr
 	return l.CancelOrder(in)
 }
 
-func (s *TradeServer) StartPayment(ctx context.Context, in *tradepb.OrderID) (*tradepb.OrderPayment, error) {
+func (s *TradeServer) StartPayment(ctx context.Context, in *tradepb.StartPaymentRequest) (*tradepb.OrderPayment, error) {
 	l := logic.NewStartPaymentLogic(ctx, s.svcCtx)
 	return l.StartPayment(in)
 }

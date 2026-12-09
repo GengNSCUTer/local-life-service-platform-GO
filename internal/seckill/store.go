@@ -39,6 +39,7 @@ type Order struct {
 	UserID                  uint64     `json:"-"`
 	Status                  string     `json:"status"`
 	PaymentStatus           string     `json:"paymentStatus,omitempty" gorm:"default:(-)"`
+	CurrentPaymentID        *string    `json:"-" gorm:"default:(-)"`
 	PaymentDueAt            *time.Time `json:"-" gorm:"default:(-)"`
 	PaymentCloseRequestedAt *time.Time `json:"-" gorm:"default:(-)"`
 	CreatedAt               time.Time  `json:"createdAt"`

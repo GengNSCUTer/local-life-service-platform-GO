@@ -10,7 +10,7 @@ import (
 var errChannelUnknown = errors.New("simulated channel result unknown")
 
 // simulatedChannel uses the current Payment transaction. All operations for a
-// payment take the simulated_payments lock before touching channel state.
+// payment take the payment_attempts lock before touching channel state.
 type simulatedChannel struct{ tx *gorm.DB }
 
 type channelPayment struct {
@@ -52,15 +52,17 @@ func (c simulatedChannel) ClosePayment(id string, result channelPayment) error {
 	return update.Error
 }
 
-func (c simulatedChannel) capture(id, reference string) (channelPayment, error) {
+func (c simulatedChannel) capture(id, reference string, late bool) (channelPayment, error) {
 	var result channelPayment
 	if err := c.tx.Table("simulated_channel_payments").Select("status, COALESCE(capture_reference, '') AS capture_reference").
 		Take(&result, "payment_id = ?", id).Error; err != nil {
 		return result, err
 	}
 	switch result.Status {
-	case closed:
-		return result, ErrClosed
+	case closed, failed:
+		if !late {
+			return result, ErrClosed
+		}
 	case captured:
 		return result, nil
 	}

@@ -14,13 +14,20 @@ import (
 )
 
 type (
-	CaptureRequest = paymentpb.CaptureRequest
-	PaymentID      = paymentpb.PaymentID
-	PaymentRecord  = paymentpb.PaymentRecord
+	CaptureRequest      = paymentpb.CaptureRequest
+	FailPaymentRequest  = paymentpb.FailPaymentRequest
+	PaymentID           = paymentpb.PaymentID
+	PaymentRecord       = paymentpb.PaymentRecord
+	RefundRecord        = paymentpb.RefundRecord
+	RefundRequest       = paymentpb.RefundRequest
+	RefundResultRequest = paymentpb.RefundResultRequest
 
 	Payment interface {
 		GetPayment(ctx context.Context, in *PaymentID, opts ...grpc.CallOption) (*PaymentRecord, error)
 		Capture(ctx context.Context, in *CaptureRequest, opts ...grpc.CallOption) (*PaymentRecord, error)
+		FailPayment(ctx context.Context, in *FailPaymentRequest, opts ...grpc.CallOption) (*PaymentRecord, error)
+		RequestRefund(ctx context.Context, in *RefundRequest, opts ...grpc.CallOption) (*RefundRecord, error)
+		ApplyRefundResult(ctx context.Context, in *RefundResultRequest, opts ...grpc.CallOption) (*RefundRecord, error)
 	}
 
 	defaultPayment struct {
@@ -42,4 +49,19 @@ func (m *defaultPayment) GetPayment(ctx context.Context, in *PaymentID, opts ...
 func (m *defaultPayment) Capture(ctx context.Context, in *CaptureRequest, opts ...grpc.CallOption) (*PaymentRecord, error) {
 	client := paymentpb.NewPaymentClient(m.cli.Conn())
 	return client.Capture(ctx, in, opts...)
+}
+
+func (m *defaultPayment) FailPayment(ctx context.Context, in *FailPaymentRequest, opts ...grpc.CallOption) (*PaymentRecord, error) {
+	client := paymentpb.NewPaymentClient(m.cli.Conn())
+	return client.FailPayment(ctx, in, opts...)
+}
+
+func (m *defaultPayment) RequestRefund(ctx context.Context, in *RefundRequest, opts ...grpc.CallOption) (*RefundRecord, error) {
+	client := paymentpb.NewPaymentClient(m.cli.Conn())
+	return client.RequestRefund(ctx, in, opts...)
+}
+
+func (m *defaultPayment) ApplyRefundResult(ctx context.Context, in *RefundResultRequest, opts ...grpc.CallOption) (*RefundRecord, error) {
+	client := paymentpb.NewPaymentClient(m.cli.Conn())
+	return client.ApplyRefundResult(ctx, in, opts...)
 }

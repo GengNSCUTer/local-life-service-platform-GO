@@ -27,10 +27,13 @@ func removeChannelCheck(tx *gorm.DB, id string) error {
 }
 
 func applyCapture(tx *gorm.DB, payment *Payment, reference string) error {
-	if err := recordMovement(tx, *payment, "capture", reference, captured); err != nil {
+	if err := recordMovement(tx, payment.PaymentID, "capture", reference, payment.Amount); err != nil {
 		return err
 	}
-	event := paymentsaga.NewEvent(paymentsaga.Capture, payment.OrderID, payment.PaymentID, payment.Amount).UseVersion(payment.ProtocolVersion)
+	if err := setPaymentStatus(tx, payment.PaymentID, captured); err != nil {
+		return err
+	}
+	event := payment.event(paymentsaga.Capture)
 	if err := paymentsaga.Enqueue(tx, event); err != nil {
 		return err
 	}
@@ -96,10 +99,10 @@ func (s *Service) reconcileChannel(ctx context.Context, id string) error {
 }
 
 func applyClose(tx *gorm.DB, payment Payment) error {
-	if err := tx.Table("simulated_payments").Where("payment_id = ?", payment.PaymentID).Update("status", closed).Error; err != nil {
+	if err := setPaymentStatus(tx, payment.PaymentID, closed); err != nil {
 		return err
 	}
-	event := paymentsaga.NewCloseEvent(paymentsaga.Closed, payment.OrderID, payment.PaymentID, payment.Amount, payment.ProtocolVersion)
+	event := paymentsaga.NewCloseEvent(paymentsaga.Closed, payment.OrderID, payment.PaymentID, payment.Amount, payment.ProtocolVersion).WithAttempt(payment.AttemptNo)
 	if err := paymentsaga.Enqueue(tx, event); err != nil {
 		return err
 	}

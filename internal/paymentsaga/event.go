@@ -18,6 +18,7 @@ const (
 	Refunded    = "payment_refunded"
 	Close       = "payment_close_requested"
 	Closed      = "payment_closed"
+	Failed      = "payment_failed"
 	Commands    = "hmdp.trade.payment-command.v1"
 	Results     = "hmdp.payment.trade-result.v1"
 	CommandsV2  = "hmdp.trade.payment-command.v2"
@@ -37,6 +38,7 @@ type Event struct {
 	ID            string            `json:"event_id"`
 	Version       int               `json:"schema_version"`
 	Currency      string            `json:"currency,omitempty"`
+	Attempt       uint32            `json:"attempt,omitempty"`
 	LegacyPayment bool              `json:"legacy_payment,omitempty"`
 	Kind          string            `json:"kind"`
 	OrderID       string            `json:"order_id"`
@@ -72,6 +74,20 @@ func NewCloseEvent(kind, orderID, paymentID string, amount uint64, paymentVersio
 	e := NewEvent(kind, orderID, paymentID, amount).UseVersion(2)
 	e.LegacyPayment = paymentVersion == 1
 	return e
+}
+
+func (e Event) WithAttempt(attempt uint32) Event {
+	if attempt > 1 {
+		e.Attempt = attempt
+	}
+	return e
+}
+
+func (e Event) AttemptNumber() uint32 {
+	if e.Attempt == 0 {
+		return 1
+	}
+	return e.Attempt
 }
 
 func (e Event) PaymentVersion() int {
@@ -114,7 +130,7 @@ func decode(message kafka.Message, topic string) (Event, error) {
 			return e, nil
 		}
 	case Results, ResultsV2:
-		if e.Kind == Capture || e.Kind == Refunded || (e.Version == 2 && e.Kind == Closed) {
+		if e.Kind == Capture || e.Kind == Refunded || e.Kind == Failed || (e.Version == 2 && e.Kind == Closed) {
 			return e, nil
 		}
 	}

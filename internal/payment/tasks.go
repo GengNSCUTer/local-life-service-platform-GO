@@ -41,10 +41,10 @@ func (s *Service) RunTasks(ctx context.Context, logger *slog.Logger) {
 			{"channel", `SELECT payment_id FROM payment_channel_checks WHERE manual_at IS NULL
 				AND next_check_at <= UTC_TIMESTAMP(3) ORDER BY next_check_at, payment_id LIMIT 32`, s.reconcileChannel},
 			{"refund", `SELECT r.payment_id FROM payment_deferred_refunds r
-				LEFT JOIN simulated_payments p ON p.payment_id = r.payment_id AND p.order_id = r.order_id AND p.amount = r.amount
+				LEFT JOIN payment_attempts p ON p.payment_id = r.payment_id AND p.order_id = r.order_id AND p.amount = r.amount
 				LEFT JOIN payment_event_outbox o ON o.event_id = CONCAT(CONVERT('payment_captured:' USING ascii) COLLATE ascii_bin, p.payment_id)
 				WHERE r.manual_at IS NULL AND r.next_attempt_at <= UTC_TIMESTAMP(3)
-				AND (r.first_attempt_at <= TIMESTAMPADD(HOUR, -24, UTC_TIMESTAMP(3)) OR p.status IN ('refunded', 'closed')
+				AND (r.first_attempt_at <= TIMESTAMPADD(HOUR, -24, UTC_TIMESTAMP(3)) OR p.status IN ('refunded', 'closed', 'failed')
 				    OR (p.status = 'captured' AND o.published_at IS NOT NULL))
 				ORDER BY r.next_attempt_at, r.payment_id LIMIT 32`, s.applyDeferredRefund},
 		} {

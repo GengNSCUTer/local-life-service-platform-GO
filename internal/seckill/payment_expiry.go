@@ -19,24 +19,24 @@ func (s *Service) paymentDeadline(now time.Time) *time.Time {
 
 func closeOrderPayment(tx *gorm.DB, order Order, closed *paymentsaga.Event) (bool, error) {
 	if closed == nil {
-		if order.Status != statusConfirmed || order.PaymentStatus != paymentUnpaid ||
+		if order.Status != statusConfirmed || (order.PaymentStatus != paymentUnpaid && order.PaymentStatus != paymentFailed) ||
 			order.PaymentDueAt == nil || order.PaymentDueAt.After(time.Now()) {
 			return false, nil
 		}
 	} else {
-		payment, err := loadTradePayment(tx, order.ID)
+		payment, err := loadResultPayment(tx, *closed)
 		if err != nil {
 			return false, err
 		}
-		if payment.PaymentID != closed.PaymentID || payment.Amount != closed.Amount || payment.ProtocolVersion != closed.PaymentVersion() {
-			return false, paymentsaga.ErrInvalid
+		current := order.CurrentPaymentID != nil && *order.CurrentPaymentID == payment.PaymentID
+		if !current || order.PaymentCloseRequestedAt == nil {
+			return false, markAttemptFailed(tx, order, payment, current, paymentClosed)
 		}
-		if order.PaymentStatus == paymentClosed {
+		if order.PaymentStatus != paymentPending || payment.Status != paymentPending {
 			return false, nil
 		}
-		if order.PaymentStatus != paymentPending || order.PaymentCloseRequestedAt == nil ||
-			(order.Status != statusConfirmed && order.Status != statusCancelled) {
-			return false, paymentsaga.ErrInvalid
+		if err := setAttemptStatus(tx, payment, paymentClosed); err != nil {
+			return false, err
 		}
 	}
 	return true, updatePaymentState(tx, order, paymentClosed, nil)
@@ -57,8 +57,8 @@ func (s *Service) RunPaymentExpiration(ctx context.Context) {
 		var orders []Order
 		query := s.db.WithContext(operation).Table("seckill_orders").
 			Where("payment_due_at <= UTC_TIMESTAMP(3) AND payment_close_requested_at IS NULL").
-			Where("(status = ? AND payment_status = ?) OR (status IN ? AND payment_status = ?)",
-				statusConfirmed, paymentUnpaid, []string{statusConfirmed, statusCancelled}, paymentPending)
+			Where("(status = ? AND payment_status IN ?) OR (status IN ? AND payment_status = ?)",
+				statusConfirmed, []string{paymentUnpaid, paymentFailed}, []string{statusConfirmed, statusCancelled}, paymentPending)
 		if after.PaymentDueAt != nil {
 			query = query.Where("(payment_due_at > ? OR (payment_due_at = ? AND id > ?))", after.PaymentDueAt, after.PaymentDueAt, after.ID)
 		}
@@ -82,7 +82,7 @@ func (s *Service) RunPaymentExpiration(ctx context.Context) {
 }
 
 func (s *Service) expirePayment(ctx context.Context, candidate Order) error {
-	if candidate.PaymentStatus == paymentUnpaid {
+	if candidate.PaymentStatus == paymentUnpaid || candidate.PaymentStatus == paymentFailed {
 		_, err := s.cancelOrder(ctx, candidate.event(), reasonPaymentTimeout)
 		return err
 	}
@@ -99,7 +99,7 @@ func (s *Service) expirePayment(ctx context.Context, candidate Order) error {
 		if err != nil {
 			return err
 		}
-		if err := paymentsaga.Enqueue(tx, paymentsaga.NewCloseEvent(paymentsaga.Close, order.ID, payment.PaymentID, payment.Amount, payment.ProtocolVersion)); err != nil {
+		if err := paymentsaga.Enqueue(tx, paymentsaga.NewCloseEvent(paymentsaga.Close, order.ID, payment.PaymentID, payment.Amount, payment.ProtocolVersion).WithAttempt(payment.AttemptNo)); err != nil {
 			return err
 		}
 		return tx.Table("seckill_orders").Where("id = ?", order.ID).Update("payment_close_requested_at", gorm.Expr("UTC_TIMESTAMP(3)")).Error
