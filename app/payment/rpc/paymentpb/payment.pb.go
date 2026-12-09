@@ -66,11 +66,12 @@ func (x *PaymentID) GetId() string {
 }
 
 type CaptureRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	PaymentId     string                 `protobuf:"bytes,1,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
-	EventId       string                 `protobuf:"bytes,2,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	PaymentId        string                 `protobuf:"bytes,1,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
+	EventId          string                 `protobuf:"bytes,2,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	SuppressCallback bool                   `protobuf:"varint,3,opt,name=suppress_callback,json=suppressCallback,proto3" json:"suppress_callback,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *CaptureRequest) Reset() {
@@ -115,6 +116,13 @@ func (x *CaptureRequest) GetEventId() string {
 		return x.EventId
 	}
 	return ""
+}
+
+func (x *CaptureRequest) GetSuppressCallback() bool {
+	if x != nil {
+		return x.SuppressCallback
+	}
+	return false
 }
 
 type PaymentRecord struct {
@@ -191,11 +199,12 @@ const file_app_payment_rpc_payment_proto_rawDesc = "" +
 	"\n" +
 	"\x1dapp/payment/rpc/payment.proto\x12\x0fhmdp.payment.v1\"\x1b\n" +
 	"\tPaymentID\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"J\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"w\n" +
 	"\x0eCaptureRequest\x12\x1d\n" +
 	"\n" +
 	"payment_id\x18\x01 \x01(\tR\tpaymentId\x12\x19\n" +
-	"\bevent_id\x18\x02 \x01(\tR\aeventId\"y\n" +
+	"\bevent_id\x18\x02 \x01(\tR\aeventId\x12+\n" +
+	"\x11suppress_callback\x18\x03 \x01(\bR\x10suppressCallback\"y\n" +
 	"\rPaymentRecord\x12\x1d\n" +
 	"\n" +
 	"payment_id\x18\x01 \x01(\tR\tpaymentId\x12\x19\n" +

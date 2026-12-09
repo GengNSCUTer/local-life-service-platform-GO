@@ -16,19 +16,22 @@ const (
 	pending  = "pending"
 	captured = "captured"
 	refunded = "refunded"
+	closed   = "closed"
 )
 
 var (
+	ErrClosed           = errors.New("simulated payment is closed")
 	ErrNotFound         = errors.New("simulated payment not found")
 	ErrCallbackConflict = errors.New("callback event ID already belongs to another payment")
 	callbackIDPattern   = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,96}$`)
 )
 
 type Payment struct {
-	PaymentID string
-	OrderID   string
-	Amount    uint64
-	Status    string
+	PaymentID       string
+	OrderID         string
+	Amount          uint64
+	Status          string
+	ProtocolVersion int
 }
 
 type Service struct{ db *gorm.DB }
@@ -39,10 +42,12 @@ func ValidCallbackID(id string) bool { return callbackIDPattern.MatchString(id) 
 
 func (s *Service) CheckSchema(ctx context.Context) error {
 	for _, query := range []string{
-		"SELECT payment_id FROM simulated_payments LIMIT 0",
+		"SELECT payment_id, protocol_version FROM simulated_payments LIMIT 0",
 		"SELECT event_id FROM payment_callbacks LIMIT 0",
 		"SELECT reference_id FROM payment_ledger LIMIT 0",
 		"SELECT payment_id FROM payment_deferred_refunds LIMIT 0",
+		"SELECT payment_id, query_blocked_until, close_blocked_until FROM simulated_channel_payments LIMIT 0",
+		"SELECT payment_id, next_check_at, close_requested FROM payment_channel_checks LIMIT 0",
 	} {
 		rows, err := s.db.WithContext(ctx).Raw(query).Rows()
 		if err != nil {
@@ -59,7 +64,8 @@ func (s *Service) Find(ctx context.Context, id string) (Payment, error) {
 	return get(s.db.WithContext(ctx), id)
 }
 
-func (s *Service) Capture(ctx context.Context, id, callbackID string) (Payment, error) {
+// Capture simulates a channel debit and optionally omits callback delivery.
+func (s *Service) Capture(ctx context.Context, id, eventID string, suppressCallback bool) (Payment, error) {
 	var payment Payment
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
@@ -67,66 +73,90 @@ func (s *Service) Capture(ctx context.Context, id, callbackID string) (Payment, 
 		if err != nil {
 			return err
 		}
-		var prior struct{ PaymentID string }
-		err = tx.Table("payment_callbacks").Take(&prior, "event_id = ?", callbackID).Error
-		switch {
-		case err == nil:
-			if prior.PaymentID != id {
-				return ErrCallbackConflict
-			}
-			return nil
-		case !errors.Is(err, gorm.ErrRecordNotFound):
-			return err
+		if payment.Status == closed {
+			return ErrClosed
 		}
-		if err := tx.Exec("INSERT INTO payment_callbacks (event_id, payment_id) VALUES (?, ?)", callbackID, id).Error; err != nil {
-			var duplicate *mysql.MySQLError
-			if errors.As(err, &duplicate) && duplicate.Number == 1062 {
-				return ErrCallbackConflict
-			}
+		if err := registerCallbackID(tx, id, eventID); err != nil {
 			return err
 		}
 		if payment.Status != pending {
 			return nil
 		}
-		if err := recordMovement(tx, payment, "capture", callbackID, captured); err != nil {
+		channel := simulatedChannel{tx: tx}
+		if err := channel.ensure(id); err != nil {
 			return err
 		}
-		payment.Status = captured
-		return paymentsaga.Enqueue(tx, paymentsaga.NewEvent(paymentsaga.Capture, payment.OrderID, id, payment.Amount))
+		result, err := channel.capture(id, eventID)
+		if err != nil {
+			return err
+		}
+		if suppressCallback {
+			return scheduleChannelCheck(tx, id, false)
+		}
+		return applyCapture(tx, &payment, result.CaptureReference)
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	return payment, err
 }
 
+func registerCallbackID(tx *gorm.DB, id, eventID string) error {
+	var prior struct{ PaymentID string }
+	err := tx.Table("payment_callbacks").Take(&prior, "event_id = ?", eventID).Error
+	if err == nil {
+		if prior.PaymentID != id {
+			return ErrCallbackConflict
+		}
+		return nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	err = tx.Exec("INSERT INTO payment_callbacks (event_id, payment_id) VALUES (?, ?)", eventID, id).Error
+	var duplicate *mysql.MySQLError
+	if errors.As(err, &duplicate) && duplicate.Number == 1062 {
+		return ErrCallbackConflict
+	}
+	return err
+}
+
 func (s *Service) ApplyCommand(ctx context.Context, event paymentsaga.Event) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if event.Kind == paymentsaga.Request {
-			if err := tx.Exec(`INSERT INTO simulated_payments (payment_id, order_id, amount) VALUES (?, ?, ?)
-				ON DUPLICATE KEY UPDATE payment_id = simulated_payments.payment_id`, event.PaymentID, event.OrderID, event.Amount).Error; err != nil {
+		switch event.Kind {
+		case paymentsaga.Request, paymentsaga.Close:
+			if err := tx.Exec(`INSERT INTO simulated_payments (payment_id, order_id, amount, protocol_version) VALUES (?, ?, ?, ?)
+				ON DUPLICATE KEY UPDATE payment_id = simulated_payments.payment_id`,
+				event.PaymentID, event.OrderID, event.Amount, event.PaymentVersion()).Error; err != nil {
 				return err
 			}
-		} else if event.Kind != paymentsaga.Refund {
+		case paymentsaga.Refund:
+		default:
 			return paymentsaga.ErrInvalid
 		}
 		payment, err := get(tx.Clauses(clause.Locking{Strength: "UPDATE"}), event.PaymentID)
-		if err != nil {
-			if errors.Is(err, ErrNotFound) {
-				if event.Kind == paymentsaga.Refund {
-					return deferRefund(tx, event)
-				}
-				return paymentsaga.ErrInvalid
+		if errors.Is(err, ErrNotFound) {
+			if event.Kind == paymentsaga.Refund {
+				return deferRefund(tx, event)
 			}
-			return err
-		}
-		if payment.OrderID != event.OrderID || payment.Amount != event.Amount {
 			return paymentsaga.ErrInvalid
 		}
-		if event.Kind == paymentsaga.Request {
+		if err != nil {
+			return err
+		}
+		if payment.OrderID != event.OrderID || payment.Amount != event.Amount || payment.ProtocolVersion != event.PaymentVersion() {
+			return paymentsaga.ErrInvalid
+		}
+		if event.Kind == paymentsaga.Refund {
+			if payment.Status == refunded || payment.Status == closed {
+				return nil
+			}
+			return deferRefund(tx, event)
+		}
+		if payment.Status != pending {
 			return nil
 		}
-		if payment.Status == refunded {
-			return nil
+		if err := (simulatedChannel{tx: tx}).ensure(payment.PaymentID); err != nil {
+			return err
 		}
-		return deferRefund(tx, event)
+		return scheduleChannelCheck(tx, payment.PaymentID, event.Kind == paymentsaga.Close)
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 }
 

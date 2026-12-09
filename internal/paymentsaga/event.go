@@ -12,12 +12,17 @@ import (
 )
 
 const (
-	Request  = "payment_requested"
-	Capture  = "payment_captured"
-	Refund   = "refund_requested"
-	Refunded = "payment_refunded"
-	Commands = "hmdp.trade.payment-command.v1"
-	Results  = "hmdp.payment.trade-result.v1"
+	Request    = "payment_requested"
+	Capture    = "payment_captured"
+	Refund     = "refund_requested"
+	Refunded   = "payment_refunded"
+	Close      = "payment_close_requested"
+	Closed     = "payment_closed"
+	Commands   = "hmdp.trade.payment-command.v1"
+	Results    = "hmdp.payment.trade-result.v1"
+	CommandsV2 = "hmdp.trade.payment-command.v2"
+	ResultsV2  = "hmdp.payment.trade-result.v2"
+	Currency   = "CNY"
 )
 
 var (
@@ -27,15 +32,17 @@ var (
 )
 
 type Event struct {
-	ID         string            `json:"event_id"`
-	Version    int               `json:"schema_version"`
-	Kind       string            `json:"kind"`
-	OrderID    string            `json:"order_id"`
-	PaymentID  string            `json:"payment_id"`
-	Amount     uint64            `json:"amount"`
-	RefundID   string            `json:"refund_id,omitempty"`
-	OccurredAt time.Time         `json:"occurred_at"`
-	Trace      map[string]string `json:"trace,omitempty"`
+	ID            string            `json:"event_id"`
+	Version       int               `json:"schema_version"`
+	Currency      string            `json:"currency,omitempty"`
+	LegacyPayment bool              `json:"legacy_payment,omitempty"`
+	Kind          string            `json:"kind"`
+	OrderID       string            `json:"order_id"`
+	PaymentID     string            `json:"payment_id"`
+	Amount        uint64            `json:"amount"`
+	RefundID      string            `json:"refund_id,omitempty"`
+	OccurredAt    time.Time         `json:"occurred_at"`
+	Trace         map[string]string `json:"trace,omitempty"`
 }
 
 func ValidPaymentID(id string) bool { return paymentIDPattern.MatchString(id) }
@@ -49,13 +56,47 @@ func NewEvent(kind, orderID, paymentID string, amount uint64) Event {
 	return e
 }
 
+// UseVersion sets the wire version for a payment's normal event stream.
+func (e Event) UseVersion(version int) Event {
+	e.Version = version
+	if version == 2 {
+		e.Currency = Currency
+	}
+	return e
+}
+
+// NewCloseEvent carries close control on v2, including for payments already on v1.
+func NewCloseEvent(kind, orderID, paymentID string, amount uint64, paymentVersion int) Event {
+	e := NewEvent(kind, orderID, paymentID, amount).UseVersion(2)
+	e.LegacyPayment = paymentVersion == 1
+	return e
+}
+
+func (e Event) PaymentVersion() int {
+	if e.LegacyPayment {
+		return 1
+	}
+	return e.Version
+}
+
+func topicVersion(topic string) int {
+	if topic == CommandsV2 || topic == ResultsV2 {
+		return 2
+	}
+	return 1
+}
+
 func decode(message kafka.Message, topic string) (Event, error) {
 	var e Event
 	if err := json.Unmarshal(message.Value, &e); err != nil {
 		return e, ErrInvalid
 	}
-	if e.Version != 1 || e.OccurredAt.IsZero() || !ValidPaymentID(e.PaymentID) ||
+	if e.Version != topicVersion(topic) || e.OccurredAt.IsZero() || !ValidPaymentID(e.PaymentID) ||
 		!orderIDPattern.MatchString(e.OrderID) || string(message.Key) != e.OrderID {
+		return e, ErrInvalid
+	}
+	if (e.Version == 1 && e.Currency != "") || (e.Version == 2 && e.Currency != Currency) ||
+		(e.LegacyPayment && e.Kind != Close && e.Kind != Closed) {
 		return e, ErrInvalid
 	}
 	expected := NewEvent(e.Kind, e.OrderID, e.PaymentID, e.Amount)
@@ -63,12 +104,12 @@ func decode(message kafka.Message, topic string) (Event, error) {
 		return e, ErrInvalid
 	}
 	switch topic {
-	case Commands:
-		if e.Kind == Request || e.Kind == Refund {
+	case Commands, CommandsV2:
+		if e.Kind == Request || e.Kind == Refund || (e.Version == 2 && e.Kind == Close) {
 			return e, nil
 		}
-	case Results:
-		if e.Kind == Capture || e.Kind == Refunded {
+	case Results, ResultsV2:
+		if e.Kind == Capture || e.Kind == Refunded || (e.Version == 2 && e.Kind == Closed) {
 			return e, nil
 		}
 	}
@@ -81,6 +122,6 @@ func Enqueue(tx *gorm.DB, event Event) error {
 	if err != nil {
 		return err
 	}
-	return tx.Exec(`INSERT INTO payment_event_outbox (event_id, order_id, payload)
-		VALUES (?, ?, ?)`, event.ID, event.OrderID, string(payload)).Error
+	return tx.Exec(`INSERT INTO payment_event_outbox (event_id, order_id, payload, protocol_version)
+		VALUES (?, ?, ?, ?)`, event.ID, event.OrderID, string(payload), event.Version).Error
 }

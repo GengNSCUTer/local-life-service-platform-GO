@@ -32,7 +32,7 @@ func TestStage08PaymentSaga(t *testing.T) {
 	if work == "" {
 		t.Skip("run scripts/stage7-local.sh payment")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 210*time.Second)
 	defer cancel()
 	open := func(name string) *sql.DB {
 		options := mysql.NewConfig()
@@ -163,6 +163,14 @@ func TestStage08PaymentSaga(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	version := 1
+	commandTopic, resultTopic := paymentsaga.Commands, paymentsaga.Results
+	commandGroup, resultGroup := "hmdp-payment-commands-v1", "hmdp-trade-payment-results-v1"
+	if os.Getenv("HMDP_PAYMENT_EXPIRY_TEST") == "1" {
+		version = 2
+		commandTopic, resultTopic = paymentsaga.CommandsV2, paymentsaga.ResultsV2
+		commandGroup, resultGroup = "hmdp-payment-commands-v2", "hmdp-trade-payment-results-v2"
+	}
 	var orders [4]string
 	stopTrade := tradeWorker("initial")
 	// Keep the initial Redis reservation pending until an order worker starts again.
@@ -196,14 +204,14 @@ func TestStage08PaymentSaga(t *testing.T) {
 		t.Fatalf("expected no payment before relay: %v", err)
 	}
 	// Replay the same refund twice before the Trade outbox publishes its payment request.
-	earlyRefund := paymentsaga.NewEvent(paymentsaga.Refund, orders[1], payments[1], 1234)
-	publish(paymentsaga.Commands, earlyRefund)
-	publish(paymentsaga.Commands, earlyRefund)
+	earlyRefund := paymentsaga.NewEvent(paymentsaga.Refund, orders[1], payments[1], 1234).UseVersion(version)
+	publish(commandTopic, earlyRefund)
+	publish(commandTopic, earlyRefund)
 	stopPayment, _ := paymentWorker("defer")
 	awaitStage08(t, ctx, "durable early refund", func() bool {
 		return number(paymentDB, "SELECT COUNT(*) FROM payment_deferred_refunds WHERE refund_id = ?", earlyRefund.RefundID) == 1
 	})
-	awaitStage08Offsets(t, ctx, broker, paymentsaga.Commands, "hmdp-payment-commands-v1")
+	awaitStage08Offsets(t, ctx, broker, commandTopic, commandGroup)
 	stopPayment()
 	stopPayment, refundLog := paymentWorker("initial")
 	stopTrade = tradeWorker("resume")
@@ -244,7 +252,7 @@ func TestStage08PaymentSaga(t *testing.T) {
 	}
 	stopPayment()
 	execute(paymentDB, "DROP TRIGGER stage08_fail_refund")
-	paymentWorker("resume")
+	stopPayment, _ = paymentWorker("resume")
 	orderState(0, "cancelled", "refunded")
 
 	cancelOrder(1)
@@ -256,7 +264,7 @@ func TestStage08PaymentSaga(t *testing.T) {
 	awaitStage08(t, ctx, "deferred refund settles without another Trade command", func() bool {
 		return number(paymentDB, "SELECT COUNT(*) FROM payment_ledger WHERE kind='refund' AND reference_id = ?", earlyRefund.RefundID) == 1
 	})
-	tradeWorker("after-deferred-refund")
+	stopTrade = tradeWorker("after-deferred-refund")
 	orderState(1, "cancelled", "refunded")
 
 	start := make(chan struct{})
@@ -284,16 +292,16 @@ func TestStage08PaymentSaga(t *testing.T) {
 
 	// Publish old captures and refund commands after the refunds have settled.
 	for i := 0; i < 3; i++ {
-		for _, replay := range []struct{ topic, kind string }{{paymentsaga.Results, paymentsaga.Capture}, {paymentsaga.Commands, paymentsaga.Refund}} {
-			publish(replay.topic, paymentsaga.NewEvent(replay.kind, orders[i], payments[i], 1234))
+		for _, replay := range []struct{ topic, kind string }{{resultTopic, paymentsaga.Capture}, {commandTopic, paymentsaga.Refund}} {
+			publish(replay.topic, paymentsaga.NewEvent(replay.kind, orders[i], payments[i], 1234).UseVersion(version))
 		}
 		cancelOrder(i)
 		if err := capture(payments[i], "late-retry-"+strconv.Itoa(i)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	awaitStage08Offsets(t, ctx, broker, paymentsaga.Commands, "hmdp-payment-commands-v1")
-	awaitStage08Offsets(t, ctx, broker, paymentsaga.Results, "hmdp-trade-payment-results-v1")
+	awaitStage08Offsets(t, ctx, broker, commandTopic, commandGroup)
+	awaitStage08Offsets(t, ctx, broker, resultTopic, resultGroup)
 
 	for i := range 3 {
 		orderState(i, "cancelled", "refunded")
@@ -322,6 +330,13 @@ func TestStage08PaymentSaga(t *testing.T) {
 			number(paymentDB, "SELECT COUNT(*) FROM payment_event_outbox WHERE published_at IS NULL") == 0
 	})
 	t.Log("four captures, three full refunds, three inventory compensations, one paid order remains")
+	if version == 2 {
+		verifyPaymentExpiry(t, expiryFixture{
+			ctx: ctx, tradeDB: tradeDB, paymentDB: paymentDB, broker: broker,
+			request: request, provider: provider, trusted: trusted, publish: publish,
+			paymentWorker: paymentWorker, stopPayment: stopPayment, tradeWorker: tradeWorker, stopTrade: stopTrade,
+		})
+	}
 }
 
 func awaitStage08Offsets(t *testing.T, ctx context.Context, broker net.Addr, topic, group string) {

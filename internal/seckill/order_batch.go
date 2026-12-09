@@ -99,6 +99,10 @@ func (s *Service) persistOrderBatch(ctx context.Context, events []orderEvent) (b
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		s.metrics.observeStep(started, "mysql_begin", "ok")
 		started := time.Now()
+		due := s.paymentDeadline(started)
+		for i := range orders {
+			orders[i].PaymentDueAt = due
+		}
 		err := tx.Table("seckill_orders").Create(&orders).Error
 		s.metrics.observeStep(started, "mysql_order_insert", operationOutcome(err))
 		if err != nil {

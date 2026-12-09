@@ -90,6 +90,7 @@ func (s *Service) orderInventoryLayout(ctx context.Context, voucherID uint64) (A
 
 func (s *Service) insertOrder(tx *gorm.DB, order *Order) error {
 	started := time.Now()
+	order.PaymentDueAt = s.paymentDeadline(started)
 	err := tx.Table("seckill_orders").Create(order).Error
 	s.metrics.observeStep(started, "mysql_order_insert", operationOutcome(err))
 	return err

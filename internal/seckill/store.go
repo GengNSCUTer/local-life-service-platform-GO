@@ -34,14 +34,16 @@ type Activity struct {
 }
 
 type Order struct {
-	ID            string     `json:"orderId"`
-	VoucherID     uint64     `json:"voucherId"`
-	UserID        uint64     `json:"-"`
-	Status        string     `json:"status"`
-	PaymentStatus string     `json:"paymentStatus,omitempty" gorm:"default:(-)"`
-	CreatedAt     time.Time  `json:"createdAt"`
-	CancelledAt   *time.Time `json:"cancelledAt,omitempty"`
-	StockBucket   *uint8     `json:"-"`
+	ID                      string     `json:"orderId"`
+	VoucherID               uint64     `json:"voucherId"`
+	UserID                  uint64     `json:"-"`
+	Status                  string     `json:"status"`
+	PaymentStatus           string     `json:"paymentStatus,omitempty" gorm:"default:(-)"`
+	PaymentDueAt            *time.Time `json:"-" gorm:"default:(-)"`
+	PaymentCloseRequestedAt *time.Time `json:"-" gorm:"default:(-)"`
+	CreatedAt               time.Time  `json:"createdAt"`
+	CancelledAt             *time.Time `json:"cancelledAt,omitempty"`
+	StockBucket             *uint8     `json:"-"`
 }
 
 type orderClaim struct {

@@ -52,6 +52,11 @@ func TestOrderBatchRollbackAndIndividualRecovery(t *testing.T) {
 		return orderEvent{Version: 1, ID: activity.RedisShard.newOrderID(), VoucherID: activity.ID, UserID: user, CreatedAt: now}
 	}
 	s := &Service{db: db}
+	if os.Getenv("HMDP_TEST_PAYMENT_DEADLINES") == "1" {
+		if err := s.EnablePayment(ctx, true, 15*time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
 	assertCounts := func(wantOrders, wantStock int64) {
 		t.Helper()
 		var orders, claims, stock int64
@@ -95,4 +100,13 @@ func TestOrderBatchRollbackAndIndividualRecovery(t *testing.T) {
 		}
 	}
 	assertCounts(4, 0)
+	if s.paymentTimeout > 0 {
+		var deadlines int64
+		err := db.WithContext(ctx).Table("seckill_orders").
+			Where("voucher_id = ? AND payment_due_at BETWEEN ? AND ?", activity.ID,
+				now.Add(s.paymentTimeout), time.Now().Add(s.paymentTimeout)).Count(&deadlines).Error
+		if err != nil || deadlines != 4 {
+			t.Fatalf("payment deadlines on batch and single-order paths: got %d, error %v", deadlines, err)
+		}
+	}
 }

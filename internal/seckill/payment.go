@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/paymentsaga"
 	"gorm.io/gorm"
@@ -18,6 +19,7 @@ const (
 	paymentPaid      = "paid"
 	paymentRefunding = "refunding"
 	paymentRefunded  = "refunded"
+	paymentClosed    = "closed"
 )
 
 var (
@@ -26,13 +28,14 @@ var (
 )
 
 type Payment struct {
-	PaymentID string `json:"paymentId"`
-	Amount    uint64 `json:"amount"`
-	Status    string `json:"status" gorm:"-"`
+	PaymentID       string `json:"paymentId"`
+	Amount          uint64 `json:"amount"`
+	Status          string `json:"status" gorm:"-"`
+	ProtocolVersion int    `json:"-"`
 }
 
-func (s *Service) EnablePayment(ctx context.Context) error {
-	for _, query := range []string{"SELECT payment_status FROM seckill_orders LIMIT 0", "SELECT payment_id FROM trade_payments LIMIT 0"} {
+func (s *Service) EnablePayment(ctx context.Context, expiry bool, timeout time.Duration) error {
+	for _, query := range []string{"SELECT payment_status, payment_due_at, payment_close_requested_at FROM seckill_orders LIMIT 0", "SELECT payment_id, protocol_version FROM trade_payments LIMIT 0"} {
 		rows, err := s.db.WithContext(ctx).Raw(query).Rows()
 		if err != nil {
 			return fmt.Errorf("check Trade payment schema: %w", err)
@@ -45,6 +48,9 @@ func (s *Service) EnablePayment(ctx context.Context) error {
 		return err
 	}
 	s.paymentEnabled = true
+	if expiry {
+		s.paymentTimeout = timeout
+	}
 	return nil
 }
 
@@ -64,6 +70,11 @@ func (s *Service) StartPayment(ctx context.Context, orderID string, buyer uint64
 		if order.Status != statusConfirmed {
 			return ErrPaymentState
 		}
+		now := time.Now()
+		if order.PaymentCloseRequestedAt != nil ||
+			((order.PaymentStatus == paymentUnpaid || order.PaymentStatus == paymentPending) && order.PaymentDueAt != nil && !order.PaymentDueAt.After(now)) {
+			return ErrPaymentState
+		}
 		if order.PaymentStatus != paymentUnpaid {
 			payment, err = loadTradePayment(tx, orderID)
 			payment.Status = order.PaymentStatus
@@ -76,14 +87,21 @@ func (s *Service) StartPayment(ctx context.Context, orderID string, buyer uint64
 			}
 			return err
 		}
-		payment = Payment{PaymentID: rand.Text(), Amount: voucher.PayValue, Status: paymentPending}
-		if err := tx.Exec("INSERT INTO trade_payments (order_id, payment_id, amount) VALUES (?, ?, ?)", orderID, payment.PaymentID, payment.Amount).Error; err != nil {
+		payment = Payment{PaymentID: rand.Text(), Amount: voucher.PayValue, Status: paymentPending, ProtocolVersion: 1}
+		due := order.PaymentDueAt
+		if s.paymentTimeout > 0 {
+			payment.ProtocolVersion = 2
+			if due == nil {
+				due = s.paymentDeadline(now)
+			}
+		}
+		if err := tx.Exec("INSERT INTO trade_payments (order_id, payment_id, amount, protocol_version) VALUES (?, ?, ?, ?)", orderID, payment.PaymentID, payment.Amount, payment.ProtocolVersion).Error; err != nil {
 			return err
 		}
-		if err := updatePaymentState(tx, order, paymentPending); err != nil {
+		if err := updatePaymentState(tx, order, paymentPending, due); err != nil {
 			return err
 		}
-		return paymentsaga.Enqueue(tx, paymentsaga.NewEvent(paymentsaga.Request, orderID, payment.PaymentID, payment.Amount))
+		return paymentsaga.Enqueue(tx, paymentsaga.NewEvent(paymentsaga.Request, orderID, payment.PaymentID, payment.Amount).UseVersion(payment.ProtocolVersion))
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if errors.Is(err, ErrOrderNotFound) {
 		if order, findErr := s.FindOrder(ctx, orderID, buyer); findErr == nil && order.Status == statusPending {
@@ -94,6 +112,14 @@ func (s *Service) StartPayment(ctx context.Context, orderID string, buyer uint64
 }
 
 func (s *Service) ApplyPaymentResult(ctx context.Context, event paymentsaga.Event) error {
+	if event.Kind == paymentsaga.Closed {
+		order, err := loadOrder(ctx, s.db, event.OrderID)
+		if err != nil {
+			return err
+		}
+		_, err = s.cancelOrderWithPayment(ctx, order.event(), reasonPaymentTimeout, &event)
+		return err
+	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		order, err := lockPaymentOrder(tx, event.OrderID)
 		if err != nil {
@@ -103,7 +129,7 @@ func (s *Service) ApplyPaymentResult(ctx context.Context, event paymentsaga.Even
 		if err != nil {
 			return err
 		}
-		if payment.PaymentID != event.PaymentID || payment.Amount != event.Amount {
+		if payment.PaymentID != event.PaymentID || payment.Amount != event.Amount || payment.ProtocolVersion != event.PaymentVersion() {
 			return paymentsaga.ErrInvalid
 		}
 		switch event.Kind {
@@ -114,7 +140,7 @@ func (s *Service) ApplyPaymentResult(ctx context.Context, event paymentsaga.Even
 			case paymentPending:
 				switch order.Status {
 				case statusConfirmed:
-					return updatePaymentState(tx, order, paymentPaid)
+					return updatePaymentState(tx, order, paymentPaid, nil)
 				case statusCancelled:
 					return requestRefund(tx, order, payment)
 				}
@@ -125,7 +151,7 @@ func (s *Service) ApplyPaymentResult(ctx context.Context, event paymentsaga.Even
 				case paymentRefunded:
 					return nil
 				case paymentRefunding:
-					return updatePaymentState(tx, order, paymentRefunded)
+					return updatePaymentState(tx, order, paymentRefunded, nil)
 				}
 			}
 		}
@@ -148,8 +174,8 @@ func loadTradePayment(tx *gorm.DB, orderID string) (Payment, error) {
 	return payment, err
 }
 
-func updatePaymentState(tx *gorm.DB, order Order, next string) error {
-	result := tx.Table("seckill_orders").Where("id = ? AND status = ? AND payment_status = ?", order.ID, order.Status, order.PaymentStatus).Update("payment_status", next)
+func updatePaymentState(tx *gorm.DB, order Order, next string, due *time.Time) error {
+	result := tx.Table("seckill_orders").Where("id = ? AND status = ? AND payment_status = ?", order.ID, order.Status, order.PaymentStatus).Updates(map[string]any{"payment_status": next, "payment_due_at": due, "payment_close_requested_at": nil})
 	if result.Error != nil {
 		return result.Error
 	}
@@ -160,8 +186,8 @@ func updatePaymentState(tx *gorm.DB, order Order, next string) error {
 }
 
 func requestRefund(tx *gorm.DB, order Order, payment Payment) error {
-	if err := updatePaymentState(tx, order, paymentRefunding); err != nil {
+	if err := updatePaymentState(tx, order, paymentRefunding, nil); err != nil {
 		return err
 	}
-	return paymentsaga.Enqueue(tx, paymentsaga.NewEvent(paymentsaga.Refund, order.ID, payment.PaymentID, payment.Amount))
+	return paymentsaga.Enqueue(tx, paymentsaga.NewEvent(paymentsaga.Refund, order.ID, payment.PaymentID, payment.Amount).UseVersion(payment.ProtocolVersion))
 }

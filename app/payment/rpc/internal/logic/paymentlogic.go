@@ -37,13 +37,15 @@ func (l *PaymentLogic) Capture(in *paymentpb.CaptureRequest) (*paymentpb.Payment
 	if !paymentsaga.ValidPaymentID(in.PaymentId) || !payment.ValidCallbackID(in.EventId) {
 		return nil, status.Error(codes.InvalidArgument, "invalid payment or callback ID")
 	}
-	return l.response(l.service.Capture(l.ctx, in.PaymentId, in.EventId))
+	return l.response(l.service.Capture(l.ctx, in.PaymentId, in.EventId, in.SuppressCallback))
 }
 
 func (l *PaymentLogic) response(row payment.Payment, err error) (*paymentpb.PaymentRecord, error) {
 	switch {
 	case errors.Is(err, payment.ErrNotFound):
 		return nil, status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, payment.ErrClosed):
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	case errors.Is(err, payment.ErrCallbackConflict):
 		return nil, status.Error(codes.AlreadyExists, err.Error())
 	case err != nil:

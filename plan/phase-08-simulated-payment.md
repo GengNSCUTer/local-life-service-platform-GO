@@ -14,6 +14,8 @@ Trade 的订单状态继续使用 `pending`、`confirmed`、`cancelled`。`confi
 
 ## 启动与联调
 
+当前分支的支付服务使用本页末尾的付款超时升级步骤。下列步骤记录阶段 08 的初始部署及 `v1` 接口。
+
 1. 在阶段 07 的 Trade 库依次执行 `migrations/trade/026_simulated_payment.sql` 和 `migrations/trade/027_payment_outbox.sql`。创建 `hmdp_payment` 并执行 `migrations/payment/` 下的 SQL。Payment RPC 和 Worker 使用该库的专用 `MYSQL_*` 环境及 CRUD 账号，Trade 进程继续使用自己的库和账号。
 2. 创建 Kafka 主题 `hmdp.trade.payment-command.v1` 和 `hmdp.payment.trade-result.v1`。两域分别发布命令和结果，都以 `order_id` 为分区键。消费组分别为 `hmdp-payment-commands-v1` 和 `hmdp-trade-payment-results-v1`。Worker 在 Kafka 确认后标记 Outbox，在业务事务提交后提交消费位点。退款命令在 Payment 中持久化，等待对应付款创建、扣款成功且扣款事件发布后再应用，进程重启后继续处理。已有 Payment 库需先执行 `003_deferred_refunds.sql`。短暂的退款失败保留未提交位点并重试。进程重启从已提交位点续跑，重复投递由相同的付款、退款和状态条件收敛。
 3. 将 `TRADE_SIMULATED_PAYMENT=true` 分别配置给 Trade RPC 和 Worker，再启动 `app/payment/worker` 和 `app/payment/rpc`。Payment RPC 仅绑定本机，在 dev/test 模式下使用独立的 `HMDP_PAYMENT_RPC_CALLER_TOKEN`。默认地址为 `127.0.0.1:18087`。使用生成的客户端调用 Payment，或将 `app/payment/rpc/payment.proto` 作为 `grpcurl` 的本地描述文件。
@@ -31,3 +33,33 @@ MYSQL_BIN_DIR=/path/to/mysql/bin REDIS_BIN_DIR=/path/to/redis/bin KAFKA_BIN_DIR=
 TEST-007 使用独立的 Trade 和 Payment 库、真实 Gateway 与 RPC、独立 Worker，并校验两个运行账号都无法读取对方的表。覆盖订单落库前的付款拒绝、凭据和所有权校验、重复回调、支付先成功与取消先落定、并发支付与取消、Outbox 积压恢复、临时退款失败和消费者重新启动。使用库存审计与资金流水核对最终状态。
 
 2026 年 12 月 8 日，TEST-007 连续通过两轮。验收记录有 4 笔模拟扣款、3 笔全额退款和 3 条完成的库存补偿，净收款 1,234 最小货币单位。两域 Outbox 排空，重放后两组 Kafka 消费位点均追平。MySQL 与 Redis 各剩 3 件库存，保留 1 笔已付款订单。阶段 05 的旧入口与 Trade Worker 切换、订单取消及回退回归通过。
+
+## 付款超时、主动查单与关单
+
+`TRADE_PAYMENT_TIMEOUT` 默认为 `15m`。开启付款超时后，Trade 在单笔或批量确认订单时持久化付款截止时间。已有 `pending` 付款在首次开启扫描时获得 15 分钟宽限，旧 `unpaid` 订单在第一次发起付款时建立窗口。秒杀 Redis 预占的 `SECKILL_PENDING_TIMEOUT` 继续负责尚未确认的订单。
+
+| 到期时的状态 | 处理 |
+| --- | --- |
+| 已确认且从未发起付款 | Trade 在订单锁内确认状态并取消订单，复用 MySQL 库存恢复和 Redis 补偿 |
+| 已发起，渠道确认扣款 | Payment 写扣款流水和成功事件。若订单早已被买家取消，Trade 继续走退款 Saga |
+| 已发起，渠道确认关单 | Trade 应用 `payment_closed`，已确认订单转为 `cancelled`，支付状态转为 `closed`，自动库存补偿记录原因为 `payment_timeout` |
+| 查单或关单结果未知 | 保留当前订单和库存，Payment 持久化下次查询时间，每 30 秒复查 |
+
+模拟渠道结果独立持久化。`Capture` 设置 `suppress_callback=true` 可模拟扣款成功但回调未送达。Payment Worker 从付款单建单后 30 秒开始查单。Trade 发起关单时把该付款的下一次查单提前到当前时间。已关单的模拟付款拒绝新扣款，重复投递关单请求或结果不重复扣款、退款或恢复库存。
+
+### 部署顺序
+
+1. 暂停旧版支付写入口，停止旧版 Trade 和 Payment 支付 Worker 及模拟回调，保留两域 Outbox 和 Kafka 位点。执行 Trade `migrations/trade/028_payment_deadlines.sql` 和 Payment `migrations/payment/004_simulated_channel.sql`。新环境按域执行全部迁移。迁移后的待付款记录和未发送事件默认属于 `v1`。
+2. 保留原有主题及消费组，新建 `hmdp.trade.payment-command.v2` 和 `hmdp.payment.trade-result.v2`。两域 Worker 分别加入 `hmdp-payment-commands-v2` 和 `hmdp-trade-payment-results-v2`，保留 `v1` 消费组。先在 `TRADE_PAYMENT_EXPIRY=false` 下启动新版 Worker 并验证就绪，再恢复新版入口。旧版 Relay 要在 `v2` 生产者启用前退出，因为旧 Relay 只向 `v1` 主题发送。
+3. 给 Trade RPC 和 Trade Worker 设置 `TRADE_SIMULATED_PAYMENT=true`、`TRADE_PAYMENT_EXPIRY=true` 和一致的 `TRADE_PAYMENT_TIMEOUT`。启用后，新付款走 `v2`。存量付款保留原支付、退款消息协议，仅关单控制和结果使用关联原付款的 `v2` 事件。通过配置关闭付款超时扫描时，保留支持 `v1` 和 `v2` 的 Worker 以完成已入队任务。
+
+### 验收
+
+```bash
+MYSQL_BIN_DIR=/path/to/mysql/bin REDIS_BIN_DIR=/path/to/redis/bin KAFKA_BIN_DIR=/path/to/kafka/bin \
+  HMDP_PAYMENT_EXPIRY_TEST=1 scripts/stage7-local.sh payment
+```
+
+验收包含单笔与批量订单付款期限、秒杀预占确认竞态、漏回调、查单与关单超时、重启恢复、重复关单及旧协议付款。付款超时验收将测试订单的截止时间和查询任务时间推进至当前时间，缩短演练等待。移除 `HMDP_PAYMENT_EXPIRY_TEST=1` 可复测原 `v1` 支付与退款 Saga。
+
+2026 年 12 月 9 日，原 `v1` 支付与退款 Saga 回归通过。阶段 1 共验证 10 笔订单，产生 6 笔模拟扣款和 3 笔退款。查单或关单结果未知期间，关联订单保持 `confirmed/pending`。恢复后 3 笔订单以 `payment_timeout` 取消并完成库存补偿。另有 1 笔已取消的存量 `v1` 付款经 `v2` 关单，其原库存补偿记录保持有效。最后 MySQL 与 Redis 各剩 7 件库存，3 笔已付款订单保留，待补偿记录为 0。阶段 08 数据快照升级另行核对了挂起付款、历史扣款与退款、原资金流水及未发布的 `v1` Outbox。

@@ -100,7 +100,7 @@ func (s *Service) RepairCompensation(ctx context.Context, id string, apply bool)
 		return result, nil
 	}
 	switch resolution.Reason {
-	case reasonUserCancelled, reasonPendingTimeout, reasonOrderConflict:
+	case reasonUserCancelled, reasonPendingTimeout, reasonPaymentTimeout, reasonOrderConflict:
 	default:
 		result.Status, result.Reason = "manual_review", "ambiguous_resolution"
 		return result, nil

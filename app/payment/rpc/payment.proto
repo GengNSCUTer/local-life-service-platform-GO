@@ -12,6 +12,7 @@ message PaymentID { string id = 1; }
 message CaptureRequest {
   string payment_id = 1;
   string event_id = 2;
+  bool suppress_callback = 3;
 }
 message PaymentRecord {
   string payment_id = 1;

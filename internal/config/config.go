@@ -18,6 +18,8 @@ type Config struct {
 	WorkerHealthAddr       string
 	ExternalTradeWorker    bool
 	TradeSimulatedPayment  bool
+	TradePaymentExpiry     bool
+	TradePaymentTimeout    time.Duration
 	ExternalSocialWorker   bool
 	ObservabilityAddr      string
 	PprofEnabled           bool
@@ -141,6 +143,8 @@ func Load() Config {
 		WorkerHealthAddr:       env("WORKER_HEALTH_ADDR", "127.0.0.1:8081"),
 		ExternalTradeWorker:    externalTradeWorker,
 		TradeSimulatedPayment:  env("TRADE_SIMULATED_PAYMENT", "false") == "true",
+		TradePaymentExpiry:     env("TRADE_PAYMENT_EXPIRY", "false") == "true",
+		TradePaymentTimeout:    durationEnv("TRADE_PAYMENT_TIMEOUT", 15*time.Minute),
 		ExternalSocialWorker:   externalSocialWorker,
 		ObservabilityAddr:      env("OBSERVABILITY_ADDR", ""),
 		PprofEnabled:           pprofEnabled,

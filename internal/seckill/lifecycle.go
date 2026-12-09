@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/paymentsaga"
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -21,6 +22,7 @@ var (
 const (
 	reasonUserCancelled     = "user_cancelled"
 	reasonPendingTimeout    = "pending_timeout"
+	reasonPaymentTimeout    = "payment_timeout"
 	reasonOrderConflict     = "order_conflict"
 	reasonInventoryMismatch = "inventory_mismatch"
 	reasonInvalidEvent      = "invalid_order_event"
@@ -32,6 +34,10 @@ type CancellationResult struct {
 }
 
 func (s *Service) cancelOrder(ctx context.Context, event orderEvent, reason string) (Order, error) {
+	return s.cancelOrderWithPayment(ctx, event, reason, nil)
+}
+
+func (s *Service) cancelOrderWithPayment(ctx context.Context, event orderEvent, reason string, closed *paymentsaga.Event) (Order, error) {
 	activity, err := findInventoryLayout(ctx, s.db, event.VoucherID)
 	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && !activity.accepts(event)) {
 		return Order{}, ErrOrderNotFound
@@ -58,7 +64,14 @@ func (s *Service) cancelOrder(ctx context.Context, event orderEvent, reason stri
 					return ErrOrderNotFound
 				}
 				cancelled = existing
-				if existing.Status == statusCancelled || (existing.Status == statusConfirmed && reason != reasonUserCancelled) {
+				if reason == reasonPaymentTimeout {
+					canCancel, err := closeOrderPayment(tx, existing, closed)
+					if err != nil || !canCancel {
+						return err
+					}
+					cancelled.PaymentStatus = paymentClosed
+				}
+				if existing.Status == statusCancelled || (existing.Status == statusConfirmed && reason != reasonUserCancelled && reason != reasonPaymentTimeout) {
 					return nil
 				}
 				if existing.Status != statusPending && existing.Status != statusConfirmed {
@@ -93,6 +106,9 @@ func (s *Service) cancelOrder(ctx context.Context, event orderEvent, reason stri
 				cancelled.Status = statusCancelled
 				cancelled.CancelledAt = &now
 			case errors.Is(err, gorm.ErrRecordNotFound):
+				if reason == reasonPaymentTimeout {
+					return ErrOrderNotFound
+				}
 				now := time.Now().UTC().Truncate(time.Millisecond)
 				cancelled = event.order(statusCancelled)
 				cancelled.CancelledAt = &now

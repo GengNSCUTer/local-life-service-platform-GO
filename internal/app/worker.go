@@ -107,8 +107,13 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger, name
 		service = deps.seckillService(cfg, logger)
 		if cfg.TradeSimulatedPayment {
 			check, cancel := context.WithTimeout(ctx, 3*time.Second)
-			err := service.EnablePayment(check)
+			err := service.EnablePayment(check, cfg.TradePaymentExpiry, cfg.TradePaymentTimeout)
 			cancel()
+			if err == nil && cfg.TradePaymentExpiry {
+				backfill, stop := context.WithTimeout(ctx, 30*time.Second)
+				err = service.BackfillPaymentDeadlines(backfill)
+				stop()
+			}
 			if err != nil {
 				return err
 			}
@@ -150,7 +155,7 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger, name
 }
 
 func startBackground(ctx context.Context, cfg config.Config, deps *clients, service *seckill.Service, community *social.Service, vouchers *voucher.Service, ready func()) (<-chan error, int) {
-	done := make(chan error, tradeLoops+3)
+	done := make(chan error, tradeLoops+4)
 	count := 0
 	if community != nil {
 		count++
@@ -180,8 +185,14 @@ func startBackground(ctx context.Context, cfg config.Config, deps *clients, serv
 	if cfg.TradeSimulatedPayment {
 		count++
 		go func() {
-			done <- paymentsaga.Run(ctx, deps.mysql, cfg.KafkaBrokers, paymentsaga.Results, paymentsaga.Commands,
-				"hmdp-trade-payment-results-v1", service.ApplyPaymentResult, slog.Default(), ready)
+			done <- paymentsaga.RunVersions(ctx, deps.mysql, cfg.KafkaBrokers, false, service.ApplyPaymentResult, slog.Default(), ready)
+		}()
+	}
+	if cfg.TradeSimulatedPayment && cfg.TradePaymentExpiry {
+		count++
+		go func() {
+			service.RunPaymentExpiration(ctx)
+			done <- nil
 		}()
 	}
 	return done, count + tradeLoops

@@ -3,6 +3,13 @@
 verify_payment_saga() {
     local trade_db=hmdp_stage8_trade payment_db=hmdp_stage8_payment payment_user=stage8_payment
     local payment_password=stage8_local_payment sql topic
+    local buyers=4 confirmed=1 remaining=3
+    if [[ ${HMDP_PAYMENT_EXPIRY_TEST:-0} == 1 ]]; then
+        buyers=10 confirmed=3 remaining=7
+        export TRADE_PAYMENT_EXPIRY=true TRADE_PAYMENT_TIMEOUT=15m
+    else
+        export TRADE_PAYMENT_EXPIRY=false
+    fi
     umask 077
     "${mysql[@]}" -e "CREATE DATABASE $trade_db; CREATE DATABASE $payment_db;
         GRANT SELECT, INSERT, UPDATE, DELETE ON \`hmdp\\_stage8\\_trade\`.* TO '$MYSQL_USER'@'127.0.0.1';
@@ -10,6 +17,11 @@ verify_payment_saga() {
         GRANT SELECT, INSERT, UPDATE, DELETE ON \`hmdp\\_stage8\\_payment\`.* TO '$payment_user'@'127.0.0.1';"
     for sql in migrations/trade/*.sql; do "${mysql[@]}" "$trade_db" < "$sql" >/dev/null; done
     for sql in migrations/payment/*.sql; do "${mysql[@]}" "$payment_db" < "$sql" >/dev/null; done
+    if [[ ${HMDP_PAYMENT_EXPIRY_TEST:-0} == 1 ]]; then
+        HMDP_TEST_PAYMENT_DEADLINES=1 \
+            HMDP_SECKILL_TEST_DSN="$MYSQL_USER:$MYSQL_PASSWORD@tcp($MYSQL_ADDR)/$trade_db?parseTime=true" \
+            go test -count=1 -v ./internal/seckill -run '^(TestOrderBatchRollbackAndIndividualRecovery|TestConcurrentConfirmationAndTimeoutKeepStockConsistent)$' | tee "$work/payment-deadline-integration.log"
+    fi
     local output
     if output=$(MYSQL_PWD=$payment_password "$MYSQL_BIN_DIR/mysql" --no-defaults -h127.0.0.1 -P "$((port+1))" -u "$payment_user" "$payment_db" \
         -e "SELECT id FROM $trade_db.seckill_orders LIMIT 1" 2>&1); then
@@ -21,7 +33,7 @@ verify_payment_saga() {
         printf 'Trade account can read Payment\n' >&2; return 1
     fi
     [[ $output == *'ERROR 1142'* || $output == *'ERROR 1044'* ]]
-    for topic in hmdp.trade.payment-command.v1 hmdp.payment.trade-result.v1; do
+    for topic in hmdp.trade.payment-command.v1 hmdp.payment.trade-result.v1 hmdp.trade.payment-command.v2 hmdp.payment.trade-result.v2; do
         "$KAFKA_BIN_DIR/kafka-topics.sh" --bootstrap-server "$KAFKA_BROKERS" --create --topic "$topic" --partitions 3 --replication-factor 1
     done
     export MYSQL_DATABASE=$trade_db TRADE_SIMULATED_PAYMENT=true
@@ -39,15 +51,15 @@ verify_payment_saga() {
         sleep .2
     done
     start_trade_gateway
-    seed_sessions 4 > "$work/sessions.log"
+    seed_sessions "$buyers" > "$work/sessions.log"
     "${mysql[@]}" "$trade_db" -e "INSERT INTO tb_voucher (id, title, pay_value, type) VALUES ($voucher_id,'stage08 voucher',1234,1)"
     local starts
     starts=$(date -u -d '+3 seconds' +%FT%TZ)
-    "$work/api" prepare-seckill -voucher-id "$voucher_id" -stock 4 -starts-at "$starts" -ends-at "$(date -u -d '+20 minutes' +%FT%TZ)"
+    "$work/api" prepare-seckill -voucher-id "$voucher_id" -stock "$buyers" -starts-at "$starts" -ends-at "$(date -u -d '+20 minutes' +%FT%TZ)"
     while (( $(date +%s) < $(date -d "$starts" +%s) )); do sleep .2; done
     HMDP_STAGE08_WORK=$work HMDP_STAGE08_PAYMENT_ADDR=$payment_addr HMDP_STAGE08_PAYMENT_DB=$payment_db \
         HMDP_STAGE08_PAYMENT_USER=$payment_user HMDP_STAGE08_PAYMENT_PASSWORD=$payment_password \
         HMDP_STAGE08_VOUCHER=$voucher_id go test -count=1 -v ./tests/contract -run '^TestStage08PaymentSaga$' | tee "$work/payment-acceptance.log"
     "$work/api" audit-seckill -voucher-id "$voucher_id" | tee "$work/payment-inventory-audit.json" | python3 -c \
-        'import json,sys; r=json.load(sys.stdin); assert r["status"]=="consistent" and r["confirmedOrders"]==1 and r["mysqlRemaining"]==r["redisRemaining"]==3, r; print(r)'
+        'import json,sys; r=json.load(sys.stdin); assert r["status"]=="consistent" and r["confirmedOrders"]==int(sys.argv[1]) and r["mysqlRemaining"]==r["redisRemaining"]==int(sys.argv[2]), r; print(r)' "$confirmed" "$remaining"
 }

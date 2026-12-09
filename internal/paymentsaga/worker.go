@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
@@ -16,7 +17,7 @@ import (
 )
 
 func CheckOutbox(ctx context.Context, db *gorm.DB) error {
-	rows, err := db.WithContext(ctx).Raw("SELECT event_id FROM payment_event_outbox LIMIT 0").Rows()
+	rows, err := db.WithContext(ctx).Raw("SELECT event_id, protocol_version FROM payment_event_outbox LIMIT 0").Rows()
 	if err != nil {
 		return err
 	}
@@ -52,6 +53,34 @@ func Run(ctx context.Context, db *gorm.DB, brokers []string, incoming, outgoing,
 	err = consume(operation, reader, incoming, apply, logger)
 	stop()
 	return errors.Join(err, <-done, reader.Close(), writer.Close())
+}
+
+// RunVersions keeps the two topics and group offsets independent during migration.
+func RunVersions(ctx context.Context, db *gorm.DB, brokers []string, commands bool,
+	apply func(context.Context, Event) error, logger *slog.Logger, ready func()) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var readyCount atomic.Int32
+	versionReady := func() {
+		if readyCount.Add(1) == 2 {
+			ready()
+		}
+	}
+	done := make(chan error, 2)
+	for _, stream := range []struct {
+		command, result, suffix string
+	}{{Commands, Results, "-v1"}, {CommandsV2, ResultsV2, "-v2"}} {
+		incoming, outgoing, group := stream.result, stream.command, "hmdp-trade-payment-results"
+		if commands {
+			incoming, outgoing, group = stream.command, stream.result, "hmdp-payment-commands"
+		}
+		go func() {
+			done <- Run(ctx, db, brokers, incoming, outgoing, group+stream.suffix, apply, logger, versionReady)
+		}()
+	}
+	err := <-done
+	cancel()
+	return errors.Join(err, <-done)
 }
 
 func checkTopics(ctx context.Context, brokers []string, topics ...string) error {
@@ -103,7 +132,7 @@ func publishBatch(ctx context.Context, db *gorm.DB, topic string, publish func(c
 	}
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Raw(`SELECT id, order_id, payload FROM payment_event_outbox
-			WHERE published_at IS NULL ORDER BY id LIMIT 32 FOR UPDATE SKIP LOCKED`).Scan(&rows).Error; err != nil {
+			WHERE protocol_version = ? AND published_at IS NULL ORDER BY id LIMIT 32 FOR UPDATE SKIP LOCKED`, topicVersion(topic)).Scan(&rows).Error; err != nil {
 			return err
 		}
 		if len(rows) == 0 {

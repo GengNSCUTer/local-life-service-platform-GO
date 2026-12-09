@@ -37,7 +37,7 @@ func OpenTradeAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, r
 	registerDependencies(registry, deps)
 	orders := deps.seckillService(cfg, logger)
 	if cfg.TradeSimulatedPayment {
-		if err := orders.EnablePayment(ready); err != nil {
+		if err := orders.EnablePayment(ready, cfg.TradePaymentExpiry, cfg.TradePaymentTimeout); err != nil {
 			return nil, nil, errors.Join(err, deps.close())
 		}
 	}

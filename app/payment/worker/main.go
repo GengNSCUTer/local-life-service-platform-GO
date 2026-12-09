@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -42,7 +43,7 @@ func run(ctx context.Context, logger *slog.Logger) (runErr error) {
 	defer func() { runErr = errors.Join(runErr, stop()) }()
 	defer func() { runErr = errors.Join(runErr, pool.Close()) }()
 	ready, stopHealth, err := deployment.StartWorkerHealth(ctx, cfg.WorkerHealthAddr, pool, cfg.KafkaBrokers,
-		paymentsaga.Commands, paymentsaga.Results)
+		paymentsaga.Commands, paymentsaga.Results, paymentsaga.CommandsV2, paymentsaga.ResultsV2)
 	if err != nil {
 		return err
 	}
@@ -55,21 +56,18 @@ func run(ctx context.Context, logger *slog.Logger) (runErr error) {
 	if err != nil {
 		return err
 	}
-	refundCtx, stopRefunds := context.WithCancel(ctx)
-	refundsDone := make(chan struct{})
-	go func() {
-		defer close(refundsDone)
-		service.RunDeferredRefunds(refundCtx, logger)
-	}()
+	jobsCtx, stopJobs := context.WithCancel(ctx)
+	var jobs sync.WaitGroup
+	jobs.Go(func() { service.RunDeferredRefunds(jobsCtx, logger) })
+	jobs.Go(func() { service.RunChannelReconciliation(jobsCtx, logger) })
 	defer func() {
-		stopRefunds()
-		<-refundsDone
+		stopJobs()
+		jobs.Wait()
 	}()
-	return paymentsaga.Run(ctx, db, cfg.KafkaBrokers, paymentsaga.Commands, paymentsaga.Results,
-		"hmdp-payment-commands-v1", service.ApplyCommand, logger, func() {
-			if ready != nil {
-				ready()
-			}
-			logger.Info("Payment worker started")
-		})
+	return paymentsaga.RunVersions(ctx, db, cfg.KafkaBrokers, true, service.ApplyCommand, logger, func() {
+		if ready != nil {
+			ready()
+		}
+		logger.Info("Payment worker started")
+	})
 }

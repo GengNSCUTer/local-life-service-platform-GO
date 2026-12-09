@@ -56,7 +56,7 @@ func (s *Service) applyDeferredRefund(ctx context.Context, row deferredRefund) e
 			if err := recordMovement(tx, payment, "refund", row.RefundID, refunded); err != nil {
 				return err
 			}
-			event := paymentsaga.NewEvent(paymentsaga.Refunded, payment.OrderID, payment.PaymentID, payment.Amount)
+			event := paymentsaga.NewEvent(paymentsaga.Refunded, payment.OrderID, payment.PaymentID, payment.Amount).UseVersion(payment.ProtocolVersion)
 			if err := paymentsaga.Enqueue(tx, event); err != nil {
 				return err
 			}
@@ -79,8 +79,8 @@ func (s *Service) RunDeferredRefunds(ctx context.Context, logger *slog.Logger) {
 			FROM payment_deferred_refunds r
 			JOIN simulated_payments p ON p.payment_id = r.payment_id AND p.order_id = r.order_id AND p.amount = r.amount
 			LEFT JOIN payment_event_outbox o ON o.event_id = CONCAT(CONVERT(? USING ascii) COLLATE ascii_bin, p.payment_id)
-			WHERE r.payment_id > ? AND (p.status = ? OR (p.status = ? AND o.published_at IS NOT NULL))
-			ORDER BY r.payment_id LIMIT ?`, paymentsaga.Capture+":", after, refunded, captured, batchSize).Scan(&rows).Error
+			WHERE r.payment_id > ? AND (p.status IN (?, ?) OR (p.status = ? AND o.published_at IS NOT NULL))
+			ORDER BY r.payment_id LIMIT ?`, paymentsaga.Capture+":", after, refunded, closed, captured, batchSize).Scan(&rows).Error
 		if err != nil && ctx.Err() == nil {
 			logger.Warn("load deferred refunds", "error", err)
 		}

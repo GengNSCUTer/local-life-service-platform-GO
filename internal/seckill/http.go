@@ -43,6 +43,7 @@ type Admission struct {
 
 type Service struct {
 	paymentEnabled   bool
+	paymentTimeout   time.Duration
 	db               *gorm.DB
 	redis            *redis.Client
 	shardRedis       *redis.ClusterClient
