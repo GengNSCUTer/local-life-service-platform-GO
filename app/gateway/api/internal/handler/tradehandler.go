@@ -227,6 +227,6 @@ func StartPaymentHandler(s *svc.ServiceContext) http.HandlerFunc {
 		if row.Status == "paid" {
 			code = http.StatusOK
 		}
-		return tradeResult{code: code, data: seckill.Payment{PaymentID: row.PaymentId, Amount: row.Amount, Status: row.Status}}, nil
+		return tradeResult{code: code, data: seckill.Payment{PaymentID: row.PaymentId, Amount: row.Amount, Status: row.Status, CheckoutURL: row.CheckoutUrl}}, nil
 	})
 }

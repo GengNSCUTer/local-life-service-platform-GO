@@ -18,7 +18,7 @@ defaults:
 env:
   HELM_VERSION: v3.18.6
   PROTOC_VERSION: '29.3'
-  COMPONENTS: gateway user-rpc shop-rpc trade-rpc social-rpc payment-rpc user-worker trade-worker social-worker payment-worker
+  COMPONENTS: gateway user-rpc shop-rpc trade-rpc social-rpc payment-rpc user-worker trade-worker social-worker payment-worker payment-callback
 jobs:
   verify:
     runs-on: ubuntu-24.04
@@ -50,6 +50,11 @@ jobs:
           helm lint --strict deploy/helm/hmdp
           helm lint --strict deploy/helm/hmdp --set hpa.enabled=true,keda.enabled=true,kafka.scalerBrokers=kafka.example.invalid:9092,ingress.enabled=true,ingress.host=ci.example.invalid
           helm template hmdp deploy/helm/hmdp --set hpa.enabled=true,keda.enabled=true,kafka.scalerBrokers=kafka.example.invalid:9092,ingress.enabled=true,ingress.host=ci.example.invalid > "$RUNNER_TEMP/rendered.yaml"
+      - name: Render opt-in WeChat Pay callback
+        run: |
+          helm template hmdp deploy/helm/hmdp --set wechatpay.enabled=true \
+            --set-string wechatpay.appID=wxfixture,wechatpay.merchantID=12345,wechatpay.merchantSerial=AA,wechatpay.platformSerial=BB \
+            --set-string wechatpay.verificationSecret=verify,wechatpay.signingSecret=sign,wechatpay.callbackHost=pay.example.invalid,wechatpay.callbackTLSSecret=fixture-tls > "$RUNNER_TEMP/wechatpay.yaml"
       - name: Build all images
         run: |
           for component in $COMPONENTS; do

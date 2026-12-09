@@ -17,7 +17,8 @@ func RegisterMetrics(registry prometheus.Registerer, db *gorm.DB, paymentDomain 
 	}
 	if paymentDomain {
 		sources = append(sources, source{"channel", "payment_channel_checks", "TRUE", "manual_at IS NOT NULL"},
-			source{"refund", "payment_deferred_refunds", "TRUE", "manual_at IS NOT NULL"})
+			source{"refund", "payment_deferred_refunds", "TRUE", "manual_at IS NOT NULL"},
+			source{"channel_refund", "payment_channel_refunds", "TRUE", "manual_at IS NOT NULL"})
 	}
 	for _, row := range sources {
 		labels := prometheus.Labels{"task": row.task}

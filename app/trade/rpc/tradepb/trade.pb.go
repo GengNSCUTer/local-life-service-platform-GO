@@ -811,6 +811,7 @@ type OrderPayment struct {
 	PaymentId     string                 `protobuf:"bytes,1,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
 	Amount        uint64                 `protobuf:"varint,2,opt,name=amount,proto3" json:"amount,omitempty"`
 	Status        string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	CheckoutUrl   string                 `protobuf:"bytes,4,opt,name=checkout_url,json=checkoutUrl,proto3" json:"checkout_url,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -862,6 +863,13 @@ func (x *OrderPayment) GetAmount() uint64 {
 func (x *OrderPayment) GetStatus() string {
 	if x != nil {
 		return x.Status
+	}
+	return ""
+}
+
+func (x *OrderPayment) GetCheckoutUrl() string {
+	if x != nil {
+		return x.CheckoutUrl
 	}
 	return ""
 }
@@ -1056,12 +1064,13 @@ const file_app_trade_rpc_trade_proto_rawDesc = "" +
 	"\x0epayment_status\x18\x06 \x01(\tR\rpaymentStatus\"N\n" +
 	"\x13StartPaymentRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12'\n" +
-	"\x0fidempotency_key\x18\x02 \x01(\tR\x0eidempotencyKey\"]\n" +
+	"\x0fidempotency_key\x18\x02 \x01(\tR\x0eidempotencyKey\"\x80\x01\n" +
 	"\fOrderPayment\x12\x1d\n" +
 	"\n" +
 	"payment_id\x18\x01 \x01(\tR\tpaymentId\x12\x16\n" +
 	"\x06amount\x18\x02 \x01(\x04R\x06amount\x12\x16\n" +
-	"\x06status\x18\x03 \x01(\tR\x06status\"m\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\x12!\n" +
+	"\fcheckout_url\x18\x04 \x01(\tR\vcheckoutUrl\"m\n" +
 	"\fCancellation\x12*\n" +
 	"\x05order\x18\x01 \x01(\v2\x14.hmdp.trade.v1.OrderR\x05order\x121\n" +
 	"\x14compensation_pending\x18\x02 \x01(\bR\x13compensationPending\"p\n" +

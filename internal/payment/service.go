@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/payment/channel"
 	"regexp"
+	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/paymentsaga"
 	"github.com/go-sql-driver/mysql"
@@ -28,15 +30,23 @@ var (
 )
 
 type Payment struct {
-	PaymentID       string
-	OrderID         string
-	Amount          uint64
-	Status          string
-	ProtocolVersion int
-	AttemptNo       uint32
+	PaymentID        string
+	OrderID          string
+	Amount           uint64
+	Status           string
+	ProtocolVersion  int
+	AttemptNo        uint32
+	Channel          string
+	Currency         string
+	ChannelExpiresAt *time.Time
+	CheckoutURL      string
 }
 
-type Service struct{ db *gorm.DB }
+type Service struct {
+	db           *gorm.DB
+	providerName string
+	provider     channel.Provider
+}
 
 func New(db *gorm.DB) *Service { return &Service{db: db} }
 
@@ -44,10 +54,12 @@ func ValidCallbackID(id string) bool { return callbackIDPattern.MatchString(id) 
 
 func (s *Service) CheckSchema(ctx context.Context) error {
 	for _, query := range []string{
-		"SELECT payment_id, attempt_no FROM payment_attempts LIMIT 0",
+		"SELECT payment_id, attempt_no, checkout_url FROM payment_attempts LIMIT 0",
 		"SELECT event_id FROM payment_callbacks LIMIT 0",
 		"SELECT reference_id FROM payment_ledger LIMIT 0",
-		"SELECT refund_id, idempotency_key FROM refunds LIMIT 0",
+		"SELECT refund_id, idempotency_key, channel_reference FROM refunds LIMIT 0",
+		"SELECT callback_id FROM payment_callback_inbox LIMIT 0",
+		"SELECT refund_id FROM payment_channel_refunds LIMIT 0",
 		"SELECT payment_id, next_attempt_at, manual_at FROM payment_deferred_refunds LIMIT 0",
 		"SELECT payment_id, query_blocked_until, close_blocked_until FROM simulated_channel_payments LIMIT 0",
 		"SELECT payment_id, next_check_at, close_requested, manual_at FROM payment_channel_checks LIMIT 0",
@@ -75,6 +87,9 @@ func (s *Service) Capture(ctx context.Context, id, eventID string, suppressCallb
 		payment, err = get(tx.Clauses(clause.Locking{Strength: "UPDATE"}), id)
 		if err != nil {
 			return err
+		}
+		if payment.Channel != "simulated" {
+			return ErrClosed
 		}
 		if (payment.Status == closed || payment.Status == failed) && !late {
 			return ErrClosed
@@ -122,11 +137,20 @@ func registerCallbackID(tx *gorm.DB, id, eventID string) error {
 }
 
 func (s *Service) ApplyCommand(tx *gorm.DB, event paymentsaga.Event) error {
+	name := event.Channel
+	if name == "" {
+		name = "simulated"
+	}
+	var expires *time.Time
+	if event.ExpiresAt != 0 {
+		value := time.Unix(event.ExpiresAt, 0).UTC()
+		expires = &value
+	}
 	switch event.Kind {
 	case paymentsaga.Request, paymentsaga.Close:
-		if err := tx.Exec(`INSERT INTO payment_attempts (payment_id, order_id, amount, protocol_version, attempt_no) VALUES (?, ?, ?, ?, ?)
+		if err := tx.Exec(`INSERT INTO payment_attempts (payment_id, order_id, amount, protocol_version, attempt_no, channel, channel_expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)
 			ON DUPLICATE KEY UPDATE payment_id = payment_attempts.payment_id`,
-			event.PaymentID, event.OrderID, event.Amount, event.PaymentVersion(), event.AttemptNumber()).Error; err != nil {
+			event.PaymentID, event.OrderID, event.Amount, event.PaymentVersion(), event.AttemptNumber(), name, expires).Error; err != nil {
 			return err
 		}
 	case paymentsaga.Refund:
@@ -143,7 +167,7 @@ func (s *Service) ApplyCommand(tx *gorm.DB, event paymentsaga.Event) error {
 	if err != nil {
 		return err
 	}
-	if payment.OrderID != event.OrderID || payment.Amount != event.Amount || payment.ProtocolVersion != event.PaymentVersion() || payment.AttemptNo != event.AttemptNumber() {
+	if payment.OrderID != event.OrderID || payment.Amount != event.Amount || payment.ProtocolVersion != event.PaymentVersion() || payment.AttemptNo != event.AttemptNumber() || payment.Channel != name {
 		return paymentsaga.ErrInvalid
 	}
 	if event.Kind == paymentsaga.Refund {
@@ -154,6 +178,12 @@ func (s *Service) ApplyCommand(tx *gorm.DB, event paymentsaga.Event) error {
 	}
 	if payment.Status != pending {
 		return nil
+	}
+	if payment.Channel != "simulated" {
+		if event.Kind == paymentsaga.Close {
+			return scheduleChannelCheck(tx, payment.PaymentID, true)
+		}
+		return tx.Exec(`INSERT INTO payment_channel_checks(payment_id,next_check_at) VALUES (?,UTC_TIMESTAMP(3)) ON DUPLICATE KEY UPDATE payment_id=payment_channel_checks.payment_id`, payment.PaymentID).Error
 	}
 	if err := (simulatedChannel{tx: tx}).ensure(payment.PaymentID); err != nil {
 		return err
@@ -171,8 +201,12 @@ func get(db *gorm.DB, id string) (Payment, error) {
 }
 
 func (payment Payment) event(kind string) paymentsaga.Event {
-	return paymentsaga.NewEvent(kind, payment.OrderID, payment.PaymentID, payment.Amount).
+	event := paymentsaga.NewEvent(kind, payment.OrderID, payment.PaymentID, payment.Amount).
 		UseVersion(payment.ProtocolVersion).WithAttempt(payment.AttemptNo)
+	if payment.Channel != "simulated" {
+		event.Channel = payment.Channel
+	}
+	return event
 }
 
 func setPaymentStatus(tx *gorm.DB, id, status string) error {
@@ -192,6 +226,9 @@ func (s *Service) Fail(ctx context.Context, id string, channelClosed bool) (Paym
 		payment, err = get(tx.Clauses(clause.Locking{Strength: "UPDATE"}), id)
 		if err != nil || payment.Status != pending {
 			return err
+		}
+		if payment.Channel != "simulated" {
+			return ErrClosed
 		}
 		channel := simulatedChannel{tx: tx}
 		if err := channel.ensure(id); err != nil {
@@ -214,14 +251,18 @@ func (s *Service) Fail(ctx context.Context, id string, channelClosed bool) (Paym
 		if err := tx.Table("simulated_channel_payments").Where("payment_id = ?", id).Update("status", failed).Error; err != nil {
 			return err
 		}
-		if err := setPaymentStatus(tx, id, failed); err != nil {
-			return err
-		}
-		if err := paymentsaga.Enqueue(tx, payment.event(paymentsaga.Failed)); err != nil {
-			return err
-		}
 		payment.Status = failed
-		return removeChannelCheck(tx, id)
+		return applyFailure(tx, payment)
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	return payment, err
+}
+
+func applyFailure(tx *gorm.DB, payment Payment) error {
+	if err := setPaymentStatus(tx, payment.PaymentID, failed); err != nil {
+		return err
+	}
+	if err := paymentsaga.Enqueue(tx, payment.event(paymentsaga.Failed)); err != nil {
+		return err
+	}
+	return removeChannelCheck(tx, payment.PaymentID)
 }

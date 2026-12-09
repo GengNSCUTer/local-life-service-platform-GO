@@ -45,8 +45,15 @@ func applyCapture(tx *gorm.DB, payment *Payment, reference string) error {
 }
 
 func (s *Service) reconcileChannel(ctx context.Context, id string) error {
+	payment, err := s.Find(ctx, id)
+	if err != nil {
+		return err
+	}
+	if payment.Channel != "simulated" {
+		return s.reconcileProviderPayment(ctx, payment)
+	}
 	var applicationErr error
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		payment, err := get(tx.Clauses(clause.Locking{Strength: "UPDATE"}), id)
 		if err != nil {
 			return err
@@ -103,6 +110,9 @@ func applyClose(tx *gorm.DB, payment Payment) error {
 		return err
 	}
 	event := paymentsaga.NewCloseEvent(paymentsaga.Closed, payment.OrderID, payment.PaymentID, payment.Amount, payment.ProtocolVersion).WithAttempt(payment.AttemptNo)
+	if payment.Channel != "simulated" {
+		event.Channel = payment.Channel
+	}
 	if err := paymentsaga.Enqueue(tx, event); err != nil {
 		return err
 	}

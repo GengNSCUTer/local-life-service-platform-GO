@@ -135,3 +135,16 @@ components:
       group: hmdp-payment-commands-v1
       partitions: 3
       lagThreshold: 25
+
+wechatpay:
+  # Enable both the dedicated callback and provider egress for a configured merchant.
+  enabled: false
+  appID: ""
+  merchantID: ""
+  merchantSerial: ""
+  platformSerial: ""
+  verificationSecret: ""
+  signingSecret: ""
+  callbackHost: ""
+  callbackTLSSecret: ""
+  callbackMySQLPool: 2

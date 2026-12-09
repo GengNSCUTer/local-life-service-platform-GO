@@ -15,6 +15,7 @@ import (
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/payment"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/payment/channel/wechatpay"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/paymentsaga"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/database"
 )
@@ -62,6 +63,13 @@ func run(ctx context.Context, logger *slog.Logger) (runErr error) {
 	defer func() { runErr = errors.Join(runErr, stopHealth()) }()
 
 	service := payment.New(db)
+	if os.Getenv("WECHATPAY_ENABLED") == "true" {
+		provider, err := wechatpay.LoadClient()
+		if err != nil {
+			return err
+		}
+		service.UseProvider(wechatpay.Name, provider)
+	}
 	check, cancel := context.WithTimeout(ctx, 3*time.Second)
 	err = service.CheckSchema(check)
 	cancel()

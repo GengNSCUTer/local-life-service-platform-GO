@@ -99,7 +99,12 @@ func (s *Service) expirePayment(ctx context.Context, candidate Order) error {
 		if err != nil {
 			return err
 		}
-		if err := paymentsaga.Enqueue(tx, paymentsaga.NewCloseEvent(paymentsaga.Close, order.ID, payment.PaymentID, payment.Amount, payment.ProtocolVersion).WithAttempt(payment.AttemptNo)); err != nil {
+		event := paymentsaga.NewCloseEvent(paymentsaga.Close, order.ID, payment.PaymentID, payment.Amount, payment.ProtocolVersion).WithAttempt(payment.AttemptNo)
+		if payment.Channel != "simulated" {
+			event.Channel = payment.Channel
+			event.ExpiresAt = order.PaymentDueAt.Unix()
+		}
+		if err := paymentsaga.Enqueue(tx, event); err != nil {
 			return err
 		}
 		return tx.Table("seckill_orders").Where("id = ?", order.ID).Update("payment_close_requested_at", gorm.Expr("UTC_TIMESTAMP(3)")).Error

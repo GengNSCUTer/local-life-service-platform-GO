@@ -1,0 +1,110 @@
+{{- if .Values.wechatpay.enabled }}
+{{- $labels := dict "release" .Release.Name "component" "payment-callback" }}
+{{- $name := include "hmdp.name" $labels }}
+{{- $host := required "wechatpay.callbackHost is required" .Values.wechatpay.callbackHost }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  replicas: 1
+  strategy:
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels:
+      {{- include "hmdp.selector" $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "hmdp.selector" $labels | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: hmdp
+          image: {{ printf "%s-payment-callback:%s" .Values.image.repository .Values.image.tag | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          envFrom:
+            - secretRef: {name: {{ .Values.secrets.names.payment | quote }}}
+          env:
+            - {name: PAYMENT_CALLBACK_ADDR, value: "0.0.0.0:8080"}
+            - {name: MYSQL_MAX_OPEN_CONNS, value: {{ .Values.wechatpay.callbackMySQLPool | quote }}}
+            {{- include "hmdp.wechatVerificationEnv" . | nindent 12 }}
+          ports:
+            - {name: http, containerPort: 8080}
+          livenessProbe:
+            httpGet: {path: /health/live, port: http}
+          readinessProbe:
+            httpGet: {path: /health/ready, port: http}
+          volumeMounts:
+            - {name: verification, mountPath: /etc/hmdp-wechat-verify, readOnly: true}
+      volumes:
+        - name: verification
+          secret: {secretName: {{ required "wechatpay.verificationSecret is required" .Values.wechatpay.verificationSecret | quote }}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  selector:
+    {{- include "hmdp.selector" $labels | nindent 4 }}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  tls:
+    - hosts: [{{ $host | quote }}]
+      secretName: {{ required "wechatpay.callbackTLSSecret is required" .Values.wechatpay.callbackTLSSecret | quote }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /payment/callback/wechatpay
+            pathType: Exact
+            backend:
+              service:
+                name: {{ $name }}
+                port: {name: http}
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "hmdp.selector" $labels | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: {{ required "set networkPolicy.ingressNamespaces for the payment callback" .Values.networkPolicy.ingressNamespaces | toJson }}
+      ports: [{port: 8080, protocol: TCP}]
+{{- end }}
+{{- end }}

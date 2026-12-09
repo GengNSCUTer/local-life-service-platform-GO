@@ -191,7 +191,7 @@ func (l *TradeLogic) StartPayment(in *tradepb.StartPaymentRequest) (*tradepb.Ord
 	if err != nil {
 		return nil, l.orderError(err)
 	}
-	return &tradepb.OrderPayment{PaymentId: payment.PaymentID, Amount: payment.Amount, Status: payment.Status}, nil
+	return &tradepb.OrderPayment{PaymentId: payment.PaymentID, Amount: payment.Amount, Status: payment.Status, CheckoutUrl: payment.CheckoutURL}, nil
 }
 
 func orderRequest(userID uint64, id string) error {

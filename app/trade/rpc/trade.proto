@@ -74,6 +74,7 @@ message OrderPayment {
   string payment_id = 1;
   uint64 amount = 2;
   string status = 3;
+  string checkout_url = 4;
 }
 message Cancellation {
   Order order = 1;

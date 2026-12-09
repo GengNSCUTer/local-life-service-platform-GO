@@ -110,7 +110,7 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger, name
 		service = deps.seckillService(cfg, logger)
 		if cfg.TradeSimulatedPayment {
 			check, cancel := context.WithTimeout(ctx, 3*time.Second)
-			err := service.EnablePayment(check, cfg.TradePaymentExpiry, cfg.TradePaymentTimeout)
+			err := service.EnablePayment(check, cfg.TradePaymentExpiry, cfg.TradePaymentTimeout, cfg.TradePaymentChannel)
 			cancel()
 			if err == nil && cfg.TradePaymentExpiry {
 				backfill, stop := context.WithTimeout(ctx, 30*time.Second)

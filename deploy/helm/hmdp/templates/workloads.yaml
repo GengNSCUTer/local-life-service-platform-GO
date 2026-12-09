@@ -3,10 +3,17 @@
 {{- $tls := eq $transport "mtls" }}
 {{- $connections := 0 }}
 {{- $connectionBudget := int64 .Values.mysql.connectionBudget }}
+{{- if .Values.wechatpay.enabled }}
+{{- $poolValue := toString .Values.wechatpay.callbackMySQLPool }}
+{{- $pool := atoi $poolValue }}
+{{- if or (lt $pool 1) (ne (toString $pool) $poolValue) }}{{ fail "wechatpay.callbackMySQLPool must be a positive integer" }}{{ end }}
+{{- $connections = mul $pool 3 }}
+{{- end }}
 {{- range $component, $c := .Values.components }}
 {{- $labels := dict "release" $.Release.Name "component" $component "root" $ }}
 {{- $name := include "hmdp.name" $labels }}
 {{- $worker := eq $c.kind "worker" }}
+{{- $wechatWorker := and $.Values.wechatpay.enabled (eq $component "payment-worker") }}
 {{- $rpc := eq $c.kind "rpc" }}
 {{- $hpa := and $.Values.hpa.enabled (not $worker) }}
 {{- $keda := and $.Values.keda.enabled $c.scaler }}
@@ -128,6 +135,11 @@ spec:
             - {name: rpc-tls, mountPath: /etc/hmdp-rpc-tls, readOnly: true}
             {{- end }}
           {{- end }}
+          {{- if $wechatWorker }}
+          volumeMounts:
+            - {name: wechat-verification, mountPath: /etc/hmdp-wechat-verify, readOnly: true}
+            - {name: wechat-signing, mountPath: /etc/hmdp-wechat-sign, readOnly: true}
+          {{- end }}
           ports:
             - {name: {{ $portName }}, containerPort: {{ $port }}}
             - {name: metrics, containerPort: 9091}
@@ -164,6 +176,13 @@ spec:
             - name: {{ $token }}
               valueFrom:
                 secretKeyRef: {name: {{ $.Values.secrets.names.callers | quote }}, key: {{ $token }}}
+            {{- end }}
+            {{- if $wechatWorker }}
+            {{- include "hmdp.wechatVerificationEnv" $ | nindent 12 }}
+            - {name: WECHATPAY_ENABLED, value: "true"}
+            - {name: WECHATPAY_SIGN_DIR, value: "/etc/hmdp-wechat-sign"}
+            - {name: WECHATPAY_MERCHANT_SERIAL, value: {{ required "wechatpay.merchantSerial is required" $.Values.wechatpay.merchantSerial | quote }}}
+            - {name: WECHATPAY_NOTIFY_URL, value: {{ printf "https://%s/payment/callback/wechatpay" $.Values.wechatpay.callbackHost | quote }}}
             {{- end }}
             {{- range $key, $value := $c.env }}
             - {name: {{ $key }}, value: {{ $value | quote }}}
@@ -209,4 +228,11 @@ spec:
             secretName: {{ printf "%s-%s" (required "rpcTransport.secretPrefix is required" $.Values.rpcTransport.secretPrefix) $component | quote }}
         {{- end }}
       {{- end }}
+{{- if $wechatWorker }}
+      volumes:
+        - name: wechat-verification
+          secret: {secretName: {{ required "wechatpay.verificationSecret is required" $.Values.wechatpay.verificationSecret | quote }}}
+        - name: wechat-signing
+          secret: {secretName: {{ required "wechatpay.signingSecret is required" $.Values.wechatpay.signingSecret | quote }}}
+{{- end }}
 {{- end }}

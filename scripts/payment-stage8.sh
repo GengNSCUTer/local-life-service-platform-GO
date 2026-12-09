@@ -50,6 +50,14 @@ verify_payment_saga() {
         done
         HMDP_PAYMENT_DELIVERY_TEST_DB=$delivery_db go test -count=1 -v ./internal/paymentsaga -run '^TestPayment' | tee "$work/payment-delivery.log"
     fi
+    if [[ ${HMDP_PAYMENT_PROVIDER_TEST:-0} == 1 ]]; then
+        local provider_db=hmdp_payment_provider_test
+        "${mysql[@]}" -e "CREATE DATABASE $provider_db;
+            GRANT SELECT, INSERT, UPDATE, DELETE ON \`hmdp\\_payment\\_provider\\_test\`.* TO '$MYSQL_USER'@'127.0.0.1';"
+        for sql in migrations/payment/*.sql; do "${mysql[@]}" "$provider_db" < "$sql" >/dev/null; done
+        HMDP_TEST_PROVIDER_DSN="$MYSQL_USER:$MYSQL_PASSWORD@tcp($MYSQL_ADDR)/$provider_db?parseTime=true" \
+            go test -count=1 -v ./internal/payment -run '^TestProviderPaymentAndRefundRecovery$' | tee "$work/payment-provider.log"
+    fi
     export MYSQL_DATABASE=$trade_db TRADE_SIMULATED_PAYMENT=true
     export HMDP_PAYMENT_RPC_CALLER_TOKEN=$(openssl rand -hex 32)
     local payment_addr="127.0.0.1:$((port+18))"

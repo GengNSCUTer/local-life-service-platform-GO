@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
@@ -18,6 +19,7 @@ const (
 	Refunded    = "payment_refunded"
 	Close       = "payment_close_requested"
 	Closed      = "payment_closed"
+	Checkout    = "payment_checkout_ready"
 	Failed      = "payment_failed"
 	Commands    = "hmdp.trade.payment-command.v1"
 	Results     = "hmdp.payment.trade-result.v1"
@@ -38,6 +40,9 @@ type Event struct {
 	ID            string            `json:"event_id"`
 	Version       int               `json:"schema_version"`
 	Currency      string            `json:"currency,omitempty"`
+	Channel       string            `json:"channel,omitempty"`
+	ExpiresAt     int64             `json:"expires_at,omitempty"`
+	CheckoutURL   string            `json:"checkout_url,omitempty"`
 	Attempt       uint32            `json:"attempt,omitempty"`
 	LegacyPayment bool              `json:"legacy_payment,omitempty"`
 	Kind          string            `json:"kind"`
@@ -120,6 +125,13 @@ func decode(message kafka.Message, topic string) (Event, error) {
 		(e.LegacyPayment && e.Kind != Close && e.Kind != Closed) {
 		return e, ErrInvalid
 	}
+	if e.Channel != "" && (e.Channel != "wechatpay" || e.PaymentVersion() != 2) ||
+		(e.ExpiresAt != 0 && (e.Channel == "" || e.Kind != Request && e.Kind != Close)) ||
+		(e.Channel != "" && (e.Kind == Request || e.Kind == Close) && e.ExpiresAt <= 0) ||
+		(e.CheckoutURL != "" && e.Kind != Checkout) ||
+		(e.Kind == Checkout && (e.Channel != "wechatpay" || !strings.HasPrefix(e.CheckoutURL, "weixin://wxpay/") || len(e.CheckoutURL) > 512)) {
+		return e, ErrInvalid
+	}
 	expected := NewEvent(e.Kind, e.OrderID, e.PaymentID, e.Amount)
 	if e.ID != expected.ID || e.RefundID != expected.RefundID {
 		return e, ErrInvalid
@@ -130,7 +142,7 @@ func decode(message kafka.Message, topic string) (Event, error) {
 			return e, nil
 		}
 	case Results, ResultsV2:
-		if e.Kind == Capture || e.Kind == Refunded || e.Kind == Failed || (e.Version == 2 && e.Kind == Closed) {
+		if e.Kind == Capture || e.Kind == Refunded || e.Kind == Failed || e.Kind == Checkout || (e.Version == 2 && e.Kind == Closed) {
 			return e, nil
 		}
 	}

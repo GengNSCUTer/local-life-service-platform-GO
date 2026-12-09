@@ -20,6 +20,7 @@ type Config struct {
 	TradeSimulatedPayment  bool
 	TradePaymentExpiry     bool
 	TradePaymentTimeout    time.Duration
+	TradePaymentChannel    string
 	ExternalSocialWorker   bool
 	ObservabilityAddr      string
 	PprofEnabled           bool
@@ -144,6 +145,7 @@ func Load() Config {
 		ExternalTradeWorker:    externalTradeWorker,
 		TradeSimulatedPayment:  env("TRADE_SIMULATED_PAYMENT", "false") == "true",
 		TradePaymentExpiry:     env("TRADE_PAYMENT_EXPIRY", "false") == "true",
+		TradePaymentChannel:    env("TRADE_PAYMENT_CHANNEL", "simulated"),
 		TradePaymentTimeout:    durationEnv("TRADE_PAYMENT_TIMEOUT", 15*time.Minute),
 		ExternalSocialWorker:   externalSocialWorker,
 		ObservabilityAddr:      env("OBSERVABILITY_ADDR", ""),

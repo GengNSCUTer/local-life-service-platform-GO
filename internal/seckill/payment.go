@@ -34,12 +34,21 @@ type Payment struct {
 	PaymentID       string `json:"paymentId"`
 	Amount          uint64 `json:"amount"`
 	Status          string `json:"status"`
+	CheckoutURL     string `json:"checkoutUrl,omitempty"`
+	Channel         string `json:"-"`
 	AttemptNo       uint32 `json:"-"`
 	ProtocolVersion int    `json:"-"`
 }
 
-func (s *Service) EnablePayment(ctx context.Context, expiry bool, timeout time.Duration) error {
-	for _, query := range []string{"SELECT payment_status, payment_due_at, payment_close_requested_at, current_payment_id FROM seckill_orders LIMIT 0", "SELECT payment_id, attempt_no FROM trade_payment_attempts LIMIT 0"} {
+func (s *Service) EnablePayment(ctx context.Context, expiry bool, timeout time.Duration, channels ...string) error {
+	name := "simulated"
+	if len(channels) == 1 && channels[0] != "" {
+		name = channels[0]
+	}
+	if name != "simulated" && (name != "wechatpay" || !expiry || timeout < 2*time.Minute) {
+		return errors.New("WeChat Pay requires payment expiry of at least two minutes")
+	}
+	for _, query := range []string{"SELECT payment_status, payment_due_at, payment_close_requested_at, current_payment_id FROM seckill_orders LIMIT 0", "SELECT payment_id, attempt_no, checkout_url FROM trade_payment_attempts LIMIT 0"} {
 		rows, err := s.db.WithContext(ctx).Raw(query).Rows()
 		if err != nil {
 			return fmt.Errorf("check Trade payment schema: %w", err)
@@ -52,6 +61,7 @@ func (s *Service) EnablePayment(ctx context.Context, expiry bool, timeout time.D
 		return err
 	}
 	s.paymentEnabled = true
+	s.paymentChannel = name
 	if expiry {
 		s.paymentTimeout = timeout
 	}
@@ -84,6 +94,10 @@ func (s *Service) StartPayment(ctx context.Context, orderID string, buyer uint64
 				if order.CurrentPaymentID != nil && *order.CurrentPaymentID == payment.PaymentID {
 					payment.Status = order.PaymentStatus
 				}
+				if payment.Status != paymentPending || order.Status != statusConfirmed || order.PaymentCloseRequestedAt != nil ||
+					(order.PaymentDueAt != nil && !order.PaymentDueAt.After(time.Now())) {
+					payment.CheckoutURL = ""
+				}
 				return nil
 			}
 			if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -106,6 +120,9 @@ func (s *Service) StartPayment(ctx context.Context, orderID string, buyer uint64
 			}
 			if order.PaymentStatus != paymentFailed || key == "" || order.PaymentDueAt == nil {
 				payment.Status = order.PaymentStatus
+				if payment.Status != paymentPending {
+					payment.CheckoutURL = ""
+				}
 				return bindPaymentRequest(tx, order.ID, key, payment.PaymentID)
 			}
 			if payment.Status != paymentFailed && payment.Status != paymentClosed {
@@ -123,6 +140,7 @@ func (s *Service) StartPayment(ctx context.Context, orderID string, buyer uint64
 			payment = Payment{Amount: voucher.PayValue, AttemptNo: 1}
 		}
 		payment.PaymentID, payment.Status, payment.ProtocolVersion = rand.Text(), paymentPending, 1
+		payment.CheckoutURL, payment.Channel = "", s.paymentChannel
 		due := order.PaymentDueAt
 		if s.paymentTimeout > 0 || payment.AttemptNo > 1 {
 			payment.ProtocolVersion = 2
@@ -130,8 +148,11 @@ func (s *Service) StartPayment(ctx context.Context, orderID string, buyer uint64
 				due = s.paymentDeadline(now)
 			}
 		}
-		if err := tx.Exec(`INSERT INTO trade_payment_attempts (order_id, payment_id, amount, protocol_version, attempt_no)
-			VALUES (?, ?, ?, ?, ?)`, order.ID, payment.PaymentID, payment.Amount, payment.ProtocolVersion, payment.AttemptNo).Error; err != nil {
+		if payment.Channel != "simulated" && (due == nil || !due.After(now.Add(time.Minute)) || payment.Amount == 0) {
+			return ErrPaymentState
+		}
+		if err := tx.Exec(`INSERT INTO trade_payment_attempts (order_id, payment_id, amount, protocol_version, attempt_no, channel)
+			VALUES (?, ?, ?, ?, ?, ?)`, order.ID, payment.PaymentID, payment.Amount, payment.ProtocolVersion, payment.AttemptNo, payment.Channel).Error; err != nil {
 			return err
 		}
 		if err := tx.Table("seckill_orders").Where("id = ?", order.ID).Update("current_payment_id", payment.PaymentID).Error; err != nil {
@@ -143,7 +164,11 @@ func (s *Service) StartPayment(ctx context.Context, orderID string, buyer uint64
 		if err := updatePaymentState(tx, order, paymentPending, due); err != nil {
 			return err
 		}
-		return paymentsaga.Enqueue(tx, payment.event(paymentsaga.Request, order.ID))
+		event := payment.event(paymentsaga.Request, order.ID)
+		if event.Channel != "" {
+			event.ExpiresAt = due.Unix()
+		}
+		return paymentsaga.Enqueue(tx, event)
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if errors.Is(err, ErrOrderNotFound) {
 		if order, findErr := s.FindOrder(ctx, orderID, buyer); findErr == nil && order.Status == statusPending {
@@ -162,8 +187,12 @@ func bindPaymentRequest(tx *gorm.DB, orderID, key, paymentID string) error {
 }
 
 func (payment Payment) event(kind, orderID string) paymentsaga.Event {
-	return paymentsaga.NewEvent(kind, orderID, payment.PaymentID, payment.Amount).
+	event := paymentsaga.NewEvent(kind, orderID, payment.PaymentID, payment.Amount).
 		UseVersion(payment.ProtocolVersion).WithAttempt(payment.AttemptNo)
+	if payment.Channel != "simulated" {
+		event.Channel = payment.Channel
+	}
+	return event
 }
 
 func (s *Service) ApplyPaymentResult(tx *gorm.DB, event paymentsaga.Event) error {
@@ -193,6 +222,11 @@ func (s *Service) ApplyPaymentResult(tx *gorm.DB, event paymentsaga.Event) error
 	}
 	current := order.CurrentPaymentID != nil && *order.CurrentPaymentID == payment.PaymentID
 	switch event.Kind {
+	case paymentsaga.Checkout:
+		if current && payment.Status == paymentPending && order.Status == statusConfirmed {
+			return tx.Table("trade_payment_attempts").Where("payment_id=?", payment.PaymentID).Update("checkout_url", event.CheckoutURL).Error
+		}
+		return nil
 	case paymentsaga.Failed:
 		return markAttemptFailed(tx, order, payment, current, paymentFailed)
 	case paymentsaga.Capture:
@@ -248,7 +282,11 @@ func loadResultPayment(tx *gorm.DB, event paymentsaga.Event) (Payment, error) {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return payment, paymentsaga.ErrInvalid
 	}
-	if err == nil && (payment.Amount != event.Amount || payment.ProtocolVersion != event.PaymentVersion() || payment.AttemptNo != event.AttemptNumber()) {
+	name := event.Channel
+	if name == "" {
+		name = "simulated"
+	}
+	if err == nil && (payment.Channel != name || payment.Amount != event.Amount || payment.ProtocolVersion != event.PaymentVersion() || payment.AttemptNo != event.AttemptNumber()) {
 		return payment, paymentsaga.ErrInvalid
 	}
 	return payment, err

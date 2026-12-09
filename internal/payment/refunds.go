@@ -23,10 +23,12 @@ const (
 )
 
 type Refund struct {
-	RefundID  string
-	PaymentID string
-	Amount    uint64
-	Status    string
+	RefundID         string
+	PaymentID        string
+	Amount           uint64
+	Status           string
+	Purpose          string
+	ChannelReference *string
 }
 
 // RequestRefund reserves funds under the same payment lock used for full cancellation.
@@ -71,6 +73,9 @@ func (s *Service) RequestRefund(ctx context.Context, paymentID, key string, amou
 			return ErrRefundAmount
 		}
 		refund = Refund{RefundID: rand.Text(), PaymentID: paymentID, Amount: amount, Status: pending}
+		if payment.Channel != "simulated" {
+			return reserveProviderRefund(tx, refund, "partial", key)
+		}
 		return insertRefund(tx, refund, "partial", key)
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	return refund, err
@@ -83,8 +88,12 @@ func (s *Service) ApplyRefundResult(ctx context.Context, paymentID, refundID, re
 		return refund, ErrRefundState
 	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := get(tx.Clauses(clause.Locking{Strength: "UPDATE"}), paymentID); err != nil {
+		payment, err := get(tx.Clauses(clause.Locking{Strength: "UPDATE"}), paymentID)
+		if err != nil {
 			return err
+		}
+		if payment.Channel != "simulated" {
+			return ErrRefundState
 		}
 		query := tx.Table("refunds").Where("payment_id = ? AND refund_id = ? AND purpose = 'partial'", paymentID, refundID)
 		if err := query.Session(&gorm.Session{}).Take(&refund).Error; err != nil {
@@ -111,8 +120,7 @@ func (s *Service) ApplyRefundResult(ctx context.Context, paymentID, refundID, re
 		if result == refundUnknown {
 			return nil
 		}
-		return tx.Table("payment_deferred_refunds").Where("payment_id = ? AND manual_at IS NULL AND attempts = 0", paymentID).
-			Update("next_attempt_at", gorm.Expr("UTC_TIMESTAMP(3)")).Error
+		return wakeDeferredRefund(tx, paymentID)
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	return refund, err
 }
@@ -151,5 +159,10 @@ func completeFullRefund(tx *gorm.DB, payment Payment, refundID string) error {
 			return err
 		}
 	}
-	return setPaymentStatus(tx, payment.PaymentID, refunded)
+	return nil
+}
+
+func wakeDeferredRefund(tx *gorm.DB, paymentID string) error {
+	return tx.Table("payment_deferred_refunds").Where("payment_id = ? AND manual_at IS NULL AND attempts = 0", paymentID).
+		Update("next_attempt_at", gorm.Expr("UTC_TIMESTAMP(3)")).Error
 }

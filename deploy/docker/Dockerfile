@@ -8,6 +8,7 @@ ARG COMPONENT
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     case "$COMPONENT" in \
       gateway) main=app/gateway/api ;; \
+      payment-callback) main=app/payment/callback ;; \
       user-rpc|shop-rpc|trade-rpc|social-rpc|payment-rpc) main="app/${COMPONENT%-rpc}/rpc" ;; \
       user-worker|trade-worker|social-worker|payment-worker) main="app/${COMPONENT%-worker}/worker" ;; \
       *) echo "Unknown COMPONENT: $COMPONENT" >&2; exit 1 ;; \

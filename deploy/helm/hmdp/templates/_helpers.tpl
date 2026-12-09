@@ -86,3 +86,10 @@ UserRPC:
 {{- $gateway -}}
 {{- end -}}
 {{- end -}}
+
+{{- define "hmdp.wechatVerificationEnv" -}}
+- {name: WECHATPAY_APP_ID, value: {{ required "wechatpay.appID is required" .Values.wechatpay.appID | quote }}}
+- {name: WECHATPAY_MERCHANT_ID, value: {{ required "wechatpay.merchantID is required" .Values.wechatpay.merchantID | quote }}}
+- {name: WECHATPAY_PLATFORM_SERIAL, value: {{ required "wechatpay.platformSerial is required" .Values.wechatpay.platformSerial | quote }}}
+- {name: WECHATPAY_VERIFY_DIR, value: "/etc/hmdp-wechat-verify"}
+{{- end -}}

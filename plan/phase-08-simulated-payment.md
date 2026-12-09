@@ -121,3 +121,29 @@ MYSQL_BIN_DIR=/path/to/mysql/bin REDIS_BIN_DIR=/path/to/redis/bin KAFKA_BIN_DIR=
 ```
 
 2026 年 12 月 9 日，TEST-004 和 TEST-005 在真实 MySQL、Redis 和 Kafka 上通过。已验证明确失败及关闭后重付、结果未知时并发重付复用原单、旧尝试迟到扣款只退款一次。对 10,000 分实收并发申请 3,000、5,000、3,000 分，成功与预占金额始终不超额。部分退款成功合计 7,000 分，取消订单等待剩余在途退款确认失败后退回 3,000 分。验收结束时 MySQL 与 Redis 各剩 8 件库存，待库存补偿为 0。独立存量库升级核对了当前尝试、在途退款、已结退款、原始流水、回调和关单调度。原 `v1`、`v2` 支付链路及阶段 2 的消息投递回归通过。
+
+## 微信支付 API v3 Native
+
+阶段 4 选用直连商户的微信支付 API v3 Native。HTTP 实现参照官方 Go SDK `v0.2.21` 中的 Native API `1.2.3` 和境内退款 API `1.1.1`。买家按阶段 3 的方式发起付款，用相同 `Idempotency-Key` 再次调用原入口，待响应中的 `checkoutUrl` 出现后可生成扫码二维码。渠道固定在付款尝试上，历史模拟付款继续由模拟渠道处理。
+
+Payment Worker 用稳定的商户付款单号和退款单号调用渠道。传输超时后先查单，查明未受理时复用原单号。待支付单由到期任务通知关单。退款处理中或异常待核实期间保留占用额度，全部退回后才发退款完成事件。内网模拟扣款和模拟退款结果入口不能修改微信付款。
+
+回调通过独立 HTTPS 路径 `/payment/callback/wechatpay` 接入。验签基于原始请求字节和 `Wechatpay-*` 请求头，时间窗口为 5 分钟，校验后用 API v3 密钥解密。校验商户、应用、单号、币种、金额及退款对应的渠道交易号。回调 Inbox 与状态、资金流水和 Outbox 在同一事务提交，提交后返回 HTTP 204。渠道重复通知与主动查询共用资金结果应用逻辑。
+
+### 测试商户部署
+
+1. 先执行 Payment `008_channel_delivery.sql` 和 Trade `031_payment_checkout.sql`，更新 Gateway、Trade RPC、Trade Worker、Payment RPC 和 Payment Worker。迁移新增字段与表，既有付款保留自己的渠道。
+2. 准备直连测试商户的 Native 和退款权限、绑定的 AppID、商户证书序列号和私钥、API v3 密钥以及微信支付平台证书或公钥。签名 Secret 的键名为 `merchant-key.pem`，验证 Secret 的键名为 `api-v3-key` 和 `<Wechatpay-Serial>.pem`，文件名序列号与渠道头一致。只给 Payment Worker 挂载商户私钥。
+3. 配置 Helm 的 `wechatpay` 节点，包括 `enabled`、`appID`、`merchantID`、`merchantSerial`、`platformSerial`、`verificationSecret`、`signingSecret`、`callbackHost` 及 `callbackTLSSecret`。待独立回调和 Payment Worker 就绪后，在 Trade RPC 和 Trade Worker 的 `env` 中设置 `TRADE_PAYMENT_CHANNEL=wechatpay`、`TRADE_PAYMENT_EXPIRY=true` 以及相同的 `TRADE_PAYMENT_TIMEOUT`。启用前用测试商户核对回调域名和出网权限，使用测试交易验证下单、查单、关单、部分退款及回调。
+4. 轮换平台公钥或证书时先向验证 Secret 添加新文件，两把有效密钥可同时验签。确认更新已同步到 Worker 与回调 Pod 后再切换 `platformSerial`，待渠道签名切换及重复通知窗口结束后移除旧文件。API v3 密钥或商户私钥更新后重启对应进程。
+5. 暂停微信新付款时先将 Trade 的新付款渠道切回 `simulated`，两域 Worker 和回调继续处理已创建的微信付款与退款。待在途任务查清后再关闭 `wechatpay.enabled`。渠道退款重试转人工后，可用 Payment Worker 的 `replay-payment -task channel-refund -id <refund-id>` 重查，命令同时要求 `-operator` 和 `-reason`。
+
+### 阶段 4 验收进度
+
+```bash
+go test -race ./internal/payment/channel/wechatpay ./app/payment/callback
+MYSQL_BIN_DIR=/path/to/mysql/bin REDIS_BIN_DIR=/path/to/redis/bin KAFKA_BIN_DIR=/path/to/kafka/bin \
+  HMDP_PAYMENT_PROVIDER_TEST=1 scripts/stage7-local.sh payment
+```
+
+本地 TLS 协议夹具验证了 API 签名、证书与公钥并行验签、过期时间戳、改动报文与回调响应。独立 MySQL 夹具验证了金额和币种校验、重放、漏回调后查单入账、关单超时后重查、退款超时后的额度保留与退款确认。原 `v1`、`v2` 支付链路均通过回归。TEST-006 的真实测试商户端到端验收待商户与 HTTPS 回调环境就绪。Helm 默认关闭微信支付入口。

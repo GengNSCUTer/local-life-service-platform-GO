@@ -77,10 +77,22 @@ func (s *Service) applyDeferredRefund(ctx context.Context, id string) error {
 			return err
 		}
 		operation := tx.WithContext(observability.RestoreTrace(ctx, traceHeaders))
-		applicationErr = completeFullRefund(operation, payment, row.RefundID)
+		if payment.Channel == "simulated" {
+			applicationErr = completeFullRefund(operation, payment, row.RefundID)
+		} else {
+			applicationErr = requestProviderFullRefund(operation, payment, row.RefundID)
+			if applicationErr == nil {
+				var reserved int64
+				if err := tx.Table("payment_channel_refunds").Where("refund_id=?", row.RefundID).Count(&reserved).Error; err != nil {
+					return err
+				}
+				if reserved != 0 {
+					return query.Update("next_attempt_at", gorm.Expr(nextChannelCheck)).Error
+				}
+			}
+		}
 		if applicationErr == nil {
-			event := payment.event(paymentsaga.Refunded)
-			applicationErr = paymentsaga.Enqueue(operation, event)
+			applicationErr = finishFullRefund(operation, payment)
 		}
 		if applicationErr != nil {
 			if err := tx.RollbackTo("payment_refund").Error; err != nil {
@@ -95,4 +107,11 @@ func (s *Service) applyDeferredRefund(ctx context.Context, id string) error {
 		return tx.Exec("DELETE FROM payment_deferred_refunds WHERE payment_id = ?", id).Error
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	return errors.Join(err, applicationErr)
+}
+
+func finishFullRefund(tx *gorm.DB, payment Payment) error {
+	if err := setPaymentStatus(tx, payment.PaymentID, refunded); err != nil {
+		return err
+	}
+	return paymentsaga.Enqueue(tx, payment.event(paymentsaga.Refunded))
 }

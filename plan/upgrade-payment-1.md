@@ -94,8 +94,10 @@ flowchart TD
 
 | Task | Description | Completed | Date |
 | --- | --- | --- | --- |
-| TASK-010 | 在 `internal/payment/channel.go` 增加下单、退款申请和退款查询，渠道适配器在 `internal/payment/channel/` 中独立实现。按所选渠道官方文档固定 SDK 或 API 版本，并覆盖支付成功、明确失败、未支付、已关闭和结果未知。传输超时后先查单，按渠道约定重试。 | | |
-| TASK-011 | 新建独立公网回调 handler `app/payment/callback/`，使用原始请求字节和渠道签名头验证证书或公钥及时间戳。校验业务字段后在本域事务内写入回调 Inbox，以渠道和回调 ID 去重，持久化后按渠道格式应答。向 `deploy/helm/hmdp/` 添加回调路由与密钥挂载配置，默认停用，通过测试证书轮换和双密钥窗口。 | | |
+| TASK-010 | 在 `internal/payment/channel.go` 增加下单、退款申请和退款查询，渠道适配器在 `internal/payment/channel/` 中独立实现。按所选渠道官方文档固定 SDK 或 API 版本，并覆盖支付成功、明确失败、未支付、已关闭和结果未知。传输超时后先查单，按渠道约定重试。 | 实现与本地验证完成，待测试商户验收 | |
+| TASK-011 | 新建独立公网回调 handler `app/payment/callback/`，使用原始请求字节和渠道签名头验证证书或公钥及时间戳。校验业务字段后在本域事务内写入回调 Inbox，以渠道和回调 ID 去重，持久化后按渠道格式应答。向 `deploy/helm/hmdp/` 添加回调路由与密钥挂载配置，默认停用，通过测试证书轮换和双密钥窗口。 | 实现与本地验证完成，待测试商户验收 | |
+
+渠道采用微信支付 API v3 Native。配置、密钥轮换及 TEST-006 验收进度见 [微信支付 API v3 Native](phase-08-simulated-payment.md#微信支付-api-v3-native)。
 
 ### Implementation Phase 5
 

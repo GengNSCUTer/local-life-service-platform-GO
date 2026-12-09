@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -17,7 +18,7 @@ import (
 // RunReplayCommand is available only through the domain worker CLI, using its configured database identity.
 func RunReplayCommand(ctx context.Context, cfg database.Config, args []string, paymentDomain bool) error {
 	flags := flag.NewFlagSet("replay-payment", flag.ContinueOnError)
-	task := flags.String("task", "", "inbox, failure, refund or channel")
+	task := flags.String("task", "", "inbox, failure, refund, channel or channel-refund")
 	id := flags.String("id", "", "event ID, message failure ID or payment ID")
 	operator := flags.String("operator", "", "operator identity")
 	reason := flags.String("reason", "", "review decision and reason")
@@ -45,6 +46,12 @@ func runReplay(ctx context.Context, cfg database.Config, extra int, task, id, op
 		}
 		key = failureID
 		statement = `UPDATE payment_message_failures SET resolved_at=UTC_TIMESTAMP(3) WHERE id=? AND resolved_at IS NULL`
+	case "channel-refund":
+		if !paymentDomain || !regexp.MustCompile(`^(refund-)?[A-Z2-7]{26}$`).MatchString(id) {
+			return errors.New("channel-refund requires a Payment database and valid refund ID")
+		}
+		statement = `UPDATE payment_channel_refunds SET manual_at=NULL, attempts=0, first_attempt_at=UTC_TIMESTAMP(3),
+ next_check_at=UTC_TIMESTAMP(3), last_error=NULL WHERE refund_id=? AND manual_at IS NOT NULL`
 	case "refund", "channel":
 		if !paymentDomain || !ValidPaymentID(id) {
 			return errors.New("payment task requires a Payment database and valid payment ID")
