@@ -111,7 +111,7 @@ func (s *Service) CreateComment(ctx context.Context, viewer, blogID uint64, pare
 			var mysqlErr *mysql.MySQLError
 			if errors.As(err, &mysqlErr) {
 				switch mysqlErr.Number {
-				case 1452:
+				case 1216, 1452:
 					return gorm.ErrRecordNotFound
 				case 1062:
 					if len(item.RequestKey) != 0 {

@@ -54,6 +54,23 @@ func TestStage07WarmInbox(t *testing.T) {
 	}
 }
 
+func TestStage07MissingBlogComment(t *testing.T) {
+	if os.Getenv("HMDP_PROFILE_STAGE07_SOCIAL") != "1" {
+		t.Skip("run scripts/stage7-local.sh microservices-db")
+	}
+	db, pool, err := database.Open(config.Load().MySQLConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	service := New(db, nil, slog.New(slog.DiscardHandler))
+	service.bucketCounters = true
+	if _, err := service.CreateComment(t.Context(), 11, 1<<62, nil, "missing blog", ""); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("comment on a missing blog = %v, want record not found", err)
+	}
+}
+
 func TestStage07Projection(t *testing.T) {
 	if os.Getenv("HMDP_PROFILE_STAGE07_SOCIAL") != "1" {
 		t.Skip("run scripts/stage7-local.sh microservices-db")
