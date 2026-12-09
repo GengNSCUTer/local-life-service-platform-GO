@@ -1,4 +1,8 @@
+{{- $transport := .Values.rpcTransport.mode }}
+{{- if not (has $transport (list "mtls" "plaintext")) }}{{ fail "rpcTransport.mode must be mtls or plaintext" }}{{ end }}
+{{- $tls := eq $transport "mtls" }}
 {{- $connections := 0 }}
+{{- $connectionBudget := int64 .Values.mysql.connectionBudget }}
 {{- range $component, $c := .Values.components }}
 {{- $labels := dict "release" $.Release.Name "component" $component "root" $ }}
 {{- $name := include "hmdp.name" $labels }}
@@ -13,8 +17,23 @@
 {{- end }}
 {{- if and $keda (gt $max (int $c.scaler.partitions)) }}{{ fail (printf "%s maxReplicas exceeds Kafka partitions" $component) }}{{ end }}
 {{- if lt (int $c.replicas) 1 }}{{ fail (printf "%s needs at least one replica" $component) }}{{ end }}
+{{- $mysqlPool := 0 }}
+{{- if or $worker $rpc (hasKey $c "mysqlPool") }}
+{{- $poolValue := toString $c.mysqlPool }}
+{{- $mysqlPool = atoi $poolValue }}
+{{- if or (lt $mysqlPool 1) (ne (toString $mysqlPool) $poolValue) }}
+{{- fail (printf "%s mysqlPool must be a positive integer" $component) }}
+{{- end }}
+{{- if hasKey (default dict $c.env) "MYSQL_MAX_OPEN_CONNS" }}
+{{- fail (printf "%s must set mysqlPool instead of env.MYSQL_MAX_OPEN_CONNS" $component) }}
+{{- end }}
 {{- /* Budget for active replicas plus a full previous ReplicaSet still terminating and one surge Pod per deployment. */}}
-{{- $connections = add $connections (mul (add (mul $max 2) 1) (int (default 0 $c.mysqlPool))) }}
+{{- $rollingPods := add (mul $max 2) 1 }}
+{{- if gt $mysqlPool (div (sub $connectionBudget $connections) $rollingPods) }}
+{{- fail (printf "MySQL rolling connection ceiling exceeds budget %d at %s (%d Pods with pool size %d, %d connections already budgeted)" $connectionBudget $component $rollingPods $mysqlPool $connections) }}
+{{- end }}
+{{- $connections = add $connections (mul $rollingPods $mysqlPool) }}
+{{- end }}
 {{- $port := ternary 8081 8080 $worker }}
 {{- $portName := ternary "grpc" "http" $rpc }}
 {{- if not $worker }}
@@ -105,6 +124,9 @@ spec:
               exec: {command: ["/bin/sleep", "8"]}
           volumeMounts:
             - {name: config, mountPath: /etc/hmdp, readOnly: true}
+            {{- if $tls }}
+            - {name: rpc-tls, mountPath: /etc/hmdp-rpc-tls, readOnly: true}
+            {{- end }}
           {{- end }}
           ports:
             - {name: {{ $portName }}, containerPort: {{ $port }}}
@@ -116,6 +138,15 @@ spec:
                 name: {{ required (printf "secret name required for %s" $c.domain) (index $.Values.secrets.names $c.domain) | quote }}
           env:
             - {name: HMDP_KUBERNETES, value: "true"}
+            {{- if and $tls (not $worker) }}
+            - {name: HMDP_RPC_TLS_DIR, value: "/etc/hmdp-rpc-tls"}
+            {{- if $rpc }}
+            - {name: HMDP_RPC_TLS_IDENTITY, value: {{ $name | quote }}}
+            - {name: HMDP_RPC_TLS_CALLERS, value: {{ include "hmdp.tlsCallers" $labels | quote }}}
+            {{- end }}
+            {{- else if not $tls }}
+            - {name: HMDP_KUBERNETES_PLAINTEXT, value: "true"}
+            {{- end }}
             - {name: OBSERVABILITY_ADDR, value: "0.0.0.0:9091"}
             - {name: PPROF_ENABLED, value: "false"}
             - {name: WORKER_HEALTH_ADDR, value: "0.0.0.0:8081"}
@@ -125,8 +156,8 @@ spec:
             - {name: TRACE_OTLP_ENDPOINT, value: {{ $.Values.observability.traceEndpoint | quote }}}
             - {name: TRACE_SAMPLE_RATIO, value: {{ $.Values.observability.traceSampleRatio | quote }}}
             - {name: VOUCHER_ADMIN_USER_ID, value: {{ $.Values.admin.voucher | int64 | quote }}}
-            {{- if $c.mysqlPool }}
-            - {name: MYSQL_MAX_OPEN_CONNS, value: {{ $c.mysqlPool | quote }}}
+            {{- if $mysqlPool }}
+            - {name: MYSQL_MAX_OPEN_CONNS, value: {{ $mysqlPool | quote }}}
             {{- end }}
             {{- if not $worker }}
             {{- $token := ternary "HMDP_PAYMENT_RPC_CALLER_TOKEN" "HMDP_USER_RPC_CALLER_TOKEN" (eq $component "payment-rpc") }}
@@ -139,7 +170,11 @@ spec:
             {{- end }}
           startupProbe:
             {{- if $rpc }}
+            {{- if $tls }}
+            tcpSocket: {port: grpc}
+            {{- else }}
             grpc: {port: 8080}
+            {{- end }}
             {{- else }}
             httpGet: {path: /health/live, port: http}
             {{- end }}
@@ -147,7 +182,11 @@ spec:
             failureThreshold: 45
           readinessProbe:
             {{- if $rpc }}
+            {{- if $tls }}
+            tcpSocket: {port: grpc}
+            {{- else }}
             grpc: {port: 8080}
+            {{- end }}
             {{- else }}
             httpGet: {path: /health/ready, port: http}
             {{- end }}
@@ -164,8 +203,10 @@ spec:
       volumes:
         - name: config
           configMap: {name: {{ $name }}}
+        {{- if $tls }}
+        - name: rpc-tls
+          secret:
+            secretName: {{ printf "%s-%s" (required "rpcTransport.secretPrefix is required" $.Values.rpcTransport.secretPrefix) $component | quote }}
+        {{- end }}
       {{- end }}
-{{- end }}
-{{- if gt $connections (int64 .Values.mysql.connectionBudget) }}
-{{- fail (printf "MySQL rolling connection ceiling %d exceeds budget %v" $connections .Values.mysql.connectionBudget) }}
 {{- end }}

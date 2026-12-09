@@ -133,6 +133,13 @@ func TestStockInitializationRecoversAfterRedisFailure(t *testing.T) {
 	if task.Status != stockReady || task.Attempts != 2 {
 		t.Fatalf("task after Redis recovery = %+v", task)
 	}
+	request := WriteRequest{ShopID: item.ShopID, Title: item.Title, Stock: 4, BeginTime: begin, EndTime: begin.Add(time.Minute)}
+	replayID, err := api.Create(ctx, request, true, key, func(context.Context, uint64) (bool, error) {
+		return false, errors.New("simulated Shop RPC outage")
+	})
+	if err != nil || replayID != id {
+		t.Fatalf("replay after stock was ready = %d, %v; want %d", replayID, err, id)
+	}
 	if stock, err := cache.HGet(ctx, stockKey, "stock").Int(); err != nil || stock != 4 {
 		t.Fatalf("Redis stock = %d, %v; want 4", stock, err)
 	}

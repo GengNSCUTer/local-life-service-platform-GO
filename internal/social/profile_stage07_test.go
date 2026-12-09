@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,38 @@ import (
 	"github.com/segmentio/kafka-go"
 	"gorm.io/gorm"
 )
+
+func TestStage07WarmInbox(t *testing.T) {
+	if os.Getenv("HMDP_PROFILE_STAGE07_SOCIAL") != "1" {
+		t.Skip("run scripts/stage7-local.sh microservices-db")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cfg := config.Load()
+	cache := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPassword})
+	defer cache.Close()
+	const key = "social:inbox-proof:notifications:11:clock"
+	if err := cache.Del(ctx, key).Err(); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.CommandContext(ctx, "go", "run", "./app/social/worker", "warm-social-inbox", "11")
+	command.Dir = "../.."
+	command.Env = append(os.Environ(), "SOCIAL_INBOX_READS=true", "SOCIAL_INBOX_CLOCKS=true")
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("warm inbox with Social credentials: %v\n%s", err, output)
+	}
+	var proof inboxProof
+	payload, err := cache.Get(ctx, key).Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(payload, &proof); err != nil {
+		t.Fatal(err)
+	}
+	if proof.Clock == nil || (!slices.Contains(proof.Push, 12) && !slices.Contains(proof.Pull, 12)) {
+		t.Fatalf("missing proof for seeded blog: %s", payload)
+	}
+}
 
 func TestStage07Projection(t *testing.T) {
 	if os.Getenv("HMDP_PROFILE_STAGE07_SOCIAL") != "1" {

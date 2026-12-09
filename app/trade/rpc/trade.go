@@ -60,6 +60,7 @@ func main() {
 	services := &svc.ServiceContext{TradeAPI: api, Shop: shop.NewShop(shops), CallerToken: c.CallerToken, AdminID: cfg.VoucherAdminUserID, UserLimit: cfg.SeckillUserLimit}
 	rpc := zrpc.MustNewServer(c.RpcServerConf, func(g *grpc.Server) { tradepb.RegisterTradeServer(g, server.NewTradeServer(services)) })
 	defer rpc.Stop()
+	logx.Must(deployment.ConfigureRPCServer(rpc))
 	rpc.AddUnaryInterceptors(registry.Server, func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
 		if deployment.KubernetesHealthCheck(info.FullMethod) {
 			return next(ctx, req)

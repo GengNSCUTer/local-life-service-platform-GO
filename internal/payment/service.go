@@ -21,7 +21,6 @@ const (
 var (
 	ErrNotFound         = errors.New("simulated payment not found")
 	ErrCallbackConflict = errors.New("callback event ID already belongs to another payment")
-	errCapturePending   = errors.New("payment has not been captured")
 	callbackIDPattern   = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,96}$`)
 )
 
@@ -43,6 +42,7 @@ func (s *Service) CheckSchema(ctx context.Context) error {
 		"SELECT payment_id FROM simulated_payments LIMIT 0",
 		"SELECT event_id FROM payment_callbacks LIMIT 0",
 		"SELECT reference_id FROM payment_ledger LIMIT 0",
+		"SELECT payment_id FROM payment_deferred_refunds LIMIT 0",
 	} {
 		rows, err := s.db.WithContext(ctx).Raw(query).Rows()
 		if err != nil {
@@ -109,7 +109,10 @@ func (s *Service) ApplyCommand(ctx context.Context, event paymentsaga.Event) err
 		}
 		payment, err := get(tx.Clauses(clause.Locking{Strength: "UPDATE"}), event.PaymentID)
 		if err != nil {
-			if event.Kind == paymentsaga.Request && errors.Is(err, ErrNotFound) {
+			if errors.Is(err, ErrNotFound) {
+				if event.Kind == paymentsaga.Refund {
+					return deferRefund(tx, event)
+				}
 				return paymentsaga.ErrInvalid
 			}
 			return err
@@ -117,16 +120,13 @@ func (s *Service) ApplyCommand(ctx context.Context, event paymentsaga.Event) err
 		if payment.OrderID != event.OrderID || payment.Amount != event.Amount {
 			return paymentsaga.ErrInvalid
 		}
-		if event.Kind == paymentsaga.Request || payment.Status == refunded {
+		if event.Kind == paymentsaga.Request {
 			return nil
 		}
-		if payment.Status != captured {
-			return errCapturePending
+		if payment.Status == refunded {
+			return nil
 		}
-		if err := recordMovement(tx, payment, "refund", event.RefundID, refunded); err != nil {
-			return err
-		}
-		return paymentsaga.Enqueue(tx, paymentsaga.NewEvent(paymentsaga.Refunded, payment.OrderID, payment.PaymentID, payment.Amount))
+		return deferRefund(tx, event)
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 }
 

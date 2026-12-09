@@ -4,12 +4,14 @@
 
 ## 发布配置
 
-- 使用 [领域库迁移](../../migrations)将五个 schema 更新到阶段 08。应用账号只授予所属领域的运行权限。先执行向后兼容的迁移，再滚动发布。在保留前一版镜像的回退窗口内保留旧版本使用的列、索引、Kafka Topic、Consumer Group 和事件字段。
+- 使用 [领域库迁移](../../migrations)将五个 schema 更新到当前版本，包括 Payment 的 `003_deferred_refunds.sql`。应用账号只授予所属领域的运行权限。先执行向后兼容的迁移，再滚动发布。在保留前一版镜像的回退窗口内保留旧版本使用的列、索引、Kafka Topic、Consumer Group 和事件字段。
 - 在发布命名空间创建运行时 Secret。`hmdp-{user,shop,trade,social,payment}-runtime` 读取 `MYSQL_ADDR`、`MYSQL_USER`、`MYSQL_DATABASE`、`MYSQL_PASSWORD` 和需要时的 `REDIS_PASSWORD`。`hmdp-gateway-runtime` 提供 `HMDP_GATEWAY_REDIS_PASSWORD`，Gateway 的 Redis ACL 用户由 `redis.sessionUsername` 指定。媒体上传使用同一 Secret 传入 `MEDIA_S3_ENDPOINT`、`MEDIA_S3_ACCESS_KEY`、`MEDIA_S3_SECRET_KEY`、`MEDIA_S3_BUCKET`、`MEDIA_PUBLIC_URL`。Caller Secret 包含两个独立的至少 32 字节的键 `HMDP_USER_RPC_CALLER_TOKEN` 与 `HMDP_PAYMENT_RPC_CALLER_TOKEN`。
+- RPC 默认使用 mTLS。准备内部 CA，为 Gateway 与各 RPC 分别创建 `hmdp-rpc-tls-<组件>` Secret，含 PEM 格式的 `tls.crt`、`tls.key`、`ca.crt`。证书 DNS SAN 使用 Helm 生成的 Service 名，例如 `hmdp-shop-rpc`，同时作为客户端的 RPC 证书需包含 `clientAuth` EKU。独立模拟器的 SAN 需匹配 `rpcTransport.paymentClientDNSNames`，并使用 Payment 专用调用凭据。应用按各域调用关系验证证书身份，RPC 启动和就绪探针使用 TCP，以兼容 mTLS。轮换证书后滚动重启相关进程。
+- 已有明文环境可先显式保留 `rpcTransport.mode=plaintext` 升级镜像。切换 mTLS 时使用维护窗口停入口写流量，待 RPC 和 Gateway 全部切到同一传输模式、路由通过后恢复流量。演练用的 `stage10-values.yaml` 明确使用明文。
 - Worker 的 KEDA 配置明确指定主 Topic 的实际分区数。`kafka.scalerBrokers` 和 Kafka 广播的地址都需要从 KEDA 命名空间解析。连接预算为同一 MySQL 实例的应用连接配额。用服务的副本上限、完整的上一版终止副本及一个滚动 surge 校验，MySQL 的监控、管理和其他客户端额度需另计。两次滚动之间应等待上一批 Pod 退出。
 - 配置 `ingress.host`、`ingress.className` 和 `ingress.tlsSecret`。NetworkPolicy 匹配 `networkPolicy.ingressNamespaces` 与 `networkPolicy.metricsNamespaces`，由目标集群 CNI 执行。监控发现 `app.kubernetes.io/instance=hmdp` 的 Pod 并抓取命名端口 `metrics` 的 `/metrics`，可复用项目的 [Prometheus](../prometheus) 规则。pprof 保持关闭。
 
-GitHub [发布流水线](../../.github/workflows/microservices.yml) 在分支推送和 PR 上运行生成差异、Go、镜像与 Helm 检查。在 `refactor/microservices` 手动触发 `Microservices` 才进入发布任务。根据仓库发布规则在 `microservices-release` 环境配置审批和分支限制。镜像写入 GHCR 并在流水线汇总记录每个 digest。勾选 `deploy` 时，环境还需提供 `HMDP_KUBECONFIG_BASE64`、`HMDP_NAMESPACE` 和只含非密钥设置的 `HMDP_HELM_VALUES`。私有镜像使用 `image.pullSecrets`。发布以 commit SHA 作为镜像标签。
+GitHub [发布流水线](../../.github/workflows/microservices.yml) 在分支推送和 PR 上运行生成差异、Go、镜像与 Helm 检查。仓库默认分支尚未包含此工作流时，以 `hmdp-release-<SHA 前 12 位>` 标签触发镜像发布，以 `hmdp-deploy-<SHA 前 12 位>` 标签触发发布并部署。标签指向 `refactor/microservices` 当前提交，发布任务会重新核验该提交。工作流进入默认分支后，也可在 Actions 手动选择 `refactor/microservices`。在 `microservices-release` 配置审批和允许的分支、标签，然后将环境变量 `HMDP_RELEASE_ENABLED` 设为 `true`。镜像写入 GHCR 并在流水线汇总记录每个 digest。触发部署时，环境还需提供 `HMDP_KUBECONFIG_BASE64`、`HMDP_NAMESPACE` 和只含非密钥设置的 `HMDP_HELM_VALUES`。私有镜像使用 `image.pullSecrets`。发布以 commit SHA 作为镜像标签。
 
 ```bash
 helm history hmdp -n "$namespace"

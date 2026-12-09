@@ -249,6 +249,12 @@ StoreRedis:
 			t.Fatalf("proxy mismatch %s %s: legacy=%d %s via=%d %s", tc.method, tc.path, direct.status, direct.body, via.status, via.body)
 		}
 	}
+	oversized := strings.Repeat("x", 6<<20)
+	directUpload := request(t, netClient, legacy, "POST", "/media/images", "", oversized)
+	gatewayUpload := request(t, netClient, gateway1, "POST", "/media/images", "", oversized)
+	if directUpload.status != http.StatusUnauthorized || gatewayUpload.status != directUpload.status || !sameJSON(directUpload.body, gatewayUpload.body) {
+		t.Fatalf("oversized anonymous upload: legacy=%d %s gateway=%d %s", directUpload.status, directUpload.body, gatewayUpload.status, gatewayUpload.body)
+	}
 	visit := call(gateway1, "GET", "/shop/1", "", "", 200, "")
 	if !strings.Contains(visit.headers.Get("Set-Cookie"), "hmdp_visitor=") {
 		t.Fatal("visitor cookie did not cross the proxy")
@@ -353,6 +359,7 @@ Port: %s
 Timeout: 7000
 CallerToken: %s
 LegacyAPI: http://%s
+MediaLocal: true
 AuthCodeIPLimit: %d
 DevServer:
   Enabled: false

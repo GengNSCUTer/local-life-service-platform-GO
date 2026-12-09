@@ -40,9 +40,22 @@ INSERT INTO social_fanout_shards (blog_id, shard, last_follower, end_follower) V
 UPDATE social_publication_clocks SET revision=8 WHERE shard=10;
 ALTER TABLE tb_blog AUTO_INCREMENT=900;
 SQL
+    "${mysql[@]}" "$source_db" -e "SET FOREIGN_KEY_CHECKS=0;
+        INSERT INTO seckill_orders (id,voucher_id,user_id,status,created_at,stock_bucket)
+        VALUES ('orphan-order',99999,10,'confirmed',NOW(),0);"
+    if output=$(scripts/migrate-domain-mysql.sh "$work/domain-client.cnf" copy orphan_stage07 "$source_db" "$work/orphan-copy" 2>&1); then
+        echo 'Migration accepted an orphaned order' >&2; return 1
+    fi
+    [[ $output == *'seckill_orders.seckill_order_activity'* && ! -e $work/orphan-copy ]]
+    "${mysql[@]}" "$source_db" -e "DELETE FROM seckill_orders WHERE id='orphan-order'"
     scripts/migrate-domain-mysql.sh "$work/domain-client.cnf" install empty_stage07
     scripts/migrate-domain-mysql.sh "$work/domain-client.cnf" copy hmdp "$source_db" "$work/domain-copy"
     scripts/migrate-domain-mysql.sh "$work/domain-client.cnf" copy repeat_stage07 "$source_db" "$work/domain-repeat"
+    for number in empty_stage07 hmdp repeat_stage07; do
+        [[ $("${mysql[@]}" -NBe "SELECT COUNT(*) FROM ${number}_payment.payment_ledger") == 0 ]]
+    done
+    [[ $(cat "$work/domain-copy/complete") == hmdp ]]
+    [[ $(cat "$work/domain-repeat/complete") == repeat_stage07 ]]
     for domain in user shop trade social; do
         table=${domain_table[$domain]}
         "${mysql[@]}" -e "CREATE USER 'hmdp_$domain'@'127.0.0.1' IDENTIFIED BY '$port_password';
@@ -85,8 +98,13 @@ SQL
 
     env "${worker_env[@]}" SOCIAL_PROFILE_CONSUMER=true "$work/social-worker" > "$work/profile-consumer.log" 2>&1 & worker_pid=$!
     wait_ready "$WORKER_HEALTH_ADDR"
-    "$KAFKA_BIN_DIR/kafka-consumer-groups.sh" --bootstrap-server "$KAFKA_BROKERS" --describe \
-        --group hmdp-social-user-profiles-v1 --members > "$work/profile-start-members.txt"
+    for retry in $(seq 1 20); do
+        "$KAFKA_BIN_DIR/kafka-consumer-groups.sh" --bootstrap-server "$KAFKA_BROKERS" --describe \
+            --group hmdp-social-user-profiles-v1 --members > "$work/profile-start-members.txt" 2>&1 || true
+        if awk '$1 == "hmdp-social-user-profiles-v1" && $NF+0 > 0 { found = 1 } END { exit !found }' "$work/profile-start-members.txt"; then break; fi
+        sleep .25
+    done
+    awk '$1 == "hmdp-social-user-profiles-v1" && $NF+0 > 0 { found = 1 } END { exit !found }' "$work/profile-start-members.txt"
     "$KAFKA_BIN_DIR/kafka-get-offsets.sh" --bootstrap-server "$KAFKA_BROKERS" --topic "$profile_topic" --time earliest | sort > "$work/profile-start-offsets.txt"
     [[ $(wc -l < "$work/profile-start-offsets.txt") == 3 ]]
     MYSQL_DATABASE=hmdp_user MYSQL_USER=hmdp_user MYSQL_PASSWORD=$port_password "$work/profile-sync" export > "$work/profile-before.ndjson"

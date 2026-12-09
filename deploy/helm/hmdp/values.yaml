@@ -14,6 +14,10 @@ secrets:
     social: hmdp-social-runtime
     payment: hmdp-payment-runtime
   create: {}
+rpcTransport:
+  mode: mtls
+  secretPrefix: hmdp-rpc-tls
+  paymentClientDNSNames: [hmdp-payment-simulator]
 redis:
   address: redis:6379
   sessionUsername: hmdp-gateway

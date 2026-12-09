@@ -59,6 +59,7 @@ func main() {
 	defer closeClients()
 	rpcServer := zrpc.MustNewServer(c.RpcServerConf, func(g *grpc.Server) { shoppb.RegisterShopServer(g, server.NewShopServer(ctx)) })
 	defer rpcServer.Stop()
+	logx.Must(deployment.ConfigureRPCServer(rpcServer))
 	rpcServer.AddUnaryInterceptors(registry.Server, func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
 		if deployment.KubernetesHealthCheck(info.FullMethod) {
 			return next(ctx, req)

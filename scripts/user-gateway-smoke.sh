@@ -43,3 +43,7 @@ for sql in migrations/*.sql; do "${mysql[@]}" hmdp_user_smoke < "$sql"; done
 "${mysql[@]}" hmdp_user_smoke -e "INSERT INTO tb_shop_type (id, name) VALUES (1, 'Test'); INSERT INTO tb_shop (id, name, type_id, images, address, x, y) VALUES (1, 'Test shop', 1, '', 'Test address', 0, 0); INSERT INTO tb_blog (id, shop_id, user_id, title, images, content) VALUES (1, 1, 1, 'Test blog', '', 'Test content');"
 export HMDP_CONTRACT_MYSQL_ADDR="127.0.0.1:$mysql_port" HMDP_CONTRACT_REDIS_ADDR="127.0.0.1:$redis_port"
 go test -race -v -count=1 ./tests/contract
+
+HMDP_VOUCHER_TEST_DSN="hmdp@tcp(127.0.0.1:$mysql_port)/hmdp_user_smoke?parseTime=true" \
+  HMDP_VOUCHER_TEST_REDIS_ADDR="127.0.0.1:$redis_port" REDIS_PASSWORD= \
+  go test -race -v -count=1 ./internal/voucher -run '^TestStockInitializationRecoversAfterRedisFailure$'

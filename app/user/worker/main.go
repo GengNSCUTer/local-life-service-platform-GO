@@ -10,6 +10,7 @@ import (
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/deployment"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/profileevent"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/database"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/user"
@@ -39,7 +40,7 @@ func run(ctx context.Context, logger *slog.Logger) (runErr error) {
 	}
 	defer func() { runErr = errors.Join(runErr, stop()) }()
 	defer func() { runErr = errors.Join(runErr, pool.Close()) }()
-	ready, stopHealth, err := deployment.StartWorkerHealth(ctx, cfg.WorkerHealthAddr)
+	ready, stopHealth, err := deployment.StartWorkerHealth(ctx, cfg.WorkerHealthAddr, pool, cfg.KafkaBrokers, profileevent.Topic)
 	if err != nil {
 		return err
 	}

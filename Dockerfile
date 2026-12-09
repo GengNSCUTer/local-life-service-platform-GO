@@ -3,10 +3,11 @@ FROM ${GO_BUILDER} AS build
 ARG GOPROXY
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
-RUN CGO_ENABLED=0 go build -trimpath -o /out/hmdp-api ./cmd/api && \
+COPY common ./common
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -trimpath -o /out/hmdp-api ./cmd/api && \
     CGO_ENABLED=0 go build -trimpath -o /out/hmdp-worker ./cmd/worker
 
 FROM scratch AS api

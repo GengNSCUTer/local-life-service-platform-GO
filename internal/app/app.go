@@ -161,9 +161,7 @@ func WarmSocialInbox(ctx context.Context, cfg config.Config, logger *slog.Logger
 		return 0, err
 	}
 	defer func() { warmErr = errors.Join(warmErr, deps.close()) }()
-	community := social.New(deps.mysql, deps.redis, logger)
-	community.ConfigureNotificationCache(deps.notificationRedis)
-	community.ConfigureInboxClocks(true, cfg.MySQLMaxOpenConns)
+	community := social.NewInboxWarmer(deps.mysql, deps.redis, deps.notificationRedis, logger, cfg.MySQLMaxOpenConns)
 	for _, viewer := range viewers {
 		operation, cancel := context.WithTimeout(ctx, 3*time.Second)
 		err := community.WarmNotificationPage(operation, viewer)

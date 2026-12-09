@@ -65,6 +65,7 @@ func main() {
 		userpb.RegisterUserServer(grpcServer, server.NewUserServer(ctx))
 	})
 	defer rpcServer.Stop()
+	logx.Must(deployment.ConfigureRPCServer(rpcServer))
 	rpcServer.AddUnaryInterceptors(registry.Server, verifyGateway(c.CallerToken))
 	logx.Infof("starting User RPC at %s", c.ListenOn)
 	rpcServer.Start()

@@ -71,3 +71,18 @@ UserRPC:
 {{- end }}
 {{- end }}
 {{- end -}}
+
+{{- define "hmdp.tlsCallers" -}}
+{{- $gateway := include "hmdp.name" (dict "release" .release "component" "gateway") -}}
+{{- $social := include "hmdp.name" (dict "release" .release "component" "social-rpc") -}}
+{{- $trade := include "hmdp.name" (dict "release" .release "component" "trade-rpc") -}}
+{{- if eq .component "payment-rpc" -}}
+{{- required "rpcTransport.paymentClientDNSNames is required" .root.Values.rpcTransport.paymentClientDNSNames | join " " -}}
+{{- else if eq .component "shop-rpc" -}}
+{{- join " " (list $gateway $social $trade) -}}
+{{- else if eq .component "user-rpc" -}}
+{{- join " " (list $gateway $social) -}}
+{{- else -}}
+{{- $gateway -}}
+{{- end -}}
+{{- end -}}

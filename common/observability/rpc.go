@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/deployment"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/zrpc"
 	"go.opentelemetry.io/otel/attribute"
@@ -13,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	gcodes "google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
@@ -81,33 +83,41 @@ func (r *Registry) NewRPCClient(conf zrpc.RpcClientConf, replayable ...string) (
 	for _, method := range replayable {
 		allowed[method] = true
 	}
-	return zrpc.NewClient(conf, zrpc.WithDialOption(grpc.WithDisableRetry()),
-		zrpc.WithUnaryClientInterceptor(func(ctx context.Context, method string, req, reply any, conn *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
-			start := time.Now()
-			ctx, span := StartSpan(ctx, method, trace.SpanKindClient)
-			defer span.End()
-			for key, value := range TraceHeaders(ctx) {
-				if key != auth.RequestIDMetadata {
-					ctx = metadata.AppendToOutgoingContext(ctx, key, value)
-				}
+	dialOptions := []zrpc.ClientOption{zrpc.WithDialOption(grpc.WithDisableRetry())}
+	tlsConfig, err := deployment.RPCCredentials()
+	if err != nil {
+		return nil, err
+	}
+	if tlsConfig != nil {
+		dialOptions = append(dialOptions, zrpc.WithDialOption(grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig))))
+	}
+	dialOptions = append(dialOptions, zrpc.WithUnaryClientInterceptor(func(ctx context.Context, method string, req, reply any, conn *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+		start := time.Now()
+		ctx, span := StartSpan(ctx, method, trace.SpanKindClient)
+		defer span.End()
+		for key, value := range TraceHeaders(ctx) {
+			if key != auth.RequestIDMetadata {
+				ctx = metadata.AppendToOutgoingContext(ctx, key, value)
 			}
-			deadline, bounded := ctx.Deadline()
-			err := invoke(ctx, method, req, reply, conn, opts...)
-			if allowed[method] && status.Code(err) == gcodes.Unavailable && bounded && time.Until(deadline) > 75*time.Millisecond {
-				pause := time.NewTimer(15 * time.Millisecond)
-				defer pause.Stop()
-				select {
-				case <-ctx.Done():
-				case <-pause.C:
-					span.AddEvent("rpc.retry")
-					err = invoke(ctx, method, req, reply, conn, opts...)
-				}
+		}
+		deadline, bounded := ctx.Deadline()
+		err := invoke(ctx, method, req, reply, conn, opts...)
+		if allowed[method] && status.Code(err) == gcodes.Unavailable && bounded && time.Until(deadline) > 75*time.Millisecond {
+			pause := time.NewTimer(15 * time.Millisecond)
+			defer pause.Stop()
+			select {
+			case <-ctx.Done():
+			case <-pause.C:
+				span.AddEvent("rpc.retry")
+				err = invoke(ctx, method, req, reply, conn, opts...)
 			}
-			code := status.Code(err)
-			r.rpc.WithLabelValues(method, "client", code.String()).Observe(time.Since(start).Seconds())
-			recordRPC(span, code)
-			return err
-		}))
+		}
+		code := status.Code(err)
+		r.rpc.WithLabelValues(method, "client", code.String()).Observe(time.Since(start).Seconds())
+		recordRPC(span, code)
+		return err
+	}))
+	return zrpc.NewClient(conf, dialOptions...)
 }
 
 func recordRPC(span trace.Span, code gcodes.Code) {

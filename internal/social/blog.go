@@ -43,6 +43,7 @@ type Service struct {
 	metrics            *metrics
 	profiles           ProfileSource
 	profileProjection  bool
+	skipAuthorProfiles bool
 	shopExists         func(context.Context, uint64) (bool, error)
 }
 
@@ -187,7 +188,7 @@ func (s *Service) blogs(ctx context.Context, viewer uint64) *gorm.DB {
 }
 
 func (s *Service) blogColumns() string {
-	if s.profiles != nil {
+	if !s.joinsAuthorProfiles() {
 		return blogViewColumns
 	}
 	return blogViewColumns + ", COALESCE(u.nick_name, '') AS name, COALESCE(u.icon, '') AS icon"
@@ -196,10 +197,14 @@ func (s *Service) blogColumns() string {
 func (s *Service) blogsQuery(db *gorm.DB, viewer uint64) *gorm.DB {
 	query := db.Table("tb_blog AS b").Select(s.blogColumns()).
 		Joins("LEFT JOIN social_blog_likes l ON l.blog_id = b.id AND l.user_id = ?", viewer)
-	if s.profiles == nil {
+	if s.joinsAuthorProfiles() {
 		query = query.Joins("LEFT JOIN tb_user u ON u.id = b.user_id")
 	}
 	return query
+}
+
+func (s *Service) joinsAuthorProfiles() bool {
+	return s.profiles == nil && !s.skipAuthorProfiles
 }
 
 func (s *Service) changeLike(ctx context.Context, blogID, viewer uint64, desired bool) error {

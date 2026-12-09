@@ -67,6 +67,7 @@ func main() {
 		socialpb.RegisterSocialServer(g, server.NewSocialServer(&svc.ServiceContext{Social: service}))
 	})
 	defer rpc.Stop()
+	logx.Must(deployment.ConfigureRPCServer(rpc))
 	rpc.AddUnaryInterceptors(registry.Server, func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
 		if deployment.KubernetesHealthCheck(info.FullMethod) {
 			return next(ctx, req)

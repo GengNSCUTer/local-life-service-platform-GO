@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"strconv"
 	"time"
@@ -101,6 +102,15 @@ func (s *Service) inboxPage(ctx context.Context, viewer uint64, notifications bo
 		}
 	}
 	return s.rebuildNotificationPage(ctx, viewer, key)
+}
+
+// NewInboxWarmer reads just the Social data needed to build notification proofs.
+func NewInboxWarmer(db *gorm.DB, cache, notificationCache *redis.Client, logger *slog.Logger, maxConnections int) *Service {
+	s := New(db, cache, logger)
+	s.skipAuthorProfiles = true
+	s.ConfigureNotificationCache(notificationCache)
+	s.ConfigureInboxClocks(true, maxConnections)
+	return s
 }
 
 // WarmNotificationPage uses the same snapshot and Redis proof as normal reads.

@@ -20,10 +20,11 @@ mysql() { "${k[@]}" exec -i deploy/mysql -- sh -ec 'MYSQL_PWD="$MYSQL_ROOT_PASSW
 for domain in user shop trade social payment; do
   domain_password=$(password)
   db="hmdp_$domain"
+  grant_db="hmdp\\_$domain"
   mysql <<SQL
 CREATE DATABASE $db CHARACTER SET utf8mb4;
 CREATE USER '$db'@'%' IDENTIFIED BY '$domain_password';
-GRANT SELECT, INSERT, UPDATE, DELETE ON $db.* TO '$db'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON \`$grant_db\`.* TO '$db'@'%';
 SQL
   for migration in "$repo/migrations/$domain/"*.sql; do mysql "$db" < "$migration"; done
   secret "hmdp-$domain-runtime" --from-literal=MYSQL_ADDR=mysql:3306 --from-literal=MYSQL_USER="$db" \

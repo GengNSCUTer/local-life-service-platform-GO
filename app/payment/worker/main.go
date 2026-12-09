@@ -41,7 +41,8 @@ func run(ctx context.Context, logger *slog.Logger) (runErr error) {
 	}
 	defer func() { runErr = errors.Join(runErr, stop()) }()
 	defer func() { runErr = errors.Join(runErr, pool.Close()) }()
-	ready, stopHealth, err := deployment.StartWorkerHealth(ctx, cfg.WorkerHealthAddr)
+	ready, stopHealth, err := deployment.StartWorkerHealth(ctx, cfg.WorkerHealthAddr, pool, cfg.KafkaBrokers,
+		paymentsaga.Commands, paymentsaga.Results)
 	if err != nil {
 		return err
 	}
@@ -54,6 +55,16 @@ func run(ctx context.Context, logger *slog.Logger) (runErr error) {
 	if err != nil {
 		return err
 	}
+	refundCtx, stopRefunds := context.WithCancel(ctx)
+	refundsDone := make(chan struct{})
+	go func() {
+		defer close(refundsDone)
+		service.RunDeferredRefunds(refundCtx, logger)
+	}()
+	defer func() {
+		stopRefunds()
+		<-refundsDone
+	}()
 	return paymentsaga.Run(ctx, db, cfg.KafkaBrokers, paymentsaga.Commands, paymentsaga.Results,
 		"hmdp-payment-commands-v1", service.ApplyCommand, logger, func() {
 			if ready != nil {

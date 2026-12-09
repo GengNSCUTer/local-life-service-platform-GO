@@ -17,11 +17,12 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 mysql=("${MYSQL_BIN_DIR:+$MYSQL_BIN_DIR/}mysql" --defaults-file="$options" --batch --skip-column-names)
 dump=("${MYSQL_BIN_DIR:+$MYSQL_BIN_DIR/}mysqldump" --defaults-file="$options" --single-transaction
     --set-gtid-purged=OFF --no-tablespaces --default-character-set=utf8mb4)
-domains=(user shop trade social)
+domains=(user shop trade social payment)
 declare -A tables=(
     [user]='tb_user'
     [shop]='shop_geo_versions tb_shop tb_shop_type'
     [trade]='seckill_activities seckill_dead_letters seckill_inventory_audits seckill_order_claims seckill_order_resolutions seckill_orders seckill_redis_transfers seckill_redis_transfers_archive seckill_repair_attempts seckill_reservation_anomalies seckill_stock_buckets tb_voucher voucher_create_requests voucher_seckill_links voucher_stock_init_tasks'
+    [payment]=''
     [social]='social_author_revisions social_blog_comments social_blog_counter_buckets social_blog_likes social_blog_outbox social_fanout_jobs social_fanout_shards social_fanout_tasks social_follow_versions social_follows social_publication_clocks tb_blog'
 )
 
@@ -38,7 +39,7 @@ apply_migrations() {
 }
 
 list_tables() {
-    "${mysql[@]}" -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA='$1' ORDER BY BINARY TABLE_NAME"
+    "${mysql[@]}" -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA='$1' AND TABLE_TYPE='BASE TABLE' ORDER BY BINARY TABLE_NAME"
 }
 
 list_constraints() {
@@ -49,6 +50,34 @@ list_constraints() {
           ON k.CONSTRAINT_SCHEMA = r.CONSTRAINT_SCHEMA AND k.TABLE_NAME = r.TABLE_NAME
           AND k.CONSTRAINT_NAME = r.CONSTRAINT_NAME
         WHERE r.CONSTRAINT_SCHEMA='$1' ORDER BY BINARY r.TABLE_NAME, BINARY r.CONSTRAINT_NAME, k.ORDINAL_POSITION"
+}
+
+# Re-enabling FOREIGN_KEY_CHECKS only affects subsequent writes. Check the existing
+# rows before importing with checks disabled, including self-referencing comments.
+check_source_integrity() {
+    local source=$1 unsupported references orphan_checks orphans
+    unsupported=$("${mysql[@]}" -e "SELECT TABLE_NAME FROM information_schema.TABLES
+        WHERE TABLE_SCHEMA='$source' AND (TABLE_TYPE <> 'BASE TABLE' OR ENGINE <> 'InnoDB')
+        UNION ALL SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA='$source'
+        UNION ALL SELECT ROUTINE_NAME FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$source'
+        UNION ALL SELECT EVENT_NAME FROM information_schema.EVENTS WHERE EVENT_SCHEMA='$source'")
+    [[ -z $unsupported ]] || fail "Unsupported source database objects: $unsupported"
+    references=$("${mysql[@]}" -e "SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
+        WHERE TABLE_SCHEMA='$source' AND REFERENCED_TABLE_SCHEMA <> '$source'")
+    [[ -z $references ]] || fail "Cross-schema foreign keys in source database: $references"
+    orphan_checks=$("${mysql[@]}" --raw -e "SET SESSION group_concat_max_len=65536;
+        SELECT CONCAT('SELECT ', QUOTE(CONCAT(TABLE_NAME, '.', CONSTRAINT_NAME)),
+          ' WHERE EXISTS (SELECT 1 FROM ', sys.quote_identifier(TABLE_NAME), ' AS child WHERE ',
+          GROUP_CONCAT(CONCAT('child.', sys.quote_identifier(COLUMN_NAME), ' IS NOT NULL')
+            ORDER BY ORDINAL_POSITION SEPARATOR ' AND '),
+          ' AND NOT EXISTS (SELECT 1 FROM ', sys.quote_identifier(REFERENCED_TABLE_NAME), ' AS parent WHERE ',
+          GROUP_CONCAT(CONCAT('parent.', sys.quote_identifier(REFERENCED_COLUMN_NAME),
+            '=child.', sys.quote_identifier(COLUMN_NAME)) ORDER BY ORDINAL_POSITION SEPARATOR ' AND '), '));')
+        FROM information_schema.KEY_COLUMN_USAGE
+        WHERE TABLE_SCHEMA='$source' AND REFERENCED_TABLE_NAME IS NOT NULL
+        GROUP BY TABLE_NAME, CONSTRAINT_NAME, REFERENCED_TABLE_NAME")
+    orphans=$("${mysql[@]}" "$source" <<< "$orphan_checks")
+    [[ -z $orphans ]] || fail "Orphaned source rows violate foreign keys: $orphans"
 }
 
 export_rows() {
@@ -64,9 +93,10 @@ charset=utf8mb4 collation=utf8mb4_0900_ai_ci
 if [[ $mode == copy ]]; then
     source_db=$4 backup=$5
     [[ $source_db =~ ^[a-z][a-z0-9_]{0,63}$ ]] || usage
-    expected=$(for domain in "${domains[@]}"; do tr ' ' '\n' <<< "${tables[$domain]}"; done | sort)
+    expected=$(for domain in "${domains[@]}"; do tr ' ' '\n' <<< "${tables[$domain]}"; done | sed '/^$/d' | sort)
     actual=$(list_tables "$source_db")
     diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") || fail "Source table ownership differs from the migration manifest."
+    check_source_integrity "$source_db"
     defaults=$("${mysql[@]}" -e "SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='$source_db'")
     read -r charset collation <<< "$defaults"
     [[ $charset =~ ^[a-zA-Z0-9_]+$ && $collation =~ ^[a-zA-Z0-9_]+$ ]] || fail 'Invalid source character set or collation.'
@@ -78,7 +108,7 @@ fi
 for domain in "${domains[@]}"; do
     target=${prefix}_$domain
     "${mysql[@]}" -e "CREATE DATABASE \`$target\` DEFAULT CHARACTER SET $charset COLLATE $collation"
-    if [[ $mode == install ]]; then
+    if [[ $mode == install || -z ${tables[$domain]} ]]; then
         apply_migrations "$domain" "$target" all
         printf 'Installed %s\n' "$target"
         continue
@@ -127,3 +157,7 @@ for domain in "${domains[@]}"; do
     apply_migrations "$domain" "$target" extensions
     printf 'Copied and verified %s\n' "$target"
 done
+
+if [[ $mode == copy ]]; then
+    printf '%s\n' "$prefix" > "$backup/complete"
+fi

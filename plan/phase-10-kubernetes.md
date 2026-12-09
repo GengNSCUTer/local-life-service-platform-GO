@@ -24,3 +24,10 @@
 - `scripts/generate-microservices.sh --check`、`go test ./...`、`go vet ./...`、`go test -race ./...`、两套 Helm lint 与 Kubernetes API Server dry-run 通过。10 个 `v2` 镜像推送至本机 registry，并查询标签和记录 digest。
 - Helm revision 2 使用 `v1`，revision 3 升级到 `v2`，revision 4 回到 revision 2 的 10 个 `v1` 镜像。升级和回退的 100 秒窗口内，3,643 次稳定负载请求均返回正确的 HTTP 200 响应。发布前、升级中及回退中各发送 60 笔订单，共确认 180 笔，剩余库存与死信均为 0。
 - GitHub Actions 包含常规检查与手动发布任务。实际 GHCR 发布和目标集群部署需要配置 `microservices-release` 环境。当前验证使用本机 registry 和 kind。媒体对象存储、真实短信和目标集群的凭据与网络需要按部署环境填写与验收。
+
+## 2026-12-09 迁移复查
+
+- 以迁移前 `2f50fe1` 和阶段 10 的 `2ef4285` 为边界复查。分库脚本在目标库创建前拒绝外键孤儿，并为完整部署初始化 Payment 库。隔离 MySQL 上再次验证了两次分库复制、领域账号权限、库存对账和 Social Inbox 预热。
+- 模拟退款可在付款请求前到达。回归在 Kafka 注入重复的提前退款，重启 Payment Worker 后核对四次扣款、三次全额退款、三次库存补偿和消费位点。旧版 Compose 的 API 和 Worker 镜像均重新构建。Gateway 验证了超限匿名上传的 JSON 401，并在 Redis 与 Shop RPC 故障时验证了已就绪券的幂等重放。
+- kind 使用独立证书验证 Gateway 到 RPC 的正常调用，拒绝无证书和未授权的证书身份。同一套环境断开 Kafka Service 后，User 和 Payment Worker 就绪返回 503、存活返回 200，依赖恢复后就绪返回 200。Helm 会拒绝零值 MySQL 连接池。
+- 发布工作流支持从迁移分支提交创建发布标签，保留 `microservices-release` 发布环境开关。真实环境发布、明文切换窗口以及证书配置见[部署说明](../deploy/kubernetes/README.md)。

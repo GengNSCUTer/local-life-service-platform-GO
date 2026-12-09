@@ -26,6 +26,7 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/search"
 	"github.com/zeromicro/go-zero/rest"
+	frameworkhandler "github.com/zeromicro/go-zero/rest/handler"
 	"github.com/zeromicro/go-zero/rest/httpx"
 	"github.com/zeromicro/go-zero/rest/router"
 )
@@ -81,6 +82,10 @@ func main() {
 	c.Middlewares.Breaker = false
 	c.Middlewares.Shedding = false
 
+	limitBody := c.Middlewares.MaxBytes && c.MediaLocal
+	if limitBody {
+		c.Middlewares.MaxBytes = false
+	}
 	notFound := proxy
 	notAllowed := proxy
 	if proxy == nil {
@@ -93,6 +98,18 @@ func main() {
 		rest.WithNotFoundHandler(notFound), rest.WithNotAllowedHandler(notAllowed),
 	)
 	defer server.Stop()
+	if limitBody {
+		server.Use(func(next http.HandlerFunc) http.HandlerFunc {
+			limited := frameworkhandler.MaxBytesHandler(c.MaxBytes)(next)
+			return func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost && r.URL.Path == "/media/images" {
+					next(w, r)
+					return
+				}
+				limited.ServeHTTP(w, r)
+			}
+		})
+	}
 	ctx, closeClients, err := svc.NewServiceContext(c, registry)
 	logx.Must(err)
 	defer func() {

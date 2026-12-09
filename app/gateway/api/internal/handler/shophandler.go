@@ -67,7 +67,7 @@ func shopHandler(s *svc.ServiceContext, admin bool, run shopEndpoint) http.Handl
 				httpStatus, message = http.StatusForbidden, rpcStatus.Message()
 			case codes.FailedPrecondition:
 				message = rpcStatus.Message()
-			case codes.Unavailable, codes.DeadlineExceeded:
+			case codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted:
 			default:
 				if !errors.Is(err, breaker.ErrServiceUnavailable) {
 					httpStatus, message = http.StatusInternalServerError, "internal server error"

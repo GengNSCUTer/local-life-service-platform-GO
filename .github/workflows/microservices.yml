@@ -2,6 +2,7 @@ name: Microservices
 on:
   push:
     branches: [refactor/microservices]
+    tags: [hmdp-release-*, hmdp-deploy-*]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -55,8 +56,12 @@ jobs:
             docker build -f deploy/docker/Dockerfile --build-arg COMPONENT="$component" -t "hmdp-$component:$GITHUB_SHA" .
             docker image inspect "hmdp-$component:$GITHUB_SHA" --format '{{.Id}} {{.Config.User}}' >> "$GITHUB_STEP_SUMMARY"
           done
+          docker build --target api -t "hmdp-legacy-api:$GITHUB_SHA" .
+          docker build --target worker -t "hmdp-legacy-worker:$GITHUB_SHA" .
   release:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/refactor/microservices'
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/refactor/microservices') ||
+      (github.event_name == 'push' && github.ref_type == 'tag')
     needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -67,6 +72,23 @@ jobs:
     concurrency: hmdp-microservices-release
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Check the release environment
+        env:
+          RELEASE_ENABLED: ${{ vars.HMDP_RELEASE_ENABLED }}
+        run: |
+          if [[ "$RELEASE_ENABLED" != true ]]; then
+            echo 'Configure HMDP_RELEASE_ENABLED in the microservices-release environment before publishing' >&2
+            exit 1
+          fi
+      - name: Verify the release commit
+        if: github.ref_type == 'tag'
+        run: |
+          branch_commit=$(git ls-remote --exit-code origin refs/heads/refactor/microservices | cut -f1)
+          test "$branch_commit" = "$GITHUB_SHA"
+          case "$GITHUB_REF_NAME" in
+            "hmdp-release-${GITHUB_SHA:0:12}"|"hmdp-deploy-${GITHUB_SHA:0:12}") ;;
+            *) echo "Release tag must include the first 12 characters of the migration commit SHA" >&2; exit 1 ;;
+          esac
       - name: Publish commit-tagged images
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -85,10 +107,10 @@ jobs:
             printf '\n`%s@%s`\n' "${image%:*}" "$digest" >> "$GITHUB_STEP_SUMMARY"
           done
       - name: Install pinned Helm
-        if: inputs.deploy
+        if: inputs.deploy || startsWith(github.ref, 'refs/tags/hmdp-deploy-')
         run: bash deploy/kubernetes/install-helm.sh "$HELM_VERSION" "$RUNNER_TEMP/helm-bin"
       - name: Roll out the release atomically
-        if: inputs.deploy
+        if: inputs.deploy || startsWith(github.ref, 'refs/tags/hmdp-deploy-')
         env:
           HMDP_KUBECONFIG: ${{ secrets.HMDP_KUBECONFIG_BASE64 }}
           HMDP_VALUES: ${{ vars.HMDP_HELM_VALUES }}

@@ -100,9 +100,22 @@ func (s *Service) Create(ctx context.Context, request WriteRequest, flash bool, 
 		Rules: request.Rules, PayValue: request.PayValue, ActualValue: request.ActualValue, Type: kind, Status: activeStatus}
 	id, err := s.create(ctx, item, activity, key, findShop)
 	if err == nil && flash {
-		err = s.Initialize(ctx, id)
+		if key == "" {
+			err = s.Initialize(ctx, id)
+		} else {
+			err = s.initializeIfPending(ctx, id)
+		}
 	}
 	return id, err
+}
+
+func (s *Service) initializeIfPending(ctx context.Context, id uint64) error {
+	var current string
+	err := s.repo.db.WithContext(ctx).Table(stockTasksTable).Select("status").Where("voucher_id = ?", id).Scan(&current).Error
+	if err != nil || current == stockReady {
+		return err
+	}
+	return s.Initialize(ctx, id)
 }
 
 func (s *Service) ListByShop(ctx context.Context, id uint64) ([]Listing, error) {
@@ -117,6 +130,7 @@ func (s *Service) Initialize(ctx context.Context, id uint64) error {
 		SET status = ?, due_at = NULL, lease_token = NULL WHERE voucher_id = ? AND status <> ?`,
 		stockReady, id, stockReady).Error; err != nil {
 		s.logger.Warn("acknowledge voucher stock initialization", "voucher_id", id, "error", err)
+		return err
 	}
 	return nil
 }

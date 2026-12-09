@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -149,6 +150,19 @@ func TestStage08PaymentSaga(t *testing.T) {
 		return worker("payment-worker", attempt, "MYSQL_DATABASE="+os.Getenv("HMDP_STAGE08_PAYMENT_DB"),
 			"MYSQL_USER="+os.Getenv("HMDP_STAGE08_PAYMENT_USER"), "MYSQL_PASSWORD="+os.Getenv("HMDP_STAGE08_PAYMENT_PASSWORD"))
 	}
+	broker := kafka.TCP(strings.Split(os.Getenv("KAFKA_BROKERS"), ",")...)
+	publish := func(topic string, event paymentsaga.Event) {
+		t.Helper()
+		writer := &kafka.Writer{Addr: broker, Topic: topic, Balancer: &kafka.Hash{}, RequiredAcks: kafka.RequireAll, BatchTimeout: 10 * time.Millisecond}
+		defer writer.Close()
+		data, err := json.Marshal(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.WriteMessages(ctx, kafka.Message{Key: []byte(event.OrderID), Value: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var orders [4]string
 	stopTrade := tradeWorker("initial")
 	// Keep the initial Redis reservation pending until an order worker starts again.
@@ -181,8 +195,18 @@ func TestStage08PaymentSaga(t *testing.T) {
 	if _, err := provider.GetPayment(trusted, &paymentpb.PaymentID{Id: payments[0]}); status.Code(err) != codes.NotFound {
 		t.Fatalf("expected no payment before relay: %v", err)
 	}
+	// Replay the same refund twice before the Trade outbox publishes its payment request.
+	earlyRefund := paymentsaga.NewEvent(paymentsaga.Refund, orders[1], payments[1], 1234)
+	publish(paymentsaga.Commands, earlyRefund)
+	publish(paymentsaga.Commands, earlyRefund)
+	stopPayment, _ := paymentWorker("defer")
+	awaitStage08(t, ctx, "durable early refund", func() bool {
+		return number(paymentDB, "SELECT COUNT(*) FROM payment_deferred_refunds WHERE refund_id = ?", earlyRefund.RefundID) == 1
+	})
+	awaitStage08Offsets(t, ctx, broker, paymentsaga.Commands, "hmdp-payment-commands-v1")
+	stopPayment()
 	stopPayment, refundLog := paymentWorker("initial")
-	tradeWorker("resume")
+	stopTrade = tradeWorker("resume")
 	for _, paymentID := range payments {
 		awaitStage08(t, ctx, "Payment receives command", func() bool {
 			row, err := provider.GetPayment(trusted, &paymentpb.PaymentID{Id: paymentID})
@@ -225,9 +249,14 @@ func TestStage08PaymentSaga(t *testing.T) {
 
 	cancelOrder(1)
 	orderState(1, "cancelled", "pending")
+	stopTrade()
 	if err := capture(payments[1], "callback-cancel-first"); err != nil {
 		t.Fatal(err)
 	}
+	awaitStage08(t, ctx, "deferred refund settles without another Trade command", func() bool {
+		return number(paymentDB, "SELECT COUNT(*) FROM payment_ledger WHERE kind='refund' AND reference_id = ?", earlyRefund.RefundID) == 1
+	})
+	tradeWorker("after-deferred-refund")
 	orderState(1, "cancelled", "refunded")
 
 	start := make(chan struct{})
@@ -254,57 +283,17 @@ func TestStage08PaymentSaga(t *testing.T) {
 	orderState(3, "confirmed", "paid")
 
 	// Publish old captures and refund commands after the refunds have settled.
-	broker := kafka.TCP(strings.Split(os.Getenv("KAFKA_BROKERS"), ",")...)
 	for i := 0; i < 3; i++ {
 		for _, replay := range []struct{ topic, kind string }{{paymentsaga.Results, paymentsaga.Capture}, {paymentsaga.Commands, paymentsaga.Refund}} {
-			writer := &kafka.Writer{Addr: broker, Topic: replay.topic, Balancer: &kafka.Hash{}, RequiredAcks: kafka.RequireAll, BatchTimeout: 10 * time.Millisecond}
-			data, err := json.Marshal(paymentsaga.NewEvent(replay.kind, orders[i], payments[i], 1234))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := writer.WriteMessages(ctx, kafka.Message{Key: []byte(orders[i]), Value: data}); err != nil {
-				t.Fatal(err)
-			}
-			writer.Close()
+			publish(replay.topic, paymentsaga.NewEvent(replay.kind, orders[i], payments[i], 1234))
 		}
 		cancelOrder(i)
 		if err := capture(payments[i], "late-retry-"+strconv.Itoa(i)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	kafkaClient := &kafka.Client{Addr: broker, Timeout: 3 * time.Second}
-	for _, subscription := range []struct{ topic, group string }{
-		{paymentsaga.Commands, "hmdp-payment-commands-v1"},
-		{paymentsaga.Results, "hmdp-trade-payment-results-v1"},
-	} {
-		partitionIDs := []int{0, 1, 2}
-		var partitions []kafka.OffsetRequest
-		for _, id := range partitionIDs {
-			partitions = append(partitions, kafka.LastOffsetOf(id))
-		}
-		target, err := kafkaClient.ListOffsets(ctx, &kafka.ListOffsetsRequest{Topics: map[string][]kafka.OffsetRequest{subscription.topic: partitions}})
-		if err != nil || len(target.Topics[subscription.topic]) != len(partitions) {
-			t.Fatalf("read %s offsets: result=%+v err=%v", subscription.topic, target, err)
-		}
-		awaitStage08(t, ctx, "committed replays for "+subscription.group, func() bool {
-			commits, err := kafkaClient.OffsetFetch(ctx, &kafka.OffsetFetchRequest{GroupID: subscription.group, Topics: map[string][]int{subscription.topic: partitionIDs}})
-			if err != nil || commits.Error != nil {
-				return false
-			}
-			byPartition := make(map[int]int64)
-			for _, row := range commits.Topics[subscription.topic] {
-				if row.Error == nil {
-					byPartition[row.Partition] = max(0, row.CommittedOffset)
-				}
-			}
-			for _, offset := range target.Topics[subscription.topic] {
-				if offset.Error != nil || byPartition[offset.Partition] < offset.LastOffset {
-					return false
-				}
-			}
-			return true
-		})
-	}
+	awaitStage08Offsets(t, ctx, broker, paymentsaga.Commands, "hmdp-payment-commands-v1")
+	awaitStage08Offsets(t, ctx, broker, paymentsaga.Results, "hmdp-trade-payment-results-v1")
 
 	for i := range 3 {
 		orderState(i, "cancelled", "refunded")
@@ -318,6 +307,7 @@ func TestStage08PaymentSaga(t *testing.T) {
 		{paymentDB, "SELECT COUNT(*) FROM payment_ledger WHERE kind='refund'", 3},
 		{paymentDB, "SELECT SUM(IF(kind='capture',amount,-CAST(amount AS SIGNED))) FROM payment_ledger", 1234},
 		{paymentDB, "SELECT COUNT(*) FROM payment_ledger WHERE kind='refund' AND reference_id=CONCAT('refund-',payment_id)", 3},
+		{paymentDB, "SELECT COUNT(*) FROM payment_deferred_refunds", 0},
 		{tradeDB, "SELECT COUNT(*) FROM seckill_order_resolutions WHERE redis_synced AND reason='user_cancelled'", 3},
 		{tradeDB, "SELECT COUNT(*) FROM seckill_order_claims", 1},
 		{tradeDB, "SELECT COUNT(*) FROM payment_event_outbox", 7},
@@ -332,6 +322,38 @@ func TestStage08PaymentSaga(t *testing.T) {
 			number(paymentDB, "SELECT COUNT(*) FROM payment_event_outbox WHERE published_at IS NULL") == 0
 	})
 	t.Log("four captures, three full refunds, three inventory compensations, one paid order remains")
+}
+
+func awaitStage08Offsets(t *testing.T, ctx context.Context, broker net.Addr, topic, group string) {
+	t.Helper()
+	kafkaClient := &kafka.Client{Addr: broker, Timeout: 3 * time.Second}
+	partitionIDs := []int{0, 1, 2}
+	var partitions []kafka.OffsetRequest
+	for _, id := range partitionIDs {
+		partitions = append(partitions, kafka.LastOffsetOf(id))
+	}
+	target, err := kafkaClient.ListOffsets(ctx, &kafka.ListOffsetsRequest{Topics: map[string][]kafka.OffsetRequest{topic: partitions}})
+	if err != nil || len(target.Topics[topic]) != len(partitions) {
+		t.Fatalf("read %s offsets: result=%+v err=%v", topic, target, err)
+	}
+	awaitStage08(t, ctx, "committed offsets for "+group, func() bool {
+		commits, err := kafkaClient.OffsetFetch(ctx, &kafka.OffsetFetchRequest{GroupID: group, Topics: map[string][]int{topic: partitionIDs}})
+		if err != nil || commits.Error != nil {
+			return false
+		}
+		byPartition := make(map[int]int64)
+		for _, row := range commits.Topics[topic] {
+			if row.Error == nil {
+				byPartition[row.Partition] = max(0, row.CommittedOffset)
+			}
+		}
+		for _, offset := range target.Topics[topic] {
+			if offset.Error != nil || byPartition[offset.Partition] < offset.LastOffset {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 func awaitStage08(t *testing.T, ctx context.Context, what string, ready func() bool) {

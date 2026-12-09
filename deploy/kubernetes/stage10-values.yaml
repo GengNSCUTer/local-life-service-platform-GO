@@ -1,3 +1,5 @@
+rpcTransport:
+  mode: plaintext
 image:
   repository: hmdp-stage10/hmdp
   tag: v1
