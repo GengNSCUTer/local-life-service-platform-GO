@@ -33,9 +33,19 @@ verify_payment_saga() {
         printf 'Trade account can read Payment\n' >&2; return 1
     fi
     [[ $output == *'ERROR 1142'* || $output == *'ERROR 1044'* ]]
-    for topic in hmdp.trade.payment-command.v1 hmdp.payment.trade-result.v1 hmdp.trade.payment-command.v2 hmdp.payment.trade-result.v2; do
+    for topic in hmdp.trade.payment-command.v1 hmdp.payment.trade-result.v1 hmdp.trade.payment-command.v2 hmdp.payment.trade-result.v2 hmdp.trade.payment-command.dlq.v1 hmdp.payment.trade-result.dlq.v1; do
         "$KAFKA_BIN_DIR/kafka-topics.sh" --bootstrap-server "$KAFKA_BROKERS" --create --topic "$topic" --partitions 3 --replication-factor 1
     done
+    if [[ ${HMDP_PAYMENT_DELIVERY_TEST:-0} == 1 ]]; then
+        local delivery_db=hmdp_payment_delivery_test
+        "${mysql[@]}" -e "CREATE DATABASE $delivery_db;
+            GRANT SELECT, INSERT, UPDATE, DELETE ON \`hmdp\\_payment\\_delivery\\_test\`.* TO '$MYSQL_USER'@'127.0.0.1';"
+        for sql in migrations/payment/*.sql; do "${mysql[@]}" "$delivery_db" < "$sql" >/dev/null; done
+        for topic in hmdp.payment.delivery-test.v2 hmdp.payment.outbox-test.v2 hmdp.payment.dlq-test.v1; do
+            "$KAFKA_BIN_DIR/kafka-topics.sh" --bootstrap-server "$KAFKA_BROKERS" --create --topic "$topic" --partitions 1 --replication-factor 1
+        done
+        HMDP_PAYMENT_DELIVERY_TEST_DB=$delivery_db go test -count=1 -v ./internal/paymentsaga -run '^TestPayment' | tee "$work/payment-delivery.log"
+    fi
     export MYSQL_DATABASE=$trade_db TRADE_SIMULATED_PAYMENT=true
     export HMDP_PAYMENT_RPC_CALLER_TOKEN=$(openssl rand -hex 32)
     local payment_addr="127.0.0.1:$((port+18))"

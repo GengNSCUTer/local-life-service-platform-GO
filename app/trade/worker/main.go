@@ -11,6 +11,7 @@ import (
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/app"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/paymentsaga"
 )
 
 func main() {
@@ -25,6 +26,9 @@ func main() {
 
 func run(ctx context.Context, cfg config.Config, args []string, logger *slog.Logger) error {
 	if len(args) > 0 {
+		if args[0] == "replay-payment" {
+			return paymentsaga.RunReplayCommand(ctx, cfg.MySQLConfig(), args[1:], false)
+		}
 		return app.RunTradeCommand(ctx, cfg, args, logger)
 	}
 	return app.RunTradeWorker(ctx, cfg, logger)

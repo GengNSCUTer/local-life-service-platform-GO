@@ -127,7 +127,7 @@ func verifyPaymentExpiry(t *testing.T, f expiryFixture) {
 	}
 	awaitStage08(t, f.ctx, "unknown results rescheduled", func() bool {
 		return number(f.paymentDB, `SELECT COUNT(*) FROM payment_channel_checks WHERE payment_id IN (?,?) AND close_requested
-			AND next_check_at > TIMESTAMPADD(SECOND, 15, UTC_TIMESTAMP(3))`, query, closeID) == 2
+			AND attempts >= 1 AND next_check_at > UTC_TIMESTAMP(3)`, query, closeID) == 2
 	})
 	state(queryOrder, 6, "confirmed", "pending")
 	state(closeOrder, 9, "confirmed", "pending")

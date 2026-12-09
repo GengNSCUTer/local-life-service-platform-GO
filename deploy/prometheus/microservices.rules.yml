@@ -25,3 +25,21 @@ groups:
         for: 2m
         annotations:
           summary: Earliest unfinished reservation is over one minute old on {{ $labels.service }}
+      - alert: HMDPPaymentManualReview
+        expr: max by (service, task) (hmdp_payment_manual_tasks) > 0
+        annotations:
+          summary: Payment tasks require manual review on {{ $labels.service }}
+      - alert: HMDPPaymentMessageFailure
+        expr: max by (service) (hmdp_payment_message_failures) > 0
+        annotations:
+          summary: Payment messages require review on {{ $labels.service }}
+      - alert: HMDPPaymentDeliveryBacklog
+        expr: max by (service, task) (hmdp_payment_backlog_age_seconds{task=~"outbox|inbox"}) > 300
+        for: 2m
+        annotations:
+          summary: Payment delivery backlog exceeds five minutes on {{ $labels.service }}
+      - alert: HMDPPaymentDeadLetterBacklog
+        expr: max by (service) (hmdp_payment_dlq_pending) > 0
+        for: 2m
+        annotations:
+          summary: Payment dead letters are waiting to publish on {{ $labels.service }}

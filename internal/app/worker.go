@@ -62,6 +62,9 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger, name
 	}
 	defer func() { runErr = errors.Join(runErr, deps.close()) }()
 	registry := diagnosticsRegistry(deps)
+	if tradeEnabled && cfg.TradeSimulatedPayment {
+		paymentsaga.RegisterMetrics(registry, deps.mysql, false)
+	}
 	stopDiagnostics, err := startDiagnostics(cfg.ObservabilityAddr, cfg.PprofEnabled, registry, logger)
 	if err != nil {
 		return err

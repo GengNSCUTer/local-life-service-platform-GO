@@ -34,10 +34,6 @@ type CancellationResult struct {
 }
 
 func (s *Service) cancelOrder(ctx context.Context, event orderEvent, reason string) (Order, error) {
-	return s.cancelOrderWithPayment(ctx, event, reason, nil)
-}
-
-func (s *Service) cancelOrderWithPayment(ctx context.Context, event orderEvent, reason string, closed *paymentsaga.Event) (Order, error) {
 	activity, err := findInventoryLayout(ctx, s.db, event.VoucherID)
 	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && !activity.accepts(event)) {
 		return Order{}, ErrOrderNotFound
@@ -48,80 +44,7 @@ func (s *Service) cancelOrderWithPayment(ctx context.Context, event orderEvent, 
 	var cancelled Order
 	for attempt := 0; attempt < 3; attempt++ {
 		err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			// Legacy confirmation locks the activity first; bucketed confirmation takes the order lock first.
-			if activity.StockBuckets == 0 {
-				var locked Activity
-				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Table("seckill_activities").Select("id").Take(&locked, "id = ?", event.VoucherID).Error; err != nil {
-					return err
-				}
-			}
-			var existing Order
-			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Table("seckill_orders").
-				Take(&existing, "id = ?", event.ID).Error
-			switch {
-			case err == nil:
-				if existing.UserID != event.UserID || existing.VoucherID != event.VoucherID {
-					return ErrOrderNotFound
-				}
-				cancelled = existing
-				if reason == reasonPaymentTimeout {
-					canCancel, err := closeOrderPayment(tx, existing, closed)
-					if err != nil || !canCancel {
-						return err
-					}
-					cancelled.PaymentStatus = paymentClosed
-				}
-				if existing.Status == statusCancelled || (existing.Status == statusConfirmed && reason != reasonUserCancelled && reason != reasonPaymentTimeout) {
-					return nil
-				}
-				if existing.Status != statusPending && existing.Status != statusConfirmed {
-					return ErrOrderState
-				}
-				if existing.PaymentStatus == paymentPaid {
-					payment, err := loadTradePayment(tx, event.ID)
-					if err != nil {
-						return err
-					}
-					if err := requestRefund(tx, existing, payment); err != nil {
-						return err
-					}
-					cancelled.PaymentStatus = paymentRefunding
-				}
-				if existing.Status == statusConfirmed {
-					if (existing.StockBucket != nil) != (activity.StockBuckets > 0) {
-						return errors.New("confirmed order has an inconsistent inventory layout")
-					}
-					if err := restoreOrderStock(tx, existing); err != nil {
-						return err
-					}
-				}
-				now := time.Now().UTC().Truncate(time.Millisecond)
-				if err := tx.Table("seckill_orders").Where("id = ?", event.ID).
-					Updates(map[string]any{"status": statusCancelled, "cancelled_at": now}).Error; err != nil {
-					return err
-				}
-				if err := tx.Table("seckill_order_claims").Where("order_id = ?", event.ID).Delete(&orderClaim{}).Error; err != nil {
-					return err
-				}
-				cancelled.Status = statusCancelled
-				cancelled.CancelledAt = &now
-			case errors.Is(err, gorm.ErrRecordNotFound):
-				if reason == reasonPaymentTimeout {
-					return ErrOrderNotFound
-				}
-				now := time.Now().UTC().Truncate(time.Millisecond)
-				cancelled = event.order(statusCancelled)
-				cancelled.CancelledAt = &now
-				if err := tx.Table("seckill_orders").Create(&cancelled).Error; err != nil {
-					return err
-				}
-			default:
-				return err
-			}
-			return tx.Exec(`
-				INSERT INTO seckill_order_resolutions (order_id, reason, redis_synced)
-				VALUES (?, ?, FALSE)
-			`, event.ID, reason).Error
+			return cancelOrderTx(tx, activity, event, reason, nil, &cancelled)
 		}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 		if err == nil {
 			return cancelled, nil
@@ -131,6 +54,83 @@ func (s *Service) cancelOrderWithPayment(ctx context.Context, event orderEvent, 
 		}
 	}
 	return Order{}, errors.New("cancel order transaction retries exhausted")
+}
+
+func cancelOrderTx(tx *gorm.DB, activity Activity, event orderEvent, reason string, closed *paymentsaga.Event, cancelled *Order) error {
+	// Legacy confirmation locks the activity first; bucketed confirmation takes the order lock first.
+	if activity.StockBuckets == 0 {
+		var locked Activity
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Table("seckill_activities").Select("id").Take(&locked, "id = ?", event.VoucherID).Error; err != nil {
+			return err
+		}
+	}
+	var existing Order
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Table("seckill_orders").
+		Take(&existing, "id = ?", event.ID).Error
+	switch {
+	case err == nil:
+		if existing.UserID != event.UserID || existing.VoucherID != event.VoucherID {
+			return ErrOrderNotFound
+		}
+		*cancelled = existing
+		if reason == reasonPaymentTimeout {
+			canCancel, err := closeOrderPayment(tx, existing, closed)
+			if err != nil || !canCancel {
+				return err
+			}
+			cancelled.PaymentStatus = paymentClosed
+		}
+		if existing.Status == statusCancelled || (existing.Status == statusConfirmed && reason != reasonUserCancelled && reason != reasonPaymentTimeout) {
+			return nil
+		}
+		if existing.Status != statusPending && existing.Status != statusConfirmed {
+			return ErrOrderState
+		}
+		if existing.PaymentStatus == paymentPaid {
+			payment, err := loadTradePayment(tx, event.ID)
+			if err != nil {
+				return err
+			}
+			if err := requestRefund(tx, existing, payment); err != nil {
+				return err
+			}
+			cancelled.PaymentStatus = paymentRefunding
+		}
+		if existing.Status == statusConfirmed {
+			if (existing.StockBucket != nil) != (activity.StockBuckets > 0) {
+				return errors.New("confirmed order has an inconsistent inventory layout")
+			}
+			if err := restoreOrderStock(tx, existing); err != nil {
+				return err
+			}
+		}
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		if err := tx.Table("seckill_orders").Where("id = ?", event.ID).
+			Updates(map[string]any{"status": statusCancelled, "cancelled_at": now}).Error; err != nil {
+			return err
+		}
+		if err := tx.Table("seckill_order_claims").Where("order_id = ?", event.ID).Delete(&orderClaim{}).Error; err != nil {
+			return err
+		}
+		cancelled.Status = statusCancelled
+		cancelled.CancelledAt = &now
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		if reason == reasonPaymentTimeout {
+			return ErrOrderNotFound
+		}
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		*cancelled = event.order(statusCancelled)
+		cancelled.CancelledAt = &now
+		if err := tx.Table("seckill_orders").Create(cancelled).Error; err != nil {
+			return err
+		}
+	default:
+		return err
+	}
+	return tx.Exec(`
+		INSERT INTO seckill_order_resolutions (order_id, reason, redis_synced)
+		VALUES (?, ?, FALSE)
+	`, event.ID, reason).Error
 }
 
 func retryableTransaction(err error) bool {

@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"log/slog"
-	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/paymentsaga"
 	"gorm.io/gorm"
@@ -44,14 +42,18 @@ func applyCapture(tx *gorm.DB, payment *Payment, reference string) error {
 }
 
 func (s *Service) reconcileChannel(ctx context.Context, id string) error {
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var applicationErr error
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		payment, err := get(tx.Clauses(clause.Locking{Strength: "UPDATE"}), id)
 		if err != nil {
 			return err
 		}
-		var task struct{ CloseRequested bool }
-		err = tx.Table("payment_channel_checks").Select("close_requested").
-			Take(&task, "payment_id = ? AND next_check_at <= UTC_TIMESTAMP(3)", id).Error
+		var task struct {
+			CloseRequested bool
+			RetryTask      `gorm:"embedded"`
+		}
+		query := tx.Table("payment_channel_checks").Where("payment_id = ? AND next_check_at <= UTC_TIMESTAMP(3) AND manual_at IS NULL", id)
+		err = query.Session(&gorm.Session{}).Take(&task).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
 		}
@@ -61,23 +63,36 @@ func (s *Service) reconcileChannel(ctx context.Context, id string) error {
 		if payment.Status != pending {
 			return removeChannelCheck(tx, id)
 		}
-		channel := simulatedChannel{tx: tx}
-		result, err := channel.QueryPayment(id)
-		if err == nil && result.Status == captured {
-			return applyCapture(tx, &payment, result.CaptureReference)
+		if task.expired() {
+			return failTask(query, "next_check_at", task.RetryTask, errors.New("channel review age exceeded"))
 		}
-		if err == nil && task.CloseRequested {
-			err = channel.ClosePayment(id, result)
-			if err == nil {
-				return applyClose(tx, payment)
-			}
-		}
-		if err != nil && !errors.Is(err, errChannelUnknown) {
+		if err := tx.SavePoint("payment_channel_check").Error; err != nil {
 			return err
 		}
-		return tx.Table("payment_channel_checks").Where("payment_id = ?", id).
-			Update("next_check_at", gorm.Expr(nextChannelCheck)).Error
+		channel := simulatedChannel{tx: tx}
+		result, err := channel.QueryPayment(id)
+		switch {
+		case err != nil:
+			applicationErr = err
+		case result.Status == captured:
+			applicationErr = applyCapture(tx, &payment, result.CaptureReference)
+		case task.CloseRequested:
+			applicationErr = channel.ClosePayment(id, result)
+			if applicationErr == nil {
+				applicationErr = applyClose(tx, payment)
+			}
+		default:
+			return query.Updates(map[string]any{"next_check_at": gorm.Expr(nextChannelCheck), "attempts": 0, "last_error": nil}).Error
+		}
+		if applicationErr == nil {
+			return nil
+		}
+		if err := tx.RollbackTo("payment_channel_check").Error; err != nil {
+			return err
+		}
+		return failTask(query, "next_check_at", task.RetryTask, applicationErr)
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	return errors.Join(err, applicationErr)
 }
 
 func applyClose(tx *gorm.DB, payment Payment) error {
@@ -89,42 +104,4 @@ func applyClose(tx *gorm.DB, payment Payment) error {
 		return err
 	}
 	return removeChannelCheck(tx, payment.PaymentID)
-}
-
-func (s *Service) RunChannelReconciliation(ctx context.Context, logger *slog.Logger) {
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	const batchSize = 32
-	var after time.Time
-	var afterID string
-	for ctx.Err() == nil {
-		operation, cancel := context.WithTimeout(ctx, 5*time.Second)
-		var tasks []struct {
-			PaymentID   string
-			NextCheckAt time.Time
-		}
-		query := s.db.WithContext(operation).Table("payment_channel_checks").Where("next_check_at <= UTC_TIMESTAMP(3)")
-		if afterID != "" {
-			query = query.Where("(next_check_at > ? OR (next_check_at = ? AND payment_id > ?))", after, after, afterID)
-		}
-		if err := query.Order("next_check_at, payment_id").Limit(batchSize).Find(&tasks).Error; err != nil && ctx.Err() == nil {
-			logger.Warn("scan payment channel checks", "error", err)
-		}
-		for _, task := range tasks {
-			if err := s.reconcileChannel(operation, task.PaymentID); err != nil && ctx.Err() == nil {
-				logger.Warn("reconcile payment channel", "payment_id", task.PaymentID, "error", err)
-			}
-		}
-		cancel()
-		afterID = ""
-		if len(tasks) == batchSize {
-			last := tasks[len(tasks)-1]
-			after, afterID = last.NextCheckAt, last.PaymentID
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
 }

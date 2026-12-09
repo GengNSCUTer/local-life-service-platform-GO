@@ -111,52 +111,58 @@ func (s *Service) StartPayment(ctx context.Context, orderID string, buyer uint64
 	return payment, err
 }
 
-func (s *Service) ApplyPaymentResult(ctx context.Context, event paymentsaga.Event) error {
+func (s *Service) ApplyPaymentResult(tx *gorm.DB, event paymentsaga.Event) error {
 	if event.Kind == paymentsaga.Closed {
-		order, err := loadOrder(ctx, s.db, event.OrderID)
+		ctx := tx.Statement.Context
+		order, err := loadOrder(ctx, tx, event.OrderID)
 		if err != nil {
 			return err
 		}
-		_, err = s.cancelOrderWithPayment(ctx, order.event(), reasonPaymentTimeout, &event)
-		return err
-	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		order, err := lockPaymentOrder(tx, event.OrderID)
+		activity, err := findInventoryLayout(ctx, tx, order.VoucherID)
 		if err != nil {
 			return err
 		}
-		payment, err := loadTradePayment(tx, event.OrderID)
-		if err != nil {
-			return err
-		}
-		if payment.PaymentID != event.PaymentID || payment.Amount != event.Amount || payment.ProtocolVersion != event.PaymentVersion() {
+		if !activity.accepts(order.event()) {
 			return paymentsaga.ErrInvalid
 		}
-		switch event.Kind {
-		case paymentsaga.Capture:
-			switch order.PaymentStatus {
-			case paymentPaid, paymentRefunding, paymentRefunded:
-				return nil
-			case paymentPending:
-				switch order.Status {
-				case statusConfirmed:
-					return updatePaymentState(tx, order, paymentPaid, nil)
-				case statusCancelled:
-					return requestRefund(tx, order, payment)
-				}
-			}
-		case paymentsaga.Refunded:
-			if order.Status == statusCancelled {
-				switch order.PaymentStatus {
-				case paymentRefunded:
-					return nil
-				case paymentRefunding:
-					return updatePaymentState(tx, order, paymentRefunded, nil)
-				}
+		var cancelled Order
+		return cancelOrderTx(tx, activity, order.event(), reasonPaymentTimeout, &event, &cancelled)
+	}
+	order, err := lockPaymentOrder(tx, event.OrderID)
+	if err != nil {
+		return err
+	}
+	payment, err := loadTradePayment(tx, event.OrderID)
+	if err != nil {
+		return err
+	}
+	if payment.PaymentID != event.PaymentID || payment.Amount != event.Amount || payment.ProtocolVersion != event.PaymentVersion() {
+		return paymentsaga.ErrInvalid
+	}
+	switch event.Kind {
+	case paymentsaga.Capture:
+		switch order.PaymentStatus {
+		case paymentPaid, paymentRefunding, paymentRefunded:
+			return nil
+		case paymentPending:
+			switch order.Status {
+			case statusConfirmed:
+				return updatePaymentState(tx, order, paymentPaid, nil)
+			case statusCancelled:
+				return requestRefund(tx, order, payment)
 			}
 		}
-		return paymentsaga.ErrInvalid
-	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	case paymentsaga.Refunded:
+		if order.Status == statusCancelled {
+			switch order.PaymentStatus {
+			case paymentRefunded:
+				return nil
+			case paymentRefunding:
+				return updatePaymentState(tx, order, paymentRefunded, nil)
+			}
+		}
+	}
+	return paymentsaga.ErrInvalid
 }
 
 func lockPaymentOrder(tx *gorm.DB, orderID string) (Order, error) {

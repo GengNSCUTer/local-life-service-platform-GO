@@ -12,17 +12,19 @@ import (
 )
 
 const (
-	Request    = "payment_requested"
-	Capture    = "payment_captured"
-	Refund     = "refund_requested"
-	Refunded   = "payment_refunded"
-	Close      = "payment_close_requested"
-	Closed     = "payment_closed"
-	Commands   = "hmdp.trade.payment-command.v1"
-	Results    = "hmdp.payment.trade-result.v1"
-	CommandsV2 = "hmdp.trade.payment-command.v2"
-	ResultsV2  = "hmdp.payment.trade-result.v2"
-	Currency   = "CNY"
+	Request     = "payment_requested"
+	Capture     = "payment_captured"
+	Refund      = "refund_requested"
+	Refunded    = "payment_refunded"
+	Close       = "payment_close_requested"
+	Closed      = "payment_closed"
+	Commands    = "hmdp.trade.payment-command.v1"
+	Results     = "hmdp.payment.trade-result.v1"
+	CommandsV2  = "hmdp.trade.payment-command.v2"
+	ResultsV2   = "hmdp.payment.trade-result.v2"
+	Currency    = "CNY"
+	CommandsDLQ = "hmdp.trade.payment-command.dlq.v1"
+	ResultsDLQ  = "hmdp.payment.trade-result.dlq.v1"
 )
 
 var (
@@ -80,6 +82,9 @@ func (e Event) PaymentVersion() int {
 }
 
 func topicVersion(topic string) int {
+	if topic == CommandsDLQ || topic == ResultsDLQ {
+		return dlqVersion
+	}
 	if topic == CommandsV2 || topic == ResultsV2 {
 		return 2
 	}

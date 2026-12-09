@@ -213,7 +213,7 @@ func TestStage08PaymentSaga(t *testing.T) {
 	})
 	awaitStage08Offsets(t, ctx, broker, commandTopic, commandGroup)
 	stopPayment()
-	stopPayment, refundLog := paymentWorker("initial")
+	stopPayment, _ = paymentWorker("initial")
 	stopTrade = tradeWorker("resume")
 	for _, paymentID := range payments {
 		awaitStage08(t, ctx, "Payment receives command", func() bool {
@@ -243,16 +243,37 @@ func TestStage08PaymentSaga(t *testing.T) {
 		IF NEW.kind = 'refund' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'stage08 temporary refund failure'; END IF; END`)
 	cancelOrder(0)
 	orderState(0, "cancelled", "refunding")
-	awaitStage08(t, ctx, "Payment refund retry", func() bool {
-		log, _ := os.ReadFile(refundLog)
-		return strings.Contains(string(log), "stage08 temporary refund failure")
+	awaitStage08(t, ctx, "persisted refund retry", func() bool {
+		return number(paymentDB, `SELECT COUNT(*) FROM payment_deferred_refunds WHERE payment_id=? AND attempts >= 1
+		    AND next_attempt_at > UTC_TIMESTAMP(3) AND last_error LIKE '%stage08 temporary refund failure%'`, payments[0]) == 1
 	})
+	if os.Getenv("HMDP_PAYMENT_DELIVERY_TEST") == "1" {
+		execute(paymentDB, "UPDATE payment_deferred_refunds SET attempts=7,next_attempt_at=UTC_TIMESTAMP(3) WHERE payment_id=?", payments[0])
+		awaitStage08(t, ctx, "refund enters manual review on eighth failure", func() bool {
+			return number(paymentDB, "SELECT COUNT(*) FROM payment_deferred_refunds WHERE payment_id=? AND attempts=8 AND manual_at IS NOT NULL", payments[0]) == 1
+		})
+	}
 	if number(paymentDB, "SELECT COUNT(*) FROM payment_ledger WHERE kind='refund'") != 0 {
 		t.Fatal("failed refund committed")
 	}
 	stopPayment()
 	execute(paymentDB, "DROP TRIGGER stage08_fail_refund")
 	stopPayment, _ = paymentWorker("resume")
+	if os.Getenv("HMDP_PAYMENT_DELIVERY_TEST") == "1" {
+		if number(paymentDB, "SELECT COUNT(*) FROM payment_deferred_refunds WHERE payment_id=? AND manual_at IS NOT NULL", payments[0]) != 1 {
+			t.Fatal("refund did not retain manual state across restart")
+		}
+		replay := exec.CommandContext(ctx, filepath.Join(work, "payment-worker"), "replay-payment", "-task", "refund",
+			"-id", payments[0], "-operator", "test-operator", "-reason", "removed refund fault")
+		replay.Env = append(os.Environ(), "MYSQL_DATABASE="+os.Getenv("HMDP_STAGE08_PAYMENT_DB"),
+			"MYSQL_USER="+os.Getenv("HMDP_STAGE08_PAYMENT_USER"), "MYSQL_PASSWORD="+os.Getenv("HMDP_STAGE08_PAYMENT_PASSWORD"))
+		if output, err := replay.CombinedOutput(); err != nil {
+			t.Fatalf("replay refund: %v %s", err, output)
+		}
+		if number(paymentDB, "SELECT COUNT(*) FROM payment_retry_audit WHERE task='refund' AND task_id=? AND operator='test-operator'", payments[0]) != 1 {
+			t.Fatal("manual refund replay missing audit")
+		}
+	}
 	orderState(0, "cancelled", "refunded")
 
 	cancelOrder(1)

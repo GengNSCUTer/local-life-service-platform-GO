@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -22,10 +23,20 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := run(ctx, logger); err != nil {
+	if err := command(ctx, logger); err != nil && !errors.Is(err, flag.ErrHelp) {
 		logger.Error("Payment worker failed", "error", err)
 		os.Exit(1)
 	}
+}
+
+func command(ctx context.Context, logger *slog.Logger) error {
+	if len(os.Args) > 1 {
+		if os.Args[1] != "replay-payment" {
+			return errors.New("unknown Payment worker command")
+		}
+		return paymentsaga.RunReplayCommand(ctx, config.Load().MySQLConfig(), os.Args[2:], true)
+	}
+	return run(ctx, logger)
 }
 
 func run(ctx context.Context, logger *slog.Logger) (runErr error) {
@@ -36,6 +47,7 @@ func run(ctx context.Context, logger *slog.Logger) (runErr error) {
 	}
 	registry := observability.NewRegistry()
 	registry.Database(pool)
+	paymentsaga.RegisterMetrics(registry, db, true)
 	stop, err := registry.Start(ctx, "hmdp-payment-worker", cfg.ObservabilityAddr, cfg.TraceEndpoint, cfg.TraceSampleRatio, cfg.PprofEnabled)
 	if err != nil {
 		return errors.Join(err, pool.Close())
@@ -43,7 +55,7 @@ func run(ctx context.Context, logger *slog.Logger) (runErr error) {
 	defer func() { runErr = errors.Join(runErr, stop()) }()
 	defer func() { runErr = errors.Join(runErr, pool.Close()) }()
 	ready, stopHealth, err := deployment.StartWorkerHealth(ctx, cfg.WorkerHealthAddr, pool, cfg.KafkaBrokers,
-		paymentsaga.Commands, paymentsaga.Results, paymentsaga.CommandsV2, paymentsaga.ResultsV2)
+		paymentsaga.Commands, paymentsaga.Results, paymentsaga.CommandsV2, paymentsaga.ResultsV2, paymentsaga.CommandsDLQ)
 	if err != nil {
 		return err
 	}
@@ -58,8 +70,7 @@ func run(ctx context.Context, logger *slog.Logger) (runErr error) {
 	}
 	jobsCtx, stopJobs := context.WithCancel(ctx)
 	var jobs sync.WaitGroup
-	jobs.Go(func() { service.RunDeferredRefunds(jobsCtx, logger) })
-	jobs.Go(func() { service.RunChannelReconciliation(jobsCtx, logger) })
+	jobs.Go(func() { service.RunTasks(jobsCtx, logger) })
 	defer func() {
 		stopJobs()
 		jobs.Wait()

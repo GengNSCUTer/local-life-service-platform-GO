@@ -70,9 +70,11 @@ flowchart TD
 
 | Task | Description | Completed | Date |
 | --- | --- | --- | --- |
-| TASK-004 | 改造 `internal/paymentsaga/worker.go` 的 `publishBatch`。两域的 `payment_event_outbox` 增加 `lease_until`、`lease_token`、`attempts` 和 `next_attempt_at`。使用 `FOR UPDATE SKIP LOCKED` 短事务领取到期批次，每订单只发送最早未确认事件，保留 `order_id` 分区键。事务外等待 Kafka 确认，再按领取令牌条件标记。初始租约 `30s`，发送预算 `5s`，过期可接管，重复事件由消费者幂等去重。 | | |
-| TASK-005 | 改造 `internal/paymentsaga/worker.go` 的 `consume`。将有效消息先落入本域 Inbox，以事件 ID 去重，持久化成功后提交 Kafka 位点。格式永久错误写入 DLQ Outbox。业务冲突保存在 Inbox 并隔离到同订单级别，保留原顺序，其他订单可继续。相同事件 ID 内容冲突进入人工核查。重放入口校验允许的状态并记录操作者和处理原因。 | | |
-| TASK-006 | 将 `internal/payment/deferred_refunds.go` 的固定扫描改为持久化到期任务，并统一调度查单与关单。记录尝试次数、下一次调度时间及最近错误。默认从 `5s` 以 2 倍指数增长，单次上限 `15m`，加 0%–20% 抖动且仍受上限约束。8 次失败或 24 小时未解决即告警并进入人工核查，保留原渠道幂等键和订单、款项状态。通过 `deploy/prometheus/microservices.rules.yml` 告警，指标覆盖最大积压时间、重试、人工核查和 DLQ。 | | |
+| TASK-004 | 改造 `internal/paymentsaga/outbox.go` 的 `publishBatch`。两域的 `payment_event_outbox` 增加 `lease_until`、`lease_token`、`attempts` 和 `next_attempt_at`。使用 `FOR UPDATE SKIP LOCKED` 短事务领取到期批次，每订单只发送最早未确认事件，保留 `order_id` 分区键。事务外等待 Kafka 确认，再按领取令牌条件标记。初始租约 `30s`，发送预算 `5s`，过期可接管，重复事件由消费者幂等去重。 | ✅ | 2026-12-09 |
+| TASK-005 | 改造 `internal/paymentsaga/worker.go` 的 `consume`。将有效消息先落入本域 Inbox，以事件 ID 去重，持久化成功后提交 Kafka 位点。格式永久错误写入 DLQ Outbox。业务冲突保存在 Inbox 并隔离到同订单级别，保留原顺序，其他订单可继续。相同事件 ID 内容冲突进入人工核查。重放入口校验允许的状态并记录操作者和处理原因。 | ✅ | 2026-12-09 |
+| TASK-006 | 将 `internal/payment/deferred_refunds.go` 的固定扫描改为持久化到期任务，并统一调度查单与关单。记录尝试次数、下一次调度时间及最近错误。默认从 `5s` 以 2 倍指数增长，单次上限 `15m`，加 0%–20% 抖动且仍受上限约束。8 次失败或 24 小时未解决即告警并进入人工核查，保留原渠道幂等键和订单、款项状态。通过 `deploy/prometheus/microservices.rules.yml` 告警，指标覆盖最大积压时间、重试、人工核查和 DLQ。 | ✅ | 2026-12-09 |
+
+部署、重放和验收命令见 [支付消息投递与异常恢复](phase-08-simulated-payment.md#支付消息投递与异常恢复)。
 
 ### Implementation Phase 3
 
