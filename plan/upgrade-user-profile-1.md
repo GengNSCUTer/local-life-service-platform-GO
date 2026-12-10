@@ -4,13 +4,13 @@ version: '1.0'
 date_created: '2026-12-10'
 last_updated: '2026-12-10'
 owner: 'hmdp-go'
-status: 'In progress'
+status: 'Implemented, performance target unmet'
 tags: [upgrade, user, social, kafka, data-consistency]
 ---
 
 # Introduction
 
-![Status: In progress](https://img.shields.io/badge/status-In%20progress-yellow)
+四阶段实现已提交。功能联调通过，两轮混压的社交总失败率超过 0.1% 预算。 [混压与对账结果](phase-07-domain-data.md#2026-年-12-月-10-日公开资料混压)
 
 这份计划延续微服务改造阶段 07，覆盖 User 资料事件投递、Social 异常隔离、后台对账和公开资料修改及删除。正常资料从 User 经 Kafka 更新 Social 投影，后台对账修复遗漏或漂移。Feed、详情、评论等继续批量读取 Social 本地资料。
 
