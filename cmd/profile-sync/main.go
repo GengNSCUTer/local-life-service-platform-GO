@@ -65,6 +65,7 @@ func run(ctx context.Context, args []string) (runErr error) {
 	case "review":
 		flags := flag.NewFlagSet("review", flag.ContinueOnError)
 		id := flags.Uint64("id", 0, "failure ID")
+		userID := flags.Uint64("user-id", 0, "user ID with reconciliation drift")
 		operator := flags.String("operator", "", "review operator")
 		reason := flags.String("reason", "", "review reason")
 		repair := flags.Bool("repair", false, "read one authoritative profile from stdin")
@@ -72,8 +73,21 @@ func run(ctx context.Context, args []string) (runErr error) {
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
-		if *id == 0 || flags.NArg() != 0 {
-			return errors.New("review requires a failure ID")
+		if (*id == 0) == (*userID == 0) || flags.NArg() != 0 {
+			return errors.New("review requires exactly one of --id or --user-id")
+		}
+		if *userID > 0 {
+			if !*repair || *verify {
+				return errors.New("review by user ID requires --repair and an authoritative profile on stdin")
+			}
+			var authority profileevent.Profile
+			if err := json.NewDecoder(os.Stdin).Decode(&authority); err != nil {
+				return err
+			}
+			if authority.ID != *userID {
+				return errors.New("authority does not match the affected user")
+			}
+			return social.ReviewProfileDrift(ctx, db, authority, strings.TrimSpace(*operator), strings.TrimSpace(*reason))
 		}
 		failure, err := social.GetProfileFailure(ctx, db, *id)
 		if err != nil {

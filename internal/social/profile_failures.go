@@ -93,9 +93,16 @@ func GetProfileFailure(ctx context.Context, db *gorm.DB, id uint64) (ProfileFail
 	return failure, err
 }
 
-func ReviewProfileFailure(ctx context.Context, db *gorm.DB, id uint64, operator, reason string, authority *profileevent.Profile) error {
+func validateProfileReview(operator, reason string) error {
 	if operator == "" || reason == "" || len(operator) > 96 || len(reason) > 512 {
 		return errors.New("operator and reason are required")
+	}
+	return nil
+}
+
+func ReviewProfileFailure(ctx context.Context, db *gorm.DB, id uint64, operator, reason string, authority *profileevent.Profile) error {
+	if err := validateProfileReview(operator, reason); err != nil {
+		return err
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var failure ProfileFailure
@@ -137,4 +144,28 @@ func repairReviewedProfile(ctx context.Context, tx *gorm.DB, authority profileev
 		return current.ProfileVersion, applyProfile(ctx, tx, authority).Error
 	}
 	return current.ProfileVersion, tx.Exec("UPDATE social_user_profiles SET nick_name=?,icon=?,profile_deleted=? WHERE id=? AND profile_version=?", authority.NickName, authority.Icon, authority.Deleted, authority.ID, authority.Version).Error
+}
+
+// ReviewProfileDrift repairs a same-version conflict found by reconciliation.
+func ReviewProfileDrift(ctx context.Context, db *gorm.DB, authority profileevent.Profile, operator, reason string) error {
+	if err := validateProfileReview(operator, reason); err != nil {
+		return err
+	}
+	if err := authority.Validate(); err != nil {
+		return err
+	}
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var current storedProfile
+		if err := tx.Table(projectionTable).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&current, "id=?", authority.ID).Error; err != nil {
+			return err
+		}
+		if current.ProfileVersion != authority.Version || current.matches(authority) {
+			return errors.New("projection no longer has the reported same-version conflict")
+		}
+		if _, err := repairReviewedProfile(ctx, tx, authority); err != nil {
+			return err
+		}
+		return tx.Exec(`INSERT INTO social_profile_reviews(user_id,prior_version,operator,reason,outcome)
+			VALUES (?,?,?,?,?)`, authority.ID, current.ProfileVersion, operator, reason, "drift_repaired").Error
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 }

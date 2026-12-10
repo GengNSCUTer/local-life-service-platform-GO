@@ -136,7 +136,7 @@ profile-sync review --id 42 --operator oncall --reason '已核对原始事件'
 
 ## 公开资料后台对账
 
-应用 Social `028_profile_reconciliation.sql` 后启动新版 Social Worker。通过独立配置分别连接 User 和 Social。`scripts/reconcile-user-profiles.sh` 接收 `profile-sync` 二进制、User 环境文件和 Social 环境文件三个路径。将 `PROFILE_SYNC_STATE_DIR` 指向定时任务的私有目录，同一部署由一个调度实例每天北京时间 03:00 执行，失败后在 15 分钟重试一次。快照 SHA-256 校验通过后才开始修复，缺失和落后版本可自动修复。查证同版本冲突时使用带审计的 `review`。监控中查看最老待发时间、投影应用延迟、DLQ 积压、最近成功对账时间和前台缺失回源量。
+应用 Social `028_profile_reconciliation.sql` 后启动新版 Social Worker。通过独立配置分别连接 User 和 Social。`scripts/reconcile-user-profiles.sh` 接收 `profile-sync` 二进制、User 环境文件和 Social 环境文件三个路径。将 `PROFILE_SYNC_STATE_DIR` 指向定时任务的私有目录，同一部署由一个调度实例每天北京时间 03:00 执行，失败后在 15 分钟重试一次。快照 SHA-256 校验通过后才开始修复，缺失和落后版本可自动修复。只读或修复对账报告通过 `conflictSamples` 提供最多 100 个同版本差异的用户 ID。用 User 数据库配置执行 `profile-sync export --user-id 850`，再用 Social 数据库配置执行 `profile-sync review --user-id 850 --repair --operator oncall --reason '已核对对账差异'`，从标准输入读取导出记录。修复前会锁定投影并复核版本和字段，审计与修复同时提交。监控中查看最老待发时间、投影应用延迟、DLQ 积压、最近成功对账时间和前台缺失回源量。
 
 ## 公开资料修改与删除
 

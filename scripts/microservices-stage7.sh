@@ -158,6 +158,10 @@ SQL
             --sha256 "${digest%% *}" --snapshot-at "$(date -u +%FT%TZ)" --repair > "$work/reconcile-$number.json"
         python3 -c 'import json,sys; assert json.load(sys.stdin)["repaired"] == int(sys.argv[1])' "$number" < "$work/reconcile-$number.json"
     done
+    env MYSQL_DATABASE=hmdp_user MYSQL_USER=hmdp_user MYSQL_PASSWORD="$port_password" "$work/profile-sync" export --user-id 850 > "$work/profile-drift.ndjson"
+    env "${worker_env[@]}" "$work/profile-sync" review --user-id 850 --repair --operator fixture --reason 'review reconciliation drift' < "$work/profile-drift.ndjson"
+    env "${worker_env[@]}" "$work/profile-sync" check < "$work/profile-drift.ndjson"
+    [[ $("${mysql[@]}" -NBe 'SELECT COUNT(*) FROM hmdp_social.social_profile_reviews WHERE failure_id IS NULL AND user_id=850 AND prior_version=1') == 1 ]]
     MYSQL_DATABASE=hmdp_user MYSQL_USER=hmdp_user MYSQL_PASSWORD=$port_password HMDP_PROFILE_STAGE07_USER_RPC="127.0.0.1:$((port+6))" \
         go test -count=1 -v ./internal/user -run '^TestStage07ProfileLifecycle$'
     for retry in $(seq 1 120); do

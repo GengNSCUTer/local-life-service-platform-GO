@@ -11,13 +11,14 @@ import (
 )
 
 type ProfileReconciliation struct {
-	Checked    int `json:"checked"`
-	Missing    int `json:"missing"`
-	Behind     int `json:"behind"`
-	Conflict   int `json:"conflict"`
-	Ahead      int `json:"ahead"`
-	SocialOnly int `json:"socialOnly"`
-	Repaired   int `json:"repaired"`
+	Checked         int      `json:"checked"`
+	Missing         int      `json:"missing"`
+	Behind          int      `json:"behind"`
+	Conflict        int      `json:"conflict"`
+	Ahead           int      `json:"ahead"`
+	SocialOnly      int      `json:"socialOnly"`
+	Repaired        int      `json:"repaired"`
+	ConflictSamples []uint64 `json:"conflictSamples,omitempty"`
 }
 
 func ReconcileProfiles(ctx context.Context, db *gorm.DB, input io.Reader, repair bool) (ProfileReconciliation, error) {
@@ -59,6 +60,9 @@ func ReconcileProfiles(ctx context.Context, db *gorm.DB, input io.Reader, repair
 				result.Ahead++
 			case !local.matches(authority):
 				result.Conflict++
+				if len(result.ConflictSamples) < 100 {
+					result.ConflictSamples = append(result.ConflictSamples, authority.ID)
+				}
 			}
 		}
 		result.SocialOnly += int(unmatched)
