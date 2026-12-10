@@ -209,3 +209,5 @@ func LoadClient() (*Client, error) {
 	}
 	return &Client{appID: v.appID, merchant: v.merchant, serial: serial, notifyURL: notify, base: apiURL, key: rsaKey, verify: v, http: &http.Client{Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
+
+func (c *Client) MerchantID() string { return c.merchant }

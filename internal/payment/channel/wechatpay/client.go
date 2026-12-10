@@ -37,12 +37,13 @@ type amount struct {
 }
 
 type paymentData struct {
-	AppID     string `json:"appid"`
-	Merchant  string `json:"mchid"`
-	OrderID   string `json:"out_trade_no"`
-	Reference string `json:"transaction_id"`
-	Status    string `json:"trade_state"`
-	Amount    amount `json:"amount"`
+	AppID     string    `json:"appid"`
+	Merchant  string    `json:"mchid"`
+	OrderID   string    `json:"out_trade_no"`
+	Reference string    `json:"transaction_id"`
+	SuccessAt time.Time `json:"success_time"`
+	Status    string    `json:"trade_state"`
+	Amount    amount    `json:"amount"`
 }
 
 func (p paymentData) result(appID, merchant string) (channel.PaymentResult, error) {
@@ -54,18 +55,19 @@ func (p paymentData) result(appID, merchant string) (channel.PaymentResult, erro
 	if status == "" {
 		return channel.PaymentResult{}, channel.ErrUnknown
 	}
-	return channel.PaymentResult{OrderID: p.OrderID, Amount: p.Amount.Total, Currency: p.Amount.Currency, Status: status, Reference: p.Reference}, nil
+	return channel.PaymentResult{OrderID: p.OrderID, Amount: p.Amount.Total, Currency: p.Amount.Currency, Status: status, Reference: p.Reference, OccurredAt: p.SuccessAt}, nil
 }
 
 type refundData struct {
-	Merchant             string `json:"mchid"`
-	OrderID              string `json:"out_trade_no"`
-	RefundID             string `json:"out_refund_no"`
-	TransactionReference string `json:"transaction_id"`
-	Reference            string `json:"refund_id"`
-	Status               string `json:"status"`
-	NotifyStatus         string `json:"refund_status"`
-	Amount               amount `json:"amount"`
+	Merchant             string    `json:"mchid"`
+	OrderID              string    `json:"out_trade_no"`
+	RefundID             string    `json:"out_refund_no"`
+	TransactionReference string    `json:"transaction_id"`
+	Reference            string    `json:"refund_id"`
+	SuccessAt            time.Time `json:"success_time"`
+	Status               string    `json:"status"`
+	NotifyStatus         string    `json:"refund_status"`
+	Amount               amount    `json:"amount"`
 }
 
 func (r refundData) result(currency string) (channel.RefundResult, error) {
@@ -80,7 +82,7 @@ func (r refundData) result(currency string) (channel.RefundResult, error) {
 	if r.Amount.Currency != "" {
 		currency = r.Amount.Currency
 	}
-	return channel.RefundResult{RefundID: r.RefundID, Total: r.Amount.Total, TransactionReference: r.TransactionReference, PaymentResult: channel.PaymentResult{OrderID: r.OrderID, Amount: r.Amount.Refund, Currency: currency, Status: status, Reference: r.Reference}}, nil
+	return channel.RefundResult{RefundID: r.RefundID, Total: r.Amount.Total, TransactionReference: r.TransactionReference, PaymentResult: channel.PaymentResult{OrderID: r.OrderID, Amount: r.Amount.Refund, Currency: currency, Status: status, Reference: r.Reference, OccurredAt: r.SuccessAt}}, nil
 }
 
 func (c *Client) CreatePayment(ctx context.Context, order channel.Order) (string, error) {
@@ -141,13 +143,13 @@ func (c *Client) QueryRefund(ctx context.Context, id string) (channel.RefundResu
 	return out.result("CNY")
 }
 
-func (c *Client) request(ctx context.Context, method, path string, input, output any) error {
+func (c *Client) send(ctx context.Context, method, path string, input any) (*http.Response, error) {
 	var body []byte
 	if input != nil {
 		var err error
 		body, err = json.Marshal(input)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
@@ -155,11 +157,11 @@ func (c *Client) request(ctx context.Context, method, path string, input, output
 	signed := sha256.Sum256(fmt.Appendf(nil, "%s\n%s\n%s\n%s\n%s\n", method, path, timestamp, nonce, body))
 	signature, err := rsa.SignPKCS1v15(rand.Reader, c.key, crypto.SHA256, signed[:])
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
@@ -167,7 +169,15 @@ func (c *Client) request(ctx context.Context, method, path string, input, output
 	req.Header.Set("Authorization", fmt.Sprintf(`WECHATPAY2-SHA256-RSA2048 mchid="%s",nonce_str="%s",timestamp="%s",serial_no="%s",signature="%s"`, c.merchant, nonce, timestamp, c.serial, base64.StdEncoding.EncodeToString(signature)))
 	res, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: transport error", channel.ErrUnknown)
+		return nil, fmt.Errorf("%w: transport error", channel.ErrUnknown)
+	}
+	return res, nil
+}
+
+func (c *Client) request(ctx context.Context, method, path string, input, output any) error {
+	res, err := c.send(ctx, method, path, input)
+	if err != nil {
+		return err
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxResponse+1))

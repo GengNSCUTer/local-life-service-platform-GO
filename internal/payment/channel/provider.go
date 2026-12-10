@@ -36,11 +36,12 @@ type Refund struct {
 }
 
 type PaymentResult struct {
-	OrderID   string
-	Amount    uint64
-	Currency  string
-	Status    string
-	Reference string
+	OrderID    string
+	Amount     uint64
+	Currency   string
+	Status     string
+	Reference  string
+	OccurredAt time.Time `json:",omitzero"`
 }
 
 type RefundResult struct {

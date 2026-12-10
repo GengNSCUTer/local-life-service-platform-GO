@@ -74,6 +74,9 @@ func TestProviderPaymentAndRefundRecovery(t *testing.T) {
 	provider := &providerFixture{}
 	s := New(db)
 	s.UseProvider("wechatpay", provider)
+	if err := s.ConfigureAccountingMerchant(ctx, "1234567890"); err != nil {
+		t.Fatal(err)
+	}
 	execute := func(result *gorm.DB) {
 		t.Helper()
 		if result.Error != nil {

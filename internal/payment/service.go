@@ -4,10 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/payment/channel"
 	"regexp"
 	"time"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/payment/channel"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/paymentsaga"
 	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
@@ -56,7 +56,8 @@ func (s *Service) CheckSchema(ctx context.Context) error {
 	for _, query := range []string{
 		"SELECT payment_id, attempt_no, checkout_url FROM payment_attempts LIMIT 0",
 		"SELECT event_id FROM payment_callbacks LIMIT 0",
-		"SELECT reference_id FROM payment_ledger LIMIT 0",
+		"SELECT reference_id, channel_occurred_at FROM payment_ledger LIMIT 0",
+		"SELECT id FROM payment_journals LIMIT 0",
 		"SELECT refund_id, idempotency_key, channel_reference FROM refunds LIMIT 0",
 		"SELECT callback_id FROM payment_callback_inbox LIMIT 0",
 		"SELECT refund_id FROM payment_channel_refunds LIMIT 0",
@@ -213,9 +214,14 @@ func setPaymentStatus(tx *gorm.DB, id, status string) error {
 	return tx.Table("payment_attempts").Where("payment_id = ?", id).Update("status", status).Error
 }
 
-func recordMovement(tx *gorm.DB, id, kind, reference string, amount uint64) error {
-	return tx.Exec(`INSERT INTO payment_ledger (payment_id, kind, reference_id, amount) VALUES (?, ?, ?, ?)`,
-		id, kind, reference, amount).Error
+func recordMovement(tx *gorm.DB, id, kind, reference string, amount uint64, occurred ...time.Time) error {
+	var moment *time.Time
+	if len(occurred) == 1 && !occurred[0].IsZero() {
+		utc := occurred[0].UTC()
+		moment = &utc
+	}
+	return tx.Exec(`INSERT INTO payment_ledger (payment_id, kind, reference_id, amount, channel_occurred_at) VALUES (?, ?, ?, ?, ?)`,
+		id, kind, reference, amount, moment).Error
 }
 
 // Fail records an explicit simulated channel failure. An observed capture takes priority.

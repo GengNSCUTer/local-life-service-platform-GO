@@ -200,7 +200,7 @@ func applyProviderRefund(tx *gorm.DB, payment Payment, result channel.RefundResu
 		return channel.ErrInvalid
 	}
 	if next == refundSucceeded && refund.Amount > 0 {
-		if err := recordMovement(tx, payment.PaymentID, "refund", refund.RefundID, refund.Amount); err != nil {
+		if err := recordMovement(tx, payment.PaymentID, "refund", refund.RefundID, refund.Amount, result.OccurredAt); err != nil {
 			return err
 		}
 	}

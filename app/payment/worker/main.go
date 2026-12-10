@@ -32,10 +32,14 @@ func main() {
 
 func command(ctx context.Context, logger *slog.Logger) error {
 	if len(os.Args) > 1 {
-		if os.Args[1] != "replay-payment" {
+		switch os.Args[1] {
+		case "replay-payment":
+			return paymentsaga.RunReplayCommand(ctx, config.Load().MySQLConfig(), os.Args[2:], true)
+		case "accounting":
+			return accounting(ctx, os.Args[2:])
+		default:
 			return errors.New("unknown Payment worker command")
 		}
-		return paymentsaga.RunReplayCommand(ctx, config.Load().MySQLConfig(), os.Args[2:], true)
 	}
 	return run(ctx, logger)
 }
@@ -65,6 +69,12 @@ func run(ctx context.Context, logger *slog.Logger) (runErr error) {
 	service := payment.New(db)
 	if os.Getenv("WECHATPAY_ENABLED") == "true" {
 		provider, err := wechatpay.LoadClient()
+		if err != nil {
+			return err
+		}
+		merchantCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		err = service.ConfigureAccountingMerchant(merchantCtx, provider.MerchantID())
+		cancel()
 		if err != nil {
 			return err
 		}

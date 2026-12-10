@@ -147,3 +147,52 @@ MYSQL_BIN_DIR=/path/to/mysql/bin REDIS_BIN_DIR=/path/to/redis/bin KAFKA_BIN_DIR=
 ```
 
 本地 TLS 协议夹具验证了 API 签名、证书与公钥并行验签、过期时间戳、改动报文与回调响应。独立 MySQL 夹具验证了金额和币种校验、重放、漏回调后查单入账、关单超时后重查、退款超时后的额度保留与退款确认。原 `v1`、`v2` 支付链路均通过回归。TEST-006 的真实测试商户端到端验收待商户与 HTTPS 回调环境就绪。Helm 默认关闭微信支付入口。
+
+## 支付账务和渠道对账
+
+阶段 5 增加 Payment 账务凭证与分录。旧版 `payment_ledger` 保留为支付状态机的资金流水。MySQL 在收款或退款流水写入的同一事务内记录借贷分录，因此旧版 Payment 进程也能在新库继续入账。历史流水由 `accounting backfill` 汇总核对后导入，按模拟和微信渠道分别查询。凭证按渠道、商户、币种、资金动作和动作 ID 幂等。修正使用可审计的反向分录，保留原凭证。
+
+| 资金动作 | 借方 | 贷方 |
+| --- | --- | --- |
+| 收款确认 | 渠道应收 | 客户资金 |
+| 退款确认 | 客户资金 | 渠道应收 |
+| 渠道资金入账 | 微信账户 | 渠道应收 |
+| 渠道资金退款 | 渠道应收 | 微信账户 |
+| 手续费扣款 | 渠道手续费 | 微信账户 |
+| 手续费退回 | 微信账户 | 渠道手续费 |
+| 提现结算 | 银行清算 | 微信账户 |
+
+账单按北京时间自然日处理。默认对账账户为 `BASIC`，也可指定 `OPERATION` 或 `FEES`。下载请求使用商户签名，校验申请响应中的账单摘要后才解析文件，数据库记录文件 SHA-256、下载时间和规范化明细。交易账单按收款或退款的渠道单号、商户单号、金额、币种和状态比对。退款账单只反映出账时状态，主动查单用于确认后续结果。同账期使用固定的差异键，账单文件内容变化时会停下并保留原证据。无法分类的资金行、对不上的收支和期初期末余额差异进入人工核查。银行清算科目还需与实际到账凭证核对。
+
+### 对账和审计命令
+
+在具有 Payment 运维权限的环境运行 Payment Worker 二进制。`reconcile` 和 `recheck` 复用该商户的微信签名及验证凭据。`backfill`、`assign`、`close`、`reverse` 按运维流程执行。差异重查会通过已认证的渠道响应推进资金状态，重新运行当日对账可更新差异状态。
+
+```bash
+hmdp accounting init-merchant -merchant "$WECHATPAY_MERCHANT_ID"
+hmdp accounting backfill
+hmdp accounting reconcile -date 2026-12-09 -account BASIC
+hmdp accounting differences -date 2026-12-09 -account BASIC
+hmdp accounting assign -key '<difference-key>' -owner finance -operator oncall -reason '核对渠道记录'
+hmdp accounting recheck -key '<difference-key>' -operator finance -reason '重查渠道结果'
+hmdp accounting close -key '<difference-key>' -operator finance -reason '已核对并记录处理凭证'
+hmdp accounting reverse -journal '<journal-id>' -operator finance -reason '冲正原因和审批凭证'
+```
+
+### 部署、回退与真实资金前验收
+
+1. 备份两域数据库，记录 Kafka 消费位点、待发 Outbox、在途查单和在途退款。在 Payment 库使用迁移账号执行 `009_accounting.sql`、`010_reconciliation.sql`。已经运行过微信交易的库，先绑定原商户号再导入旧流水。生产库在完整导入后检查每张凭证都有借贷双方且金额相等。开启真实渠道前，由财务确认期初余额、科目归属、手续费和清结算口径，以及日终账户余额、银行到账和账单权限。
+2. 先部署并验证新版本，原支付、消息和回调入口继续使用已有位点与任务。在关单、退款、对账差异演练中复核到期支付的库存、回调缺失后的查单、退款额度和审计记录。微信实际商户的测试交易、账单下载和银行到账验收需在商户权限与 HTTPS 回调环境就绪后执行。
+3. 回退时暂停新交易和对账任务，保留两域数据库、账务触发器以及 Kafka 位点。阶段 4 的 Payment 进程可继续处置在途支付和退款。回切阶段 5 后执行存量核对与导入，并重跑受影响账期。阶段 4 新产生的资金流水以本地入账时间记账，涉及跨日时需根据渠道记录复核。
+
+### 本地验收命令
+
+```bash
+MYSQL_BIN_DIR=/path/to/mysql/bin REDIS_BIN_DIR=/path/to/redis/bin KAFKA_BIN_DIR=/path/to/kafka/bin \
+  HMDP_PAYMENT_ACCOUNTING_TEST=1 HMDP_PAYMENT_PROVIDER_TEST=1 HMDP_PAYMENT_ATTEMPTS_TEST=1 \
+  HMDP_PAYMENT_EXPIRY_TEST=1 HMDP_PAYMENT_DELIVERY_TEST=1 scripts/stage7-local.sh payment
+```
+
+2026 年 12 月 10 日，本地 TEST-007 用同一账期的 5 条交易记录和 4 条资金记录连续跑两次。账务共生成 12 张原始凭证和 24 条借贷分录，识别 4 项已知差异，对账期初 1,000 分、期末 2,985 分。另验证分派、关闭、重查补记、冲正审计，以及账单内容变更时拒绝覆盖原文件。
+
+TEST-008 通过存量升级和混版本回退演练。先在阶段 4 的数据库结构中准备已收款、已退款、待付款和在途退款记录，再执行阶段 5 迁移及两次历史导入。回退演练使用 `fd052a8` 构建 Payment RPC 和 Worker，设置 `HMDP_PAYMENT_ROLLBACK_BIN_DIR` 为两者所在目录，再以 `HMDP_PAYMENT_DELIVERY_TEST=1` 运行 `scripts/stage7-local.sh payment`。阶段 4 Worker 接管已持久化的退款任务后，所有流水仍有对应凭证，MySQL 与 Redis 各剩 3 件，待库存补偿为 0。阶段 5 的原 `v1`、`v2` 支付、消息隔离和资金链路回归通过。

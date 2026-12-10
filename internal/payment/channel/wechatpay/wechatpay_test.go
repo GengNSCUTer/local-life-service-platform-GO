@@ -6,6 +6,7 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -21,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -126,6 +128,9 @@ func TestWechatPaySignaturesAndNativeAPI(t *testing.T) {
 		t.Fatal("retired certificate was accepted")
 	}
 
+	const bill = "header\nfixture data\n"
+	billDigest := sha1.Sum([]byte(bill))
+	var badDigest atomic.Bool
 	field := regexp.MustCompile(`([a-z_]+)="([^"]+)"`)
 	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, err := io.ReadAll(r.Body)
@@ -148,6 +153,15 @@ func TestWechatPaySignaturesAndNativeAPI(t *testing.T) {
 		var reply string
 		code := http.StatusOK
 		switch r.Method + " " + r.URL.Path {
+		case "GET /v3/bill/tradebill", "GET /v3/bill/fundflowbill":
+			digest := billDigest
+			if badDigest.Load() {
+				digest[0] ^= 1
+			}
+			reply = fmt.Sprintf(`{"hash_type":"SHA1","hash_value":"%x","download_url":"https://%s/v3/billdownload/file?token=test"}`, digest, r.Host)
+		case "GET /v3/billdownload/file":
+			_, _ = io.WriteString(w, bill)
+			return
 		case "POST /v3/pay/transactions/native":
 			reply = `{"code_url":"weixin://wxpay/bizpayurl?pr=TEST"}`
 		case "GET /v3/pay/transactions/out-trade-no/TEST":
@@ -188,6 +202,14 @@ func TestWechatPaySignaturesAndNativeAPI(t *testing.T) {
 	}
 	if result, err := client.QueryRefund(t.Context(), "REF"); err != nil || result.Amount != 300 {
 		t.Fatalf("query refund: %+v %v", result, err)
+	}
+	files, err := client.DownloadBills(t.Context(), "2026-12-09", "BASIC")
+	if err != nil || string(files.Trade) != bill || string(files.Fund) != bill || files.Merchant != "12345" || files.DownloadedAt.IsZero() {
+		t.Fatalf("bill download: %+v %v", files, err)
+	}
+	badDigest.Store(true)
+	if _, err := client.DownloadBills(t.Context(), "2026-12-09", "BASIC"); err == nil || !strings.Contains(err.Error(), "digest mismatch") {
+		t.Fatalf("invalid bill checksum: %v", err)
 	}
 	if _, err := client.QueryRefund(t.Context(), "MISSING"); !errors.Is(err, channel.ErrNotFound) {
 		t.Fatalf("signed not found: %v", err)

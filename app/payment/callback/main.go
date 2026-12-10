@@ -40,6 +40,9 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	service := payment.New(db)
 	startup, cancel := context.WithTimeout(ctx, 3*time.Second)
 	err = service.CheckSchema(startup)
+	if err == nil {
+		err = service.ConfigureAccountingMerchant(startup, os.Getenv("WECHATPAY_MERCHANT_ID"))
+	}
 	cancel()
 	if err != nil {
 		return err

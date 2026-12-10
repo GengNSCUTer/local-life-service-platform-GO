@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/payment/channel"
 	"gorm.io/gorm"
@@ -22,7 +23,15 @@ func (s *Service) ReceiveNotification(ctx context.Context, name string, notice c
 	if notice.Refund != nil {
 		result = notice.Refund.PaymentResult
 	}
-	canonical, err := json.Marshal(notice)
+	// The stable callback fingerprint excludes the timestamp added to local accounting.
+	fingerprint := notice
+	fingerprint.Payment.OccurredAt = time.Time{}
+	if fingerprint.Refund != nil {
+		refund := *fingerprint.Refund
+		refund.OccurredAt = time.Time{}
+		fingerprint.Refund = &refund
+	}
+	canonical, err := json.Marshal(fingerprint)
 	if err != nil {
 		return err
 	}
@@ -74,7 +83,7 @@ func applyProviderPayment(tx *gorm.DB, payment Payment, result channel.PaymentRe
 			}
 			return err
 		}
-		return applyCapture(tx, &payment, result.Reference)
+		return applyCapture(tx, &payment, result.Reference, result.OccurredAt)
 	case channel.Closed:
 		if payment.Status == pending {
 			return applyClose(tx, payment)

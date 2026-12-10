@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/paymentsaga"
 	"gorm.io/gorm"
@@ -26,8 +27,8 @@ func removeChannelCheck(tx *gorm.DB, id string) error {
 	return tx.Exec("DELETE FROM payment_channel_checks WHERE payment_id = ?", id).Error
 }
 
-func applyCapture(tx *gorm.DB, payment *Payment, reference string) error {
-	if err := recordMovement(tx, payment.PaymentID, "capture", reference, payment.Amount); err != nil {
+func applyCapture(tx *gorm.DB, payment *Payment, reference string, occurred ...time.Time) error {
+	if err := recordMovement(tx, payment.PaymentID, "capture", reference, payment.Amount, occurred...); err != nil {
 		return err
 	}
 	if err := setPaymentStatus(tx, payment.PaymentID, captured); err != nil {

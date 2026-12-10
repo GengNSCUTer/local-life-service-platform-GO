@@ -122,7 +122,11 @@ func TestStage08PaymentSaga(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.CommandContext(ctx, filepath.Join(work, binary))
+		binaryDir := work
+		if rollback := os.Getenv("HMDP_PAYMENT_ROLLBACK_BIN_DIR"); rollback != "" && binary == "payment-worker" && attempt == "resume" {
+			binaryDir = rollback
+		}
+		cmd := exec.CommandContext(ctx, filepath.Join(binaryDir, binary))
 		cmd.Env = append(os.Environ(), environment...)
 		cmd.Stdout, cmd.Stderr = log, log
 		if err := cmd.Start(); err != nil {
