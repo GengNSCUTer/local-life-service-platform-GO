@@ -86,7 +86,7 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger, name
 	if socialEnabled {
 		expected++
 		if cfg.SocialProfileConsumer {
-			expected++
+			expected += 2
 		}
 	}
 	var ready atomic.Int32
@@ -164,7 +164,8 @@ func startBackground(ctx context.Context, cfg config.Config, deps *clients, serv
 		count++
 		go func() { done <- community.RunWorkers(ctx, cfg.KafkaBrokers, deps.kafka, deps.kafkaTransport, ready) }()
 		if cfg.SocialProfileConsumer {
-			count++
+			count += 2
+			go func() { done <- social.RunProfileDLQ(ctx, deps.mysql, cfg.KafkaBrokers, ready) }()
 			go func() {
 				done <- social.RunProfileConsumer(ctx, deps.mysql, cfg.KafkaBrokers, cfg.SocialProfileGroup, ready)
 			}()

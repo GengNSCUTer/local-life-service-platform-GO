@@ -122,3 +122,14 @@ MYSQL_BIN_DIR=/path/to/mysql/bin REDIS_BIN_DIR=/path/to/redis/bin KAFKA_BIN_DIR=
 执行 User `026_profile_outbox_leases.sql` 后停止旧 User Worker，再启动新版。Kafka 发送期间并发领取其他用户的事件。同一用户从最早未确认的资料版本继续，Kafka 确认后按租约令牌更新。领取者退出后，30 秒租约到期即可接管。已有未发事件升级后立即可领取。
 
 回退前停止所有新版 User Worker，等待活动租约结束或到期，再启动旧版。保留原 Kafka 主题、消费组位点和数据库迁移字段。
+
+## Social 资料异常隔离
+
+执行 Social `026_profile_message_failures.sql` 并创建 `hmdp.user.profile.dlq.v1` 后升级 Social Worker，保留原消费组位点。消费者提交投影或异常记录后才提交位点，DLQ 待发记录由独立循环领取。排查命令使用 Social 数据库配置。
+
+```bash
+profile-sync review --id 42 --verify-source
+profile-sync review --id 42 --operator oncall --reason '已核对原始事件'
+```
+
+权威记录用 User 数据库配置执行 `profile-sync export --user-id 10`。再以 Social 数据库配置执行 `profile-sync review --id 42 --repair --operator oncall --reason '已核对 User 记录'`，从标准输入读取该文件。旧位点超出保留期时可用权威记录恢复。回退前确认异常和 DLQ 队列可交接，保留数据库记录及消费组位点。

@@ -136,11 +136,14 @@ func TestStage07Projection(t *testing.T) {
 
 	publish("new-profile", "实时昵称", "new.png", 2)
 	publish("same-version-conflict", "unexpected", "wrong.png", 2)
+	if err := writer.WriteMessages(ctx, kafka.Message{Key: profileevent.Key(10), Value: []byte(`{`)}); err != nil {
+		t.Fatal(err)
+	}
 	publish("late-profile", "过期昵称", "old.png", 1)
 	reader := newReader()
 	defer reader.Close()
 	seen := 0
-	for seen < 4 {
+	for seen < 5 {
 		message, err := reader.FetchMessage(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -152,6 +155,10 @@ func TestStage07Projection(t *testing.T) {
 			seen++
 			assertProfileV2(t, ctx, db)
 		}
+	}
+	var count int64
+	if err := db.Table("social_profile_failures").Where("user_id=10 AND reason IN ('invalid_payload','version_conflict')").Count(&count).Error; err != nil || count != 2 {
+		t.Fatalf("failures %d: %v", count, err)
 	}
 	cache := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPassword})
 	defer cache.Close()

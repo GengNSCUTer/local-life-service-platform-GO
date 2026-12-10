@@ -52,9 +52,9 @@ tags: [upgrade, user, social, kafka, data-consistency]
 
 | Task | Description | Completed | Date |
 | --- | --- | --- | --- |
-| TASK-004 | 新建 `migrations/social/026_profile_message_failures.sql`。按源主题、分区、位点唯一保存异常与待发 DLQ 通知状态。扩展 `common/profileevent/event.go` 以区分无效载荷和有效资料。改造 `internal/social/profile_projection.go` 的 `applyProfile` 和 `consumeProfile`，在事务内判定同版本同内容、落后版本及同版本冲突。正常应用或异常记录持久化后提交 Kafka 位点。可重试的数据库错误保留位点并退避，位点提交失败时重新入组后由版本条件去重。 | | |
-| TASK-005 | 在 TASK-004 后为 `internal/app/worker.go` 的 Social Worker 增加 `hmdp.user.profile.dlq.v1` 投递循环。租约领取异常通知并在事务外发送，DLQ 只承载异常记录定位和失败类别。DLQ 故障保留待发通知，源消费以异常记录持久化为提交条件。将主题加入 `deploy/kubernetes/stage10-init.sh`，部署时授予 Social Worker 消费源主题及生产 DLQ 的权限，沿用现有源主题和消费组位点。 | | |
-| TASK-006 | 在 TASK-004 后为 `cmd/profile-sync/main.go` 增加 `review`。按异常 ID 查询来源定位，受控读取原位点进行验证。给 `export` 添加 `--user-id` 供 User 库按 ID 重新导出权威记录。同版本冲突按该快照及记录到的投影版本和内容执行条件修复，格式错误核对后以权威记录修复或审核关闭。记录操作者、原因、旧版本和处理结果。旧位点已过 Kafka 保留期时按可定位的用户 ID 从权威源重新导出，无法定位用户的记录保留待核查。 | | |
+| TASK-004 | 新建 `migrations/social/026_profile_message_failures.sql`。按源主题、分区、位点唯一保存异常与待发 DLQ 通知状态。扩展 `common/profileevent/event.go` 以区分无效载荷和有效资料。改造 `internal/social/profile_projection.go` 的 `applyProfile` 和 `consumeProfile`，在事务内判定同版本同内容、落后版本及同版本冲突。正常应用或异常记录持久化后提交 Kafka 位点。可重试的数据库错误保留位点并退避，位点提交失败时重新入组后由版本条件去重。 | ✅ | 2026-12-10 |
+| TASK-005 | 在 TASK-004 后为 `internal/app/worker.go` 的 Social Worker 增加 `hmdp.user.profile.dlq.v1` 投递循环。租约领取异常通知并在事务外发送，DLQ 只承载异常记录定位和失败类别。DLQ 故障保留待发通知，源消费以异常记录持久化为提交条件。将主题加入 `deploy/kubernetes/stage10-init.sh`，部署时授予 Social Worker 消费源主题及生产 DLQ 的权限，沿用现有源主题和消费组位点。 | ✅ | 2026-12-10 |
+| TASK-006 | 在 TASK-004 后为 `cmd/profile-sync/main.go` 增加 `review`。按异常 ID 查询来源定位，受控读取原位点进行验证。给 `export` 添加 `--user-id` 供 User 库按 ID 重新导出权威记录。同版本冲突按该快照及记录到的投影版本和内容执行条件修复，格式错误核对后以权威记录修复或审核关闭。记录操作者、原因、旧版本和处理结果。旧位点已过 Kafka 保留期时按可定位的用户 ID 从权威源重新导出，无法定位用户的记录保留待核查。 | ✅ | 2026-12-10 |
 
 ### Implementation Phase 3
 

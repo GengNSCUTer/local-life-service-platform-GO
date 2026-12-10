@@ -1,12 +1,20 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/profileevent"
+	"github.com/segmentio/kafka-go"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/database"
@@ -24,10 +32,11 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) (runErr error) {
-	if len(args) != 1 || (args[0] != "export" && args[0] != "import" && args[0] != "check") {
+	if len(args) == 0 {
 		return errors.New("usage: profile-sync export > snapshot.ndjson | profile-sync {import|check} < snapshot.ndjson")
 	}
-	db, pool, err := database.Open(config.Load().MySQLConfig())
+	cfg := config.Load()
+	db, pool, err := database.Open(cfg.MySQLConfig())
 	if err != nil {
 		return err
 	}
@@ -35,15 +44,84 @@ func run(ctx context.Context, args []string) (runErr error) {
 	var count int
 	switch args[0] {
 	case "export":
+		flags := flag.NewFlagSet("export", flag.ContinueOnError)
+		id := flags.Uint64("user-id", 0, "optional user ID")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if flags.NArg() != 0 {
+			return errors.New("unexpected export arguments")
+		}
+		if *id > 0 {
+			return user.ExportProfile(ctx, db, os.Stdout, *id)
+		}
 		count, err = user.ExportProfiles(ctx, db, os.Stdout)
 	case "import":
 		count, err = social.ImportProfiles(ctx, db, os.Stdin)
 	case "check":
 		count, err = social.CheckProfiles(ctx, db, os.Stdin)
+	case "review":
+		flags := flag.NewFlagSet("review", flag.ContinueOnError)
+		id := flags.Uint64("id", 0, "failure ID")
+		operator := flags.String("operator", "", "review operator")
+		reason := flags.String("reason", "", "review reason")
+		repair := flags.Bool("repair", false, "read one authoritative profile from stdin")
+		verify := flags.Bool("verify-source", false, "verify the digest at the original Kafka offset")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *id == 0 || flags.NArg() != 0 {
+			return errors.New("review requires a failure ID")
+		}
+		failure, err := social.GetProfileFailure(ctx, db, *id)
+		if err != nil {
+			return err
+		}
+		if *verify {
+			if err := verifyProfileSource(ctx, cfg.KafkaBrokers, failure); err != nil {
+				return err
+			}
+		}
+		if !*repair && *operator == "" && *reason == "" {
+			return json.NewEncoder(os.Stdout).Encode(failure)
+		}
+		var authority *profileevent.Profile
+		if *repair {
+			uri := json.NewDecoder(os.Stdin)
+			authority = &profileevent.Profile{}
+			if err := uri.Decode(authority); err != nil {
+				return err
+			}
+		}
+		return social.ReviewProfileFailure(ctx, db, *id, strings.TrimSpace(*operator), strings.TrimSpace(*reason), authority)
+	default:
+		return errors.New("use profile-sync export, import, check or review")
 	}
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "%s: %d public profiles\n", args[0], count)
+	return nil
+}
+
+func verifyProfileSource(ctx context.Context, brokers []string, failure social.ProfileFailure) error {
+	if len(brokers) == 0 {
+		return errors.New("Kafka broker required")
+	}
+	operation, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	reader := kafka.NewReader(kafka.ReaderConfig{Brokers: brokers, Topic: failure.Topic, Partition: failure.KafkaPartition, MaxWait: time.Second})
+	defer reader.Close()
+	if err := reader.SetOffset(failure.KafkaOffset); err != nil {
+		return err
+	}
+	msg, err := reader.FetchMessage(operation)
+	if err != nil {
+		return err
+	}
+	digest := sha256.Sum256(msg.Value)
+	if msg.Offset != failure.KafkaOffset || !bytes.Equal(digest[:], failure.Digest) {
+		return errors.New("source offset or payload digest differs")
+	}
 	return nil
 }

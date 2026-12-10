@@ -37,6 +37,6 @@ SQL
   hmdp-gateway reset on ">$session" '+hello' '+client|setinfo' '+ping' \
   '(~login:token:* +hget +hmget +pttl +pexpire +eval +evalsha)' \
   '(~traffic:limit:auth_code_ip:* +get +ttl +incr +expire +eval +evalsha)'
-for topic in hmdp.seckill.order.v1 hmdp.seckill.order.dlq.v1 hmdp.social.blog-published.v1 hmdp.user.profile.v1 hmdp.trade.payment-command.v1 hmdp.payment.trade-result.v1 hmdp.trade.payment-command.v2 hmdp.payment.trade-result.v2 hmdp.trade.payment-command.dlq.v1 hmdp.payment.trade-result.dlq.v1; do
+for topic in hmdp.seckill.order.v1 hmdp.seckill.order.dlq.v1 hmdp.social.blog-published.v1 hmdp.user.profile.v1 hmdp.user.profile.dlq.v1 hmdp.trade.payment-command.v1 hmdp.payment.trade-result.v1 hmdp.trade.payment-command.v2 hmdp.payment.trade-result.v2 hmdp.trade.payment-command.dlq.v1 hmdp.payment.trade-result.dlq.v1; do
   "${k[@]}" exec deploy/kafka -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic "$topic" --partitions 3 --replication-factor 1
 done

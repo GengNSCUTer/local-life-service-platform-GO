@@ -78,6 +78,7 @@ SQL
     printf 'PASS: fresh domain installs, two verified copies, 12 denied cross-domain reads and inventory reconciliation\n'
 
     "$KAFKA_BIN_DIR/kafka-topics.sh" --bootstrap-server "$KAFKA_BROKERS" --create --topic "$profile_topic" --partitions 3 --replication-factor 1
+    "$KAFKA_BIN_DIR/kafka-topics.sh" --bootstrap-server "$KAFKA_BROKERS" --create --topic hmdp.user.profile.dlq.v1 --partitions 3 --replication-factor 1
     "$KAFKA_BIN_DIR/kafka-topics.sh" --bootstrap-server "$KAFKA_BROKERS" --create --topic hmdp.user.profile.lease-test.v1 --partitions 1 --replication-factor 1
     MYSQL_DATABASE=hmdp_user MYSQL_USER=hmdp_user MYSQL_PASSWORD=$port_password HMDP_PROFILE_STAGE07_LEASE=1 \
         go test -count=1 -v ./internal/user -run '^TestStage07RelayLease$'
@@ -122,6 +123,16 @@ SQL
     env "${worker_env[@]}" "$work/profile-sync" check < "$work/profile-before.ndjson"
     "${mysql[@]}" -e "UPDATE hmdp_user.tb_user SET nick_name='实时昵称', icon='new.png', profile_version=2 WHERE id=10"
     env "${worker_env[@]}" HMDP_PROFILE_STAGE07_SOCIAL=1 go test -count=1 -v ./internal/social -run '^TestStage07' | tee "$work/social-profile-test.log"
+    for retry in $(seq 1 60); do
+        number=$("${mysql[@]}" -NBe 'SELECT COUNT(*) FROM hmdp_social.social_profile_failures WHERE published_at IS NOT NULL')
+        [[ $number == 2 ]] && break
+        sleep .25
+    done
+    [[ $number == 2 ]]
+    number=$("${mysql[@]}" -NBe "SELECT id FROM hmdp_social.social_profile_failures WHERE reason='version_conflict'")
+    env MYSQL_DATABASE=hmdp_user MYSQL_USER=hmdp_user MYSQL_PASSWORD="$port_password" "$work/profile-sync" export --user-id 10 > "$work/profile-repair.ndjson"
+    env "${worker_env[@]}" "$work/profile-sync" review --id "$number" --verify-source --repair --operator fixture --reason 'review conflict' < "$work/profile-repair.ndjson"
+    [[ $("${mysql[@]}" -NBe 'SELECT COUNT(*) FROM hmdp_social.social_profile_reviews') == 1 ]]
     env "${worker_env[@]}" "$work/profile-sync" import < "$work/profile-before.ndjson"
     MYSQL_DATABASE=hmdp_user MYSQL_USER=hmdp_user MYSQL_PASSWORD=$port_password "$work/profile-sync" export > "$work/profile-after.ndjson"
     env "${worker_env[@]}" "$work/profile-sync" check < "$work/profile-after.ndjson"

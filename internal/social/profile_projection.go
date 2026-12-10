@@ -2,6 +2,7 @@ package social
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,48 +37,117 @@ func applyProfile(ctx context.Context, db *gorm.DB, profile profileevent.Profile
 		profile.ID, profile.NickName, profile.Icon, profile.Version).Error
 }
 
-func RunProfileConsumer(ctx context.Context, db *gorm.DB, brokers []string, group string, ready func()) (runErr error) {
-	check, cancel := context.WithTimeout(ctx, 3*time.Second)
-	err := CheckProfileProjection(check, db)
-	cancel()
+func RunProfileConsumer(ctx context.Context, db *gorm.DB, brokers []string, group string, ready func()) error {
+	check, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := CheckProfileProjection(check, db); err != nil {
+		return err
+	}
+	rows, err := db.WithContext(check).Raw("SELECT digest, lease_token FROM social_profile_failures LIMIT 0").Rows()
 	if err != nil {
 		return err
 	}
-	reader := kafka.NewReader(kafka.ReaderConfig{
-		Brokers: brokers, Topic: profileevent.Topic, GroupID: group, StartOffset: kafka.FirstOffset,
-		MaxWait: 500 * time.Millisecond, QueueCapacity: 64,
-	})
-	defer func() { runErr = errors.Join(runErr, reader.Close()) }()
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	client := kafka.Client{Addr: kafka.TCP(brokers...)}
+	metadata, err := client.Metadata(check, &kafka.MetadataRequest{Topics: []string{profileevent.Topic, profileevent.DLQ}})
+	if err != nil {
+		return err
+	}
+	if len(metadata.Topics) != 2 {
+		return errors.New("profile Kafka topics unavailable")
+	}
+	for _, topic := range metadata.Topics {
+		if topic.Error != nil || len(topic.Partitions) == 0 {
+			return fmt.Errorf("profile Kafka topic %s unavailable", topic.Name)
+		}
+	}
 	ready()
 	for ctx.Err() == nil {
-		message, err := reader.FetchMessage(ctx)
-		if err == nil {
-			err = consumeProfile(ctx, db, message, reader.CommitMessages)
-		}
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return fmt.Errorf("consume User profile at partition %d offset %d: %w", message.Partition, message.Offset, err)
+		reader := kafka.NewReader(kafka.ReaderConfig{Brokers: brokers, Topic: profileevent.Topic, GroupID: group, StartOffset: kafka.FirstOffset, MaxWait: 500 * time.Millisecond, QueueCapacity: 64})
+		consumeProfileStream(ctx, db, reader)
+		_ = reader.Close()
+		if !waitProfileRetry(ctx, time.Second) {
+			break
 		}
 	}
 	return nil
 }
 
-func consumeProfile(ctx context.Context, db *gorm.DB, message kafka.Message, commit func(context.Context, ...kafka.Message) error) error {
-	profile, err := profileevent.Decode(message)
-	if err != nil {
-		return err
+func consumeProfileStream(ctx context.Context, db *gorm.DB, reader *kafka.Reader) {
+	for ctx.Err() == nil {
+		message, err := reader.FetchMessage(ctx)
+		if err != nil {
+			return
+		}
+		for {
+			if err := consumeProfile(ctx, db, message, nil); err == nil {
+				break
+			}
+			if !waitProfileRetry(ctx, time.Second) {
+				return
+			}
+		}
+		commit, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err = reader.CommitMessages(commit, message)
+		cancel()
+		if err != nil {
+			return
+		}
 	}
+}
+
+func waitProfileRetry(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func consumeProfile(ctx context.Context, db *gorm.DB, message kafka.Message, commit func(context.Context, ...kafka.Message) error) error {
+	profile, decodeErr := profileevent.Decode(message)
 	operation, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	operation, span := observability.Consume(operation, message, "kafka apply user profile")
 	defer span.End()
-	if err := applyProfile(operation, db, profile); err != nil {
+	err := db.WithContext(operation).Transaction(func(tx *gorm.DB) error {
+		if decodeErr != nil {
+			reason := "invalid_payload"
+			if errors.Is(decodeErr, profileevent.ErrKeyMismatch) {
+				reason = "key_mismatch"
+			}
+			return recordProfileFailure(tx, message, reason)
+		}
+		if err := applyProfile(operation, tx, profile); err != nil {
+			return err
+		}
+		var actual storedProfile
+		if err := tx.Table(projectionTable).Take(&actual, "id=?", profile.ID).Error; err != nil {
+			return err
+		}
+		if actual.ProfileVersion == profile.Version && actual.Profile != profile.Profile {
+			return recordProfileFailure(tx, message, "version_conflict")
+		}
+		return nil
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
 		span.SetStatus(codes.Error, "projection failed")
 		return err
 	}
-	return commit(operation, message)
+	if commit != nil {
+		return commit(operation, message)
+	}
+	return nil
+}
+
+type storedProfile struct {
+	auth.Profile
+	ProfileVersion uint64
 }
 
 func ImportProfiles(ctx context.Context, db *gorm.DB, input io.Reader) (int, error) {

@@ -61,6 +61,18 @@ func ExportProfiles(ctx context.Context, db *gorm.DB, output io.Writer) (int, er
 	return count, rows.Err()
 }
 
+func ExportProfile(ctx context.Context, db *gorm.DB, output io.Writer, id uint64) error {
+	var profile profileevent.Profile
+	if err := db.WithContext(ctx).Raw(`SELECT id, COALESCE(nick_name,''), COALESCE(icon,''), profile_version
+		FROM tb_user WHERE id=?`, id).Row().Scan(&profile.ID, &profile.NickName, &profile.Icon, &profile.Version); err != nil {
+		return err
+	}
+	if err := profile.Validate(); err != nil {
+		return err
+	}
+	return json.NewEncoder(output).Encode(profile)
+}
+
 func RunProfileRelay(ctx context.Context, db *gorm.DB, brokers []string, logger *slog.Logger, ready func()) error {
 	if len(brokers) == 0 {
 		return errors.New("profile relay requires Kafka brokers")
