@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/profileevent"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/outbox"
@@ -37,28 +38,38 @@ func CheckProfileSchema(ctx context.Context, db *gorm.DB) error {
 }
 
 func ExportProfiles(ctx context.Context, db *gorm.DB, output io.Writer) (int, error) {
-	rows, err := db.WithContext(ctx).Raw(`SELECT id, COALESCE(nick_name, ''), COALESCE(icon, ''), profile_version
-		FROM tb_user ORDER BY id`).Rows()
-	if err != nil {
-		return 0, err
-	}
-	defer rows.Close()
 	encoder := json.NewEncoder(output)
 	count := 0
-	for rows.Next() {
-		var profile profileevent.Profile
-		if err := rows.Scan(&profile.ID, &profile.NickName, &profile.Icon, &profile.Version); err != nil {
-			return count, err
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var after uint64
+		for {
+			var rows []struct {
+				ID             uint64
+				NickName       string
+				Icon           string
+				ProfileVersion uint64
+			}
+			if err := tx.Raw(`SELECT id, COALESCE(nick_name,'') nick_name, COALESCE(icon,'') icon, profile_version
+				FROM tb_user WHERE id>? ORDER BY id LIMIT 1000`, after).Scan(&rows).Error; err != nil {
+				return err
+			}
+			for _, row := range rows {
+				profile := profileevent.Profile{Profile: auth.Profile{ID: row.ID, NickName: row.NickName, Icon: row.Icon}, Version: row.ProfileVersion}
+				if err := profile.Validate(); err != nil {
+					return fmt.Errorf("user %d: %w", row.ID, err)
+				}
+				if err := encoder.Encode(profile); err != nil {
+					return err
+				}
+				count++
+				after = profile.ID
+			}
+			if len(rows) < 1000 {
+				return nil
+			}
 		}
-		if err := profile.Validate(); err != nil {
-			return count, fmt.Errorf("user %d: %w", profile.ID, err)
-		}
-		if err := encoder.Encode(profile); err != nil {
-			return count, err
-		}
-		count++
-	}
-	return count, rows.Err()
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	return count, err
 }
 
 func ExportProfile(ctx context.Context, db *gorm.DB, output io.Writer, id uint64) error {

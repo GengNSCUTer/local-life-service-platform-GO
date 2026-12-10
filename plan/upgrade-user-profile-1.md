@@ -62,9 +62,9 @@ tags: [upgrade, user, social, kafka, data-consistency]
 
 | Task | Description | Completed | Date |
 | --- | --- | --- | --- |
-| TASK-007 | 在 User Worker 暴露待发 Outbox 数量和最老待发年龄。在 Social Worker 记录事件应用延迟、永久异常和 DLQ 待发数量，延迟按 `occurred_at` 到投影提交计算。扩展 `internal/social/metrics.go` 统计投影缺失回源，保留现有 `hmdp_social_profile_rpc_total{operation="batch"}` 口径。向 `deploy/prometheus/microservices.rules.yml` 添加最老待发超过 60 秒持续 5 分钟、DLQ 待发持续 5 分钟、最近一次成功对账距今超过 26 小时的初始告警。Kafka lag 沿用部署已有能力或从消费组位点记录。 | | |
-| TASK-008 | 扩展 `internal/user/profile_outbox.go` 的 `ExportProfiles`、`internal/social/profile_projection.go` 的 `CheckProfiles` 与 `cmd/profile-sync/main.go`。User 逐页按 ID 导出按同一快照读到的 ID、版本及公开字段，页大小 1,000。保留现有 NDJSON，配套记录总数、快照时间与 SHA-256。Social 增加 `reconcile`，默认只读报告，带 `--repair` 时每批最多写 200 条。按缺失、版本落后、同版本字段不同、Social 版本超前、仅 Social 存在分类。自动补齐前两类。同版本不同需带审计复核并以权威版本及内容条件写入，超前和仅 Social 存在进入人工核查。修复与正常消费共用版本检查。 | | |
-| TASK-009 | 在 TASK-008 后用 `scripts/` 中的定时入口按 GUD-001 调度对账，对同一环境禁止任务重叠。先以 User 账号导出，再以 Social 账号验摘要、对账与修复。持久化每次完成时间、各类差异和修复数量，失败间隔 15 分钟重试，下一次任务可重跑同一快照。更新 `plan/phase-07-domain-data.md` 的命令和故障定位步骤。 | | |
+| TASK-007 | 在 User Worker 暴露待发 Outbox 数量和最老待发年龄。在 Social Worker 记录事件应用延迟、永久异常和 DLQ 待发数量，延迟按 `occurred_at` 到投影提交计算。扩展 `internal/social/metrics.go` 统计投影缺失回源，保留现有 `hmdp_social_profile_rpc_total{operation="batch"}` 口径。向 `deploy/prometheus/microservices.rules.yml` 添加最老待发超过 60 秒持续 5 分钟、DLQ 待发持续 5 分钟、最近一次成功对账距今超过 26 小时的初始告警。Kafka lag 沿用部署已有能力或从消费组位点记录。 | ✅ | 2026-12-10 |
+| TASK-008 | 扩展 `internal/user/profile_outbox.go` 的 `ExportProfiles`、`internal/social/profile_projection.go` 的 `CheckProfiles` 与 `cmd/profile-sync/main.go`。User 逐页按 ID 导出按同一快照读到的 ID、版本及公开字段，页大小 1,000。保留现有 NDJSON，配套记录总数、快照时间与 SHA-256。Social 增加 `reconcile`，默认只读报告，带 `--repair` 时每批最多写 200 条。按缺失、版本落后、同版本字段不同、Social 版本超前、仅 Social 存在分类。自动补齐前两类。同版本不同需带审计复核并以权威版本及内容条件写入，超前和仅 Social 存在进入人工核查。修复与正常消费共用版本检查。 | ✅ | 2026-12-10 |
+| TASK-009 | 在 TASK-008 后用 `scripts/` 中的定时入口按 GUD-001 调度对账，对同一环境禁止任务重叠。先以 User 账号导出，再以 Social 账号验摘要、对账与修复。持久化每次完成时间、各类差异和修复数量，失败间隔 15 分钟重试，下一次任务可重跑同一快照。更新 `plan/phase-07-domain-data.md` 的命令和故障定位步骤。 | ✅ | 2026-12-10 |
 
 ### Implementation Phase 4
 

@@ -43,3 +43,12 @@ groups:
         for: 2m
         annotations:
           summary: Payment dead letters are waiting to publish on {{ $labels.service }}
+      - alert: HMDPUserProfileOutboxBacklog
+        expr: max(hmdp_user_profile_outbox_age_seconds) > 60
+        for: 5m
+      - alert: HMDPSocialProfileDLQBacklog
+        expr: max(hmdp_social_profile_dlq_pending) > 0
+        for: 5m
+      - alert: HMDPSocialProfileReconciliationLate
+        expr: max(hmdp_social_profile_reconcile_age_seconds) > 93600
+        for: 5m

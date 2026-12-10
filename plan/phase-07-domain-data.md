@@ -133,3 +133,7 @@ profile-sync review --id 42 --operator oncall --reason '已核对原始事件'
 ```
 
 权威记录用 User 数据库配置执行 `profile-sync export --user-id 10`。再以 Social 数据库配置执行 `profile-sync review --id 42 --repair --operator oncall --reason '已核对 User 记录'`，从标准输入读取该文件。旧位点超出保留期时可用权威记录恢复。回退前确认异常和 DLQ 队列可交接，保留数据库记录及消费组位点。
+
+## 公开资料后台对账
+
+应用 Social `028_profile_reconciliation.sql` 后启动新版 Social Worker。通过独立配置分别连接 User 和 Social。`scripts/reconcile-user-profiles.sh` 接收 `profile-sync` 二进制、User 环境文件和 Social 环境文件三个路径。将 `PROFILE_SYNC_STATE_DIR` 指向定时任务的私有目录，同一部署由一个调度实例每天北京时间 03:00 执行，失败后在 15 分钟重试一次。快照 SHA-256 校验通过后才开始修复，缺失和落后版本可自动修复。查证同版本冲突时使用带审计的 `review`。监控中查看最老待发时间、投影应用延迟、DLQ 积压、最近成功对账时间和前台缺失回源量。

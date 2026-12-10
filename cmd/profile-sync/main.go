@@ -60,6 +60,8 @@ func run(ctx context.Context, args []string) (runErr error) {
 		count, err = social.ImportProfiles(ctx, db, os.Stdin)
 	case "check":
 		count, err = social.CheckProfiles(ctx, db, os.Stdin)
+	case "reconcile":
+		return runReconciliation(ctx, db, args[1:])
 	case "review":
 		flags := flag.NewFlagSet("review", flag.ContinueOnError)
 		id := flags.Uint64("id", 0, "failure ID")

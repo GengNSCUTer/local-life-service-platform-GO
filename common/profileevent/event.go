@@ -22,7 +22,8 @@ const (
 
 type Profile struct {
 	auth.Profile
-	Version uint64 `json:"profile_version"`
+	Version    uint64    `json:"profile_version"`
+	OccurredAt time.Time `json:"-"`
 }
 
 type Event struct {
@@ -56,6 +57,6 @@ func Decode(message kafka.Message) (Profile, error) {
 	if string(message.Key) != string(Key(event.Profile.ID)) {
 		return Profile{}, ErrKeyMismatch
 	}
-	profile := Profile{Profile: event.Profile, Version: event.Version}
+	profile := Profile{Profile: event.Profile, Version: event.Version, OccurredAt: event.OccurredAt}
 	return profile, profile.Validate()
 }

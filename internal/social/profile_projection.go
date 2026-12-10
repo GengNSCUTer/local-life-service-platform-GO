@@ -133,6 +133,10 @@ func consumeProfile(ctx context.Context, db *gorm.DB, message kafka.Message, com
 		if actual.ProfileVersion == profile.Version && actual.Profile != profile.Profile {
 			return recordProfileFailure(tx, message, "version_conflict")
 		}
+		if actual.ProfileVersion == profile.Version {
+			return tx.Exec(`INSERT INTO social_profile_apply_delay(kafka_partition,delay_seconds)
+				VALUES (?,?) AS incoming ON DUPLICATE KEY UPDATE delay_seconds=incoming.delay_seconds`, message.Partition, max(0, time.Since(profile.OccurredAt).Seconds())).Error
+		}
 		return nil
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
@@ -143,6 +147,10 @@ func consumeProfile(ctx context.Context, db *gorm.DB, message kafka.Message, com
 		return commit(operation, message)
 	}
 	return nil
+}
+
+func (row storedProfile) matches(profile profileevent.Profile) bool {
+	return row.Profile == profile.Profile
 }
 
 type storedProfile struct {

@@ -1,0 +1,99 @@
+package social
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/profileevent"
+	"gorm.io/gorm"
+)
+
+type ProfileReconciliation struct {
+	Checked    int `json:"checked"`
+	Missing    int `json:"missing"`
+	Behind     int `json:"behind"`
+	Conflict   int `json:"conflict"`
+	Ahead      int `json:"ahead"`
+	SocialOnly int `json:"socialOnly"`
+	Repaired   int `json:"repaired"`
+}
+
+func ReconcileProfiles(ctx context.Context, db *gorm.DB, input io.Reader, repair bool) (ProfileReconciliation, error) {
+	var result ProfileReconciliation
+	var after uint64
+	var batch []profileevent.Profile
+	reconcile := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		var projected []storedProfile
+		if err := db.WithContext(ctx).Table(projectionTable).Where("id>? AND id<=?", after, batch[len(batch)-1].ID).Find(&projected).Error; err != nil {
+			return err
+		}
+		byID := make(map[uint64]storedProfile, len(projected))
+		for _, row := range projected {
+			byID[row.ID] = row
+		}
+		var updates []profileevent.Profile
+		for _, authority := range batch {
+			local, ok := byID[authority.ID]
+			delete(byID, authority.ID)
+			switch {
+			case !ok:
+				result.Missing++
+				updates = append(updates, authority)
+			case local.ProfileVersion < authority.Version:
+				result.Behind++
+				updates = append(updates, authority)
+			case local.ProfileVersion > authority.Version:
+				result.Ahead++
+			case !local.matches(authority):
+				result.Conflict++
+			}
+		}
+		result.SocialOnly += len(byID)
+		if repair && len(updates) > 0 {
+			if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				for _, profile := range updates {
+					if err := applyProfile(ctx, tx, profile); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+			result.Repaired += len(updates)
+		}
+		after = batch[len(batch)-1].ID
+		batch = batch[:0]
+		return nil
+	}
+	var last uint64
+	_, err := readProfiles(input, func(profile profileevent.Profile) error {
+		if profile.ID <= last {
+			return errors.New("snapshot IDs must increase strictly")
+		}
+		last = profile.ID
+		result.Checked++
+		batch = append(batch, profile)
+		if len(batch) == 200 {
+			return reconcile()
+		}
+		return nil
+	})
+	if err != nil {
+		return result, err
+	}
+	if err := reconcile(); err != nil {
+		return result, err
+	}
+	var remaining int64
+	if err := db.WithContext(ctx).Table(projectionTable).Where("id>?", after).Count(&remaining).Error; err != nil {
+		return result, fmt.Errorf("count unmatched projection rows: %w", err)
+	}
+	result.SocialOnly += int(remaining)
+	return result, nil
+}

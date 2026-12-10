@@ -13,6 +13,7 @@ import (
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/profileevent"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/database"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/outbox"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/user"
 )
 
@@ -34,6 +35,8 @@ func run(ctx context.Context, logger *slog.Logger) (runErr error) {
 	}
 	registry := observability.NewRegistry()
 	registry.Database(pool)
+	outbox.RegisterGauge(registry, db, "hmdp_user_profile_outbox_pending", "Unpublished profile events.", "SELECT COUNT(*) FROM user_profile_outbox WHERE published_at IS NULL")
+	outbox.RegisterGauge(registry, db, "hmdp_user_profile_outbox_age_seconds", "Oldest unpublished profile event age.", "SELECT COALESCE(TIMESTAMPDIFF(SECOND,MIN(created_at),UTC_TIMESTAMP(3)),0) FROM user_profile_outbox WHERE published_at IS NULL")
 	stop, err := registry.Start(ctx, "hmdp-user-worker", cfg.ObservabilityAddr, cfg.TraceEndpoint, cfg.TraceSampleRatio, cfg.PprofEnabled)
 	if err != nil {
 		return errors.Join(err, pool.Close())

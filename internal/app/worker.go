@@ -14,6 +14,7 @@ import (
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/paymentsaga"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/observe"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/outbox"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/seckill"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/social"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/voucher"
@@ -64,6 +65,12 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger, name
 	registry := diagnosticsRegistry(deps)
 	if tradeEnabled && cfg.TradeSimulatedPayment {
 		paymentsaga.RegisterMetrics(registry, deps.mysql, false)
+	}
+	if socialEnabled && cfg.SocialProfileConsumer {
+		outbox.RegisterGauge(registry, deps.mysql, "hmdp_social_profile_dlq_pending", "Profile failures awaiting DLQ publication.", "SELECT COUNT(*) FROM social_profile_failures WHERE published_at IS NULL")
+		outbox.RegisterGauge(registry, deps.mysql, "hmdp_social_profile_failures_open", "Profile failures awaiting review.", "SELECT COUNT(*) FROM social_profile_failures WHERE resolved_at IS NULL")
+		outbox.RegisterGauge(registry, deps.mysql, "hmdp_social_profile_reconcile_age_seconds", "Seconds since a profile reconciliation succeeded.", "SELECT COALESCE(TIMESTAMPDIFF(SECOND,MAX(completed_at),UTC_TIMESTAMP(3)),1e9) FROM social_profile_reconciliation_runs")
+		outbox.RegisterGauge(registry, deps.mysql, "hmdp_social_profile_apply_delay_seconds", "Source-to-commit delay of the latest applied profile event.", "SELECT COALESCE(MAX(delay_seconds),0) FROM social_profile_apply_delay")
 	}
 	stopDiagnostics, err := startDiagnostics(cfg.ObservabilityAddr, cfg.PprofEnabled, registry, logger)
 	if err != nil {

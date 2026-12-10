@@ -76,6 +76,9 @@ func (s *Service) batchProfiles(ctx context.Context, ids []uint64) (map[uint64]a
 	if len(missing) == 0 {
 		return profiles, nil
 	}
+	if s.metrics != nil {
+		s.metrics.profileMisses.Add(float64(len(missing)))
+	}
 	remote, err := s.batchRemoteProfiles(ctx, missing)
 	if err != nil {
 		return nil, err

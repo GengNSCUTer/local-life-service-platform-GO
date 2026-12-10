@@ -136,6 +136,15 @@ SQL
     env "${worker_env[@]}" "$work/profile-sync" import < "$work/profile-before.ndjson"
     MYSQL_DATABASE=hmdp_user MYSQL_USER=hmdp_user MYSQL_PASSWORD=$port_password "$work/profile-sync" export > "$work/profile-after.ndjson"
     env "${worker_env[@]}" "$work/profile-sync" check < "$work/profile-after.ndjson"
+    local digest
+    digest=$(sha256sum "$work/profile-after.ndjson")
+    "${mysql[@]}" -e "DELETE FROM hmdp_social.social_user_profiles WHERE id=11;
+        UPDATE hmdp_social.social_user_profiles SET profile_version=1 WHERE id=10"
+    for number in 2 0; do
+        env "${worker_env[@]}" "$work/profile-sync" reconcile --snapshot "$work/profile-after.ndjson" \
+            --sha256 "${digest%% *}" --snapshot-at "$(date -u +%FT%TZ)" --repair > "$work/reconcile-$number.json"
+        python3 -c 'import json,sys; assert json.load(sys.stdin)["repaired"] == int(sys.argv[1])' "$number" < "$work/reconcile-$number.json"
+    done
     "$KAFKA_BIN_DIR/kafka-get-offsets.sh" --bootstrap-server "$KAFKA_BROKERS" --topic "$profile_topic" --time latest | sort > "$work/profile-target-offsets.txt"
     for retry in $(seq 1 20); do
         "$KAFKA_BIN_DIR/kafka-consumer-groups.sh" --bootstrap-server "$KAFKA_BROKERS" --describe \
