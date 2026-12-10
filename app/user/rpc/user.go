@@ -83,7 +83,8 @@ func verifyGateway(token string) grpc.UnaryServerInterceptor {
 		switch info.FullMethod {
 		case userpb.User_SendCode_FullMethodName, userpb.User_Login_FullMethodName,
 			userpb.User_Exists_FullMethodName, userpb.User_BatchGetPublicProfiles_FullMethodName:
-		case userpb.User_GetProfile_FullMethodName, userpb.User_Logout_FullMethodName, userpb.User_Sign_FullMethodName, userpb.User_SignCount_FullMethodName:
+		case userpb.User_GetMyPublicProfile_FullMethodName, userpb.User_UpdatePublicProfile_FullMethodName, userpb.User_DeletePublicProfile_FullMethodName,
+			userpb.User_GetProfile_FullMethodName, userpb.User_Logout_FullMethodName, userpb.User_Sign_FullMethodName, userpb.User_SignCount_FullMethodName:
 			ids := metadata.ValueFromIncomingContext(ctx, auth.UserIDMetadata)
 			if len(ids) != 1 {
 				return nil, status.Error(codes.Unauthenticated, auth.ErrInvalidSession.Error())

@@ -28,8 +28,17 @@ func ReconcileProfiles(ctx context.Context, db *gorm.DB, input io.Reader, repair
 		if len(batch) == 0 {
 			return nil
 		}
+		ids := make([]uint64, len(batch))
+		for i, authority := range batch {
+			ids[i] = authority.ID
+		}
 		var projected []storedProfile
-		if err := db.WithContext(ctx).Table(projectionTable).Where("id>? AND id<=?", after, batch[len(batch)-1].ID).Find(&projected).Error; err != nil {
+		if err := db.WithContext(ctx).Table(projectionTable).Where("id IN ?", ids).Find(&projected).Error; err != nil {
+			return err
+		}
+		upperID := ids[len(ids)-1]
+		var unmatched int64
+		if err := db.WithContext(ctx).Table(projectionTable).Where("id>? AND id<=? AND id NOT IN ?", after, upperID, ids).Count(&unmatched).Error; err != nil {
 			return err
 		}
 		byID := make(map[uint64]storedProfile, len(projected))
@@ -39,7 +48,6 @@ func ReconcileProfiles(ctx context.Context, db *gorm.DB, input io.Reader, repair
 		var updates []profileevent.Profile
 		for _, authority := range batch {
 			local, ok := byID[authority.ID]
-			delete(byID, authority.ID)
 			switch {
 			case !ok:
 				result.Missing++
@@ -53,21 +61,26 @@ func ReconcileProfiles(ctx context.Context, db *gorm.DB, input io.Reader, repair
 				result.Conflict++
 			}
 		}
-		result.SocialOnly += len(byID)
+		result.SocialOnly += int(unmatched)
 		if repair && len(updates) > 0 {
+			var repaired int
 			if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 				for _, profile := range updates {
-					if err := applyProfile(ctx, tx, profile); err != nil {
-						return err
+					applied := applyProfile(ctx, tx, profile)
+					if applied.Error != nil {
+						return applied.Error
+					}
+					if applied.RowsAffected > 0 {
+						repaired++
 					}
 				}
 				return nil
 			}); err != nil {
 				return err
 			}
-			result.Repaired += len(updates)
+			result.Repaired += repaired
 		}
-		after = batch[len(batch)-1].ID
+		after = upperID
 		batch = batch[:0]
 		return nil
 	}

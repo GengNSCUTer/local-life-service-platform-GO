@@ -22,6 +22,9 @@ const (
 	User_SendCode_FullMethodName               = "/hmdp.user.v1.User/SendCode"
 	User_Login_FullMethodName                  = "/hmdp.user.v1.User/Login"
 	User_GetProfile_FullMethodName             = "/hmdp.user.v1.User/GetProfile"
+	User_GetMyPublicProfile_FullMethodName     = "/hmdp.user.v1.User/GetMyPublicProfile"
+	User_UpdatePublicProfile_FullMethodName    = "/hmdp.user.v1.User/UpdatePublicProfile"
+	User_DeletePublicProfile_FullMethodName    = "/hmdp.user.v1.User/DeletePublicProfile"
 	User_Exists_FullMethodName                 = "/hmdp.user.v1.User/Exists"
 	User_BatchGetPublicProfiles_FullMethodName = "/hmdp.user.v1.User/BatchGetPublicProfiles"
 	User_Logout_FullMethodName                 = "/hmdp.user.v1.User/Logout"
@@ -36,6 +39,9 @@ type UserClient interface {
 	SendCode(ctx context.Context, in *SendCodeRequest, opts ...grpc.CallOption) (*Empty, error)
 	Login(ctx context.Context, in *LoginRequest, opts ...grpc.CallOption) (*LoginResponse, error)
 	GetProfile(ctx context.Context, in *GetProfileRequest, opts ...grpc.CallOption) (*Profile, error)
+	GetMyPublicProfile(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*PublicProfileState, error)
+	UpdatePublicProfile(ctx context.Context, in *UpdatePublicProfileRequest, opts ...grpc.CallOption) (*PublicProfileState, error)
+	DeletePublicProfile(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*PublicProfileState, error)
 	Exists(ctx context.Context, in *GetProfileRequest, opts ...grpc.CallOption) (*ExistsResponse, error)
 	BatchGetPublicProfiles(ctx context.Context, in *BatchProfilesRequest, opts ...grpc.CallOption) (*BatchProfilesResponse, error)
 	Logout(ctx context.Context, in *LogoutRequest, opts ...grpc.CallOption) (*Empty, error)
@@ -75,6 +81,36 @@ func (c *userClient) GetProfile(ctx context.Context, in *GetProfileRequest, opts
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Profile)
 	err := c.cc.Invoke(ctx, User_GetProfile_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *userClient) GetMyPublicProfile(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*PublicProfileState, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PublicProfileState)
+	err := c.cc.Invoke(ctx, User_GetMyPublicProfile_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *userClient) UpdatePublicProfile(ctx context.Context, in *UpdatePublicProfileRequest, opts ...grpc.CallOption) (*PublicProfileState, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PublicProfileState)
+	err := c.cc.Invoke(ctx, User_UpdatePublicProfile_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *userClient) DeletePublicProfile(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*PublicProfileState, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PublicProfileState)
+	err := c.cc.Invoke(ctx, User_DeletePublicProfile_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -138,6 +174,9 @@ type UserServer interface {
 	SendCode(context.Context, *SendCodeRequest) (*Empty, error)
 	Login(context.Context, *LoginRequest) (*LoginResponse, error)
 	GetProfile(context.Context, *GetProfileRequest) (*Profile, error)
+	GetMyPublicProfile(context.Context, *Empty) (*PublicProfileState, error)
+	UpdatePublicProfile(context.Context, *UpdatePublicProfileRequest) (*PublicProfileState, error)
+	DeletePublicProfile(context.Context, *Empty) (*PublicProfileState, error)
 	Exists(context.Context, *GetProfileRequest) (*ExistsResponse, error)
 	BatchGetPublicProfiles(context.Context, *BatchProfilesRequest) (*BatchProfilesResponse, error)
 	Logout(context.Context, *LogoutRequest) (*Empty, error)
@@ -161,6 +200,15 @@ func (UnimplementedUserServer) Login(context.Context, *LoginRequest) (*LoginResp
 }
 func (UnimplementedUserServer) GetProfile(context.Context, *GetProfileRequest) (*Profile, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetProfile not implemented")
+}
+func (UnimplementedUserServer) GetMyPublicProfile(context.Context, *Empty) (*PublicProfileState, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMyPublicProfile not implemented")
+}
+func (UnimplementedUserServer) UpdatePublicProfile(context.Context, *UpdatePublicProfileRequest) (*PublicProfileState, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdatePublicProfile not implemented")
+}
+func (UnimplementedUserServer) DeletePublicProfile(context.Context, *Empty) (*PublicProfileState, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeletePublicProfile not implemented")
 }
 func (UnimplementedUserServer) Exists(context.Context, *GetProfileRequest) (*ExistsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Exists not implemented")
@@ -248,6 +296,60 @@ func _User_GetProfile_Handler(srv interface{}, ctx context.Context, dec func(int
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(UserServer).GetProfile(ctx, req.(*GetProfileRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _User_GetMyPublicProfile_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(Empty)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(UserServer).GetMyPublicProfile(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: User_GetMyPublicProfile_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(UserServer).GetMyPublicProfile(ctx, req.(*Empty))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _User_UpdatePublicProfile_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdatePublicProfileRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(UserServer).UpdatePublicProfile(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: User_UpdatePublicProfile_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(UserServer).UpdatePublicProfile(ctx, req.(*UpdatePublicProfileRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _User_DeletePublicProfile_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(Empty)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(UserServer).DeletePublicProfile(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: User_DeletePublicProfile_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(UserServer).DeletePublicProfile(ctx, req.(*Empty))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -360,6 +462,18 @@ var User_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetProfile",
 			Handler:    _User_GetProfile_Handler,
+		},
+		{
+			MethodName: "GetMyPublicProfile",
+			Handler:    _User_GetMyPublicProfile_Handler,
+		},
+		{
+			MethodName: "UpdatePublicProfile",
+			Handler:    _User_UpdatePublicProfile_Handler,
+		},
+		{
+			MethodName: "DeletePublicProfile",
+			Handler:    _User_DeletePublicProfile_Handler,
 		},
 		{
 			MethodName: "Exists",

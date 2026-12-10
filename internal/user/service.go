@@ -34,10 +34,11 @@ var (
 )
 
 type Service struct {
-	accounts    repository
-	cache       *redis.Client
-	logger      *slog.Logger
-	devLogCodes bool
+	profileMutations bool
+	accounts         repository
+	cache            *redis.Client
+	logger           *slog.Logger
+	devLogCodes      bool
 }
 
 func New(db *gorm.DB, cache *redis.Client, logger *slog.Logger, devLogCodes bool) *Service {
@@ -100,7 +101,14 @@ func (s *Service) Login(ctx context.Context, phone, code string) (string, error)
 }
 
 func (s *Service) Profile(ctx context.Context, id uint64) (auth.Profile, error) {
-	return s.accounts.lookup(ctx, "id = ?", id)
+	if !s.accounts.profileOutbox {
+		return s.accounts.lookup(ctx, "id = ?", id)
+	}
+	current, err := s.ProfileSnapshot(ctx, id)
+	if err == nil && current.Deleted {
+		return auth.Profile{}, gorm.ErrRecordNotFound
+	}
+	return current.Profile, err
 }
 
 func (s *Service) Logout(ctx context.Context, token string) error {
@@ -118,8 +126,10 @@ func (s *Service) BatchPublicProfiles(ctx context.Context, ids []uint64) ([]auth
 	if len(ids) == 0 {
 		return profiles, nil
 	}
-	err := s.accounts.db.WithContext(ctx).Table(userTable).
-		Select("id, COALESCE(nick_name, '') AS nick_name, COALESCE(icon, '') AS icon").
-		Where("id IN ?", ids).Find(&profiles).Error
+	query := s.accounts.db.WithContext(ctx).Table(userTable).Select("id, COALESCE(nick_name, '') AS nick_name, COALESCE(icon, '') AS icon").Where("id IN ?", ids)
+	if s.accounts.profileOutbox {
+		query = query.Where("profile_deleted=FALSE")
+	}
+	err := query.Find(&profiles).Error
 	return profiles, err
 }

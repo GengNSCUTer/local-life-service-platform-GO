@@ -11,6 +11,24 @@ type ProfileResponse {
 	Data    *Profile `json:"data,omitempty"`
 }
 
+type PublicProfileState {
+    Id uint64 `json:"id"`
+    NickName string `json:"nickName"`
+    Icon string `json:"icon"`
+    Version uint64 `json:"profileVersion,omitempty"`
+    Deleted bool `json:"profileDeleted"`
+}
+
+type PublicProfileResponse {
+    Success bool `json:"success"`
+    Data *PublicProfileState `json:"data,omitempty"`
+}
+
+type UpdatePublicProfileRequest {
+    NickName *string `json:"nickName,optional"`
+    Icon *string `json:"icon,optional"`
+}
+
 type LoginRequest {
 	Phone string `json:"phone"`
 	Code  string `json:"code"`
@@ -38,7 +56,13 @@ service gateway-api {
 	post /user/login (LoginRequest) returns (LoginResponse)
 
 	@handler Me
-	get /user/me returns (ProfileResponse)
+	get /user/me returns (PublicProfileResponse)
+
+    @handler UpdatePublicProfile
+    patch /user/me/profile (UpdatePublicProfileRequest) returns (PublicProfileResponse)
+
+    @handler DeletePublicProfile
+    delete /user/me/profile returns (PublicProfileResponse)
 
 	@handler GetProfile
 	get /user/:id returns (ProfileResponse)

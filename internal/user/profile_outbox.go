@@ -23,7 +23,7 @@ import (
 
 func CheckProfileSchema(ctx context.Context, db *gorm.DB) error {
 	for _, query := range []string{
-		"SELECT profile_version FROM tb_user LIMIT 0",
+		"SELECT profile_version, profile_deleted FROM tb_user LIMIT 0",
 		"SELECT event_id FROM user_profile_outbox LIMIT 0",
 	} {
 		rows, err := db.WithContext(ctx).Raw(query).Rows()
@@ -48,13 +48,14 @@ func ExportProfiles(ctx context.Context, db *gorm.DB, output io.Writer) (int, er
 				NickName       string
 				Icon           string
 				ProfileVersion uint64
+				ProfileDeleted bool
 			}
-			if err := tx.Raw(`SELECT id, COALESCE(nick_name,'') nick_name, COALESCE(icon,'') icon, profile_version
+			if err := tx.Raw(`SELECT id, COALESCE(nick_name,'') nick_name, COALESCE(icon,'') icon, profile_version, profile_deleted
 				FROM tb_user WHERE id>? ORDER BY id LIMIT 1000`, after).Scan(&rows).Error; err != nil {
 				return err
 			}
 			for _, row := range rows {
-				profile := profileevent.Profile{Profile: auth.Profile{ID: row.ID, NickName: row.NickName, Icon: row.Icon}, Version: row.ProfileVersion}
+				profile := profileevent.Profile{Profile: auth.Profile{ID: row.ID, NickName: row.NickName, Icon: row.Icon}, Version: row.ProfileVersion, Deleted: row.ProfileDeleted}
 				if err := profile.Validate(); err != nil {
 					return fmt.Errorf("user %d: %w", row.ID, err)
 				}
@@ -73,9 +74,8 @@ func ExportProfiles(ctx context.Context, db *gorm.DB, output io.Writer) (int, er
 }
 
 func ExportProfile(ctx context.Context, db *gorm.DB, output io.Writer, id uint64) error {
-	var profile profileevent.Profile
-	if err := db.WithContext(ctx).Raw(`SELECT id, COALESCE(nick_name,''), COALESCE(icon,''), profile_version
-		FROM tb_user WHERE id=?`, id).Row().Scan(&profile.ID, &profile.NickName, &profile.Icon, &profile.Version); err != nil {
+	profile, err := loadProfileSnapshot(db.WithContext(ctx), id)
+	if err != nil {
 		return err
 	}
 	if err := profile.Validate(); err != nil {

@@ -130,8 +130,11 @@ func repairReviewedProfile(ctx context.Context, tx *gorm.DB, authority profileev
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return 0, err
 	}
-	if current.ProfileVersion != authority.Version {
-		return current.ProfileVersion, applyProfile(ctx, tx, authority)
+	if current.ProfileDeleted && !authority.Deleted && current.ProfileVersion >= authority.Version {
+		return current.ProfileVersion, errors.New("authority cannot replace the deletion marker")
 	}
-	return current.ProfileVersion, tx.Exec("UPDATE social_user_profiles SET nick_name=?,icon=? WHERE id=? AND profile_version=?", authority.NickName, authority.Icon, authority.ID, authority.Version).Error
+	if current.ProfileVersion != authority.Version {
+		return current.ProfileVersion, applyProfile(ctx, tx, authority).Error
+	}
+	return current.ProfileVersion, tx.Exec("UPDATE social_user_profiles SET nick_name=?,icon=?,profile_deleted=? WHERE id=? AND profile_version=?", authority.NickName, authority.Icon, authority.Deleted, authority.ID, authority.Version).Error
 }

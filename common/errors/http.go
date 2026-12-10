@@ -29,6 +29,8 @@ func UserRPC(err error) (int, string) {
 		return http.StatusUnauthorized, rpcStatus.Message()
 	case codes.ResourceExhausted:
 		return http.StatusTooManyRequests, rpcStatus.Message()
+	case codes.Aborted:
+		return http.StatusConflict, rpcStatus.Message()
 	case codes.FailedPrecondition:
 		return http.StatusServiceUnavailable, rpcStatus.Message()
 	case codes.Unavailable, codes.DeadlineExceeded:

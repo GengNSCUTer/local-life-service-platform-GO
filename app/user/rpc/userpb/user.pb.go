@@ -521,6 +521,118 @@ func (x *BatchProfilesResponse) GetProfiles() []*Profile {
 	return nil
 }
 
+type UpdatePublicProfileRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NickName      *string                `protobuf:"bytes,1,opt,name=nick_name,json=nickName,proto3,oneof" json:"nick_name,omitempty"`
+	Icon          *string                `protobuf:"bytes,2,opt,name=icon,proto3,oneof" json:"icon,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdatePublicProfileRequest) Reset() {
+	*x = UpdatePublicProfileRequest{}
+	mi := &file_app_user_rpc_user_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdatePublicProfileRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdatePublicProfileRequest) ProtoMessage() {}
+
+func (x *UpdatePublicProfileRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_user_rpc_user_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdatePublicProfileRequest.ProtoReflect.Descriptor instead.
+func (*UpdatePublicProfileRequest) Descriptor() ([]byte, []int) {
+	return file_app_user_rpc_user_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *UpdatePublicProfileRequest) GetNickName() string {
+	if x != nil && x.NickName != nil {
+		return *x.NickName
+	}
+	return ""
+}
+
+func (x *UpdatePublicProfileRequest) GetIcon() string {
+	if x != nil && x.Icon != nil {
+		return *x.Icon
+	}
+	return ""
+}
+
+type PublicProfileState struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Profile       *Profile               `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Version       uint64                 `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"`
+	Deleted       bool                   `protobuf:"varint,3,opt,name=deleted,proto3" json:"deleted,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PublicProfileState) Reset() {
+	*x = PublicProfileState{}
+	mi := &file_app_user_rpc_user_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PublicProfileState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PublicProfileState) ProtoMessage() {}
+
+func (x *PublicProfileState) ProtoReflect() protoreflect.Message {
+	mi := &file_app_user_rpc_user_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PublicProfileState.ProtoReflect.Descriptor instead.
+func (*PublicProfileState) Descriptor() ([]byte, []int) {
+	return file_app_user_rpc_user_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *PublicProfileState) GetProfile() *Profile {
+	if x != nil {
+		return x.Profile
+	}
+	return nil
+}
+
+func (x *PublicProfileState) GetVersion() uint64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *PublicProfileState) GetDeleted() bool {
+	if x != nil {
+		return x.Deleted
+	}
+	return false
+}
+
 var File_app_user_rpc_user_proto protoreflect.FileDescriptor
 
 const file_app_user_rpc_user_proto_rawDesc = "" +
@@ -549,12 +661,25 @@ const file_app_user_rpc_user_proto_rawDesc = "" +
 	"\x14BatchProfilesRequest\x12\x10\n" +
 	"\x03ids\x18\x01 \x03(\x04R\x03ids\"J\n" +
 	"\x15BatchProfilesResponse\x121\n" +
-	"\bprofiles\x18\x01 \x03(\v2\x15.hmdp.user.v1.ProfileR\bprofiles2\xab\x04\n" +
+	"\bprofiles\x18\x01 \x03(\v2\x15.hmdp.user.v1.ProfileR\bprofiles\"n\n" +
+	"\x1aUpdatePublicProfileRequest\x12 \n" +
+	"\tnick_name\x18\x01 \x01(\tH\x00R\bnickName\x88\x01\x01\x12\x17\n" +
+	"\x04icon\x18\x02 \x01(\tH\x01R\x04icon\x88\x01\x01B\f\n" +
+	"\n" +
+	"_nick_nameB\a\n" +
+	"\x05_icon\"y\n" +
+	"\x12PublicProfileState\x12/\n" +
+	"\aprofile\x18\x01 \x01(\v2\x15.hmdp.user.v1.ProfileR\aprofile\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\x04R\aversion\x12\x18\n" +
+	"\adeleted\x18\x03 \x01(\bR\adeleted2\xa9\x06\n" +
 	"\x04User\x12>\n" +
 	"\bSendCode\x12\x1d.hmdp.user.v1.SendCodeRequest\x1a\x13.hmdp.user.v1.Empty\x12@\n" +
 	"\x05Login\x12\x1a.hmdp.user.v1.LoginRequest\x1a\x1b.hmdp.user.v1.LoginResponse\x12D\n" +
 	"\n" +
-	"GetProfile\x12\x1f.hmdp.user.v1.GetProfileRequest\x1a\x15.hmdp.user.v1.Profile\x12G\n" +
+	"GetProfile\x12\x1f.hmdp.user.v1.GetProfileRequest\x1a\x15.hmdp.user.v1.Profile\x12K\n" +
+	"\x12GetMyPublicProfile\x12\x13.hmdp.user.v1.Empty\x1a .hmdp.user.v1.PublicProfileState\x12a\n" +
+	"\x13UpdatePublicProfile\x12(.hmdp.user.v1.UpdatePublicProfileRequest\x1a .hmdp.user.v1.PublicProfileState\x12L\n" +
+	"\x13DeletePublicProfile\x12\x13.hmdp.user.v1.Empty\x1a .hmdp.user.v1.PublicProfileState\x12G\n" +
 	"\x06Exists\x12\x1f.hmdp.user.v1.GetProfileRequest\x1a\x1c.hmdp.user.v1.ExistsResponse\x12a\n" +
 	"\x16BatchGetPublicProfiles\x12\".hmdp.user.v1.BatchProfilesRequest\x1a#.hmdp.user.v1.BatchProfilesResponse\x12:\n" +
 	"\x06Logout\x12\x1b.hmdp.user.v1.LogoutRequest\x1a\x13.hmdp.user.v1.Empty\x120\n" +
@@ -574,43 +699,52 @@ func file_app_user_rpc_user_proto_rawDescGZIP() []byte {
 	return file_app_user_rpc_user_proto_rawDescData
 }
 
-var file_app_user_rpc_user_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_app_user_rpc_user_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_app_user_rpc_user_proto_goTypes = []any{
-	(*Empty)(nil),                 // 0: hmdp.user.v1.Empty
-	(*SendCodeRequest)(nil),       // 1: hmdp.user.v1.SendCodeRequest
-	(*LoginRequest)(nil),          // 2: hmdp.user.v1.LoginRequest
-	(*LoginResponse)(nil),         // 3: hmdp.user.v1.LoginResponse
-	(*GetProfileRequest)(nil),     // 4: hmdp.user.v1.GetProfileRequest
-	(*Profile)(nil),               // 5: hmdp.user.v1.Profile
-	(*LogoutRequest)(nil),         // 6: hmdp.user.v1.LogoutRequest
-	(*SignCountResponse)(nil),     // 7: hmdp.user.v1.SignCountResponse
-	(*ExistsResponse)(nil),        // 8: hmdp.user.v1.ExistsResponse
-	(*BatchProfilesRequest)(nil),  // 9: hmdp.user.v1.BatchProfilesRequest
-	(*BatchProfilesResponse)(nil), // 10: hmdp.user.v1.BatchProfilesResponse
+	(*Empty)(nil),                      // 0: hmdp.user.v1.Empty
+	(*SendCodeRequest)(nil),            // 1: hmdp.user.v1.SendCodeRequest
+	(*LoginRequest)(nil),               // 2: hmdp.user.v1.LoginRequest
+	(*LoginResponse)(nil),              // 3: hmdp.user.v1.LoginResponse
+	(*GetProfileRequest)(nil),          // 4: hmdp.user.v1.GetProfileRequest
+	(*Profile)(nil),                    // 5: hmdp.user.v1.Profile
+	(*LogoutRequest)(nil),              // 6: hmdp.user.v1.LogoutRequest
+	(*SignCountResponse)(nil),          // 7: hmdp.user.v1.SignCountResponse
+	(*ExistsResponse)(nil),             // 8: hmdp.user.v1.ExistsResponse
+	(*BatchProfilesRequest)(nil),       // 9: hmdp.user.v1.BatchProfilesRequest
+	(*BatchProfilesResponse)(nil),      // 10: hmdp.user.v1.BatchProfilesResponse
+	(*UpdatePublicProfileRequest)(nil), // 11: hmdp.user.v1.UpdatePublicProfileRequest
+	(*PublicProfileState)(nil),         // 12: hmdp.user.v1.PublicProfileState
 }
 var file_app_user_rpc_user_proto_depIdxs = []int32{
 	5,  // 0: hmdp.user.v1.BatchProfilesResponse.profiles:type_name -> hmdp.user.v1.Profile
-	1,  // 1: hmdp.user.v1.User.SendCode:input_type -> hmdp.user.v1.SendCodeRequest
-	2,  // 2: hmdp.user.v1.User.Login:input_type -> hmdp.user.v1.LoginRequest
-	4,  // 3: hmdp.user.v1.User.GetProfile:input_type -> hmdp.user.v1.GetProfileRequest
-	4,  // 4: hmdp.user.v1.User.Exists:input_type -> hmdp.user.v1.GetProfileRequest
-	9,  // 5: hmdp.user.v1.User.BatchGetPublicProfiles:input_type -> hmdp.user.v1.BatchProfilesRequest
-	6,  // 6: hmdp.user.v1.User.Logout:input_type -> hmdp.user.v1.LogoutRequest
-	0,  // 7: hmdp.user.v1.User.Sign:input_type -> hmdp.user.v1.Empty
-	0,  // 8: hmdp.user.v1.User.SignCount:input_type -> hmdp.user.v1.Empty
-	0,  // 9: hmdp.user.v1.User.SendCode:output_type -> hmdp.user.v1.Empty
-	3,  // 10: hmdp.user.v1.User.Login:output_type -> hmdp.user.v1.LoginResponse
-	5,  // 11: hmdp.user.v1.User.GetProfile:output_type -> hmdp.user.v1.Profile
-	8,  // 12: hmdp.user.v1.User.Exists:output_type -> hmdp.user.v1.ExistsResponse
-	10, // 13: hmdp.user.v1.User.BatchGetPublicProfiles:output_type -> hmdp.user.v1.BatchProfilesResponse
-	0,  // 14: hmdp.user.v1.User.Logout:output_type -> hmdp.user.v1.Empty
-	0,  // 15: hmdp.user.v1.User.Sign:output_type -> hmdp.user.v1.Empty
-	7,  // 16: hmdp.user.v1.User.SignCount:output_type -> hmdp.user.v1.SignCountResponse
-	9,  // [9:17] is the sub-list for method output_type
-	1,  // [1:9] is the sub-list for method input_type
-	1,  // [1:1] is the sub-list for extension type_name
-	1,  // [1:1] is the sub-list for extension extendee
-	0,  // [0:1] is the sub-list for field type_name
+	5,  // 1: hmdp.user.v1.PublicProfileState.profile:type_name -> hmdp.user.v1.Profile
+	1,  // 2: hmdp.user.v1.User.SendCode:input_type -> hmdp.user.v1.SendCodeRequest
+	2,  // 3: hmdp.user.v1.User.Login:input_type -> hmdp.user.v1.LoginRequest
+	4,  // 4: hmdp.user.v1.User.GetProfile:input_type -> hmdp.user.v1.GetProfileRequest
+	0,  // 5: hmdp.user.v1.User.GetMyPublicProfile:input_type -> hmdp.user.v1.Empty
+	11, // 6: hmdp.user.v1.User.UpdatePublicProfile:input_type -> hmdp.user.v1.UpdatePublicProfileRequest
+	0,  // 7: hmdp.user.v1.User.DeletePublicProfile:input_type -> hmdp.user.v1.Empty
+	4,  // 8: hmdp.user.v1.User.Exists:input_type -> hmdp.user.v1.GetProfileRequest
+	9,  // 9: hmdp.user.v1.User.BatchGetPublicProfiles:input_type -> hmdp.user.v1.BatchProfilesRequest
+	6,  // 10: hmdp.user.v1.User.Logout:input_type -> hmdp.user.v1.LogoutRequest
+	0,  // 11: hmdp.user.v1.User.Sign:input_type -> hmdp.user.v1.Empty
+	0,  // 12: hmdp.user.v1.User.SignCount:input_type -> hmdp.user.v1.Empty
+	0,  // 13: hmdp.user.v1.User.SendCode:output_type -> hmdp.user.v1.Empty
+	3,  // 14: hmdp.user.v1.User.Login:output_type -> hmdp.user.v1.LoginResponse
+	5,  // 15: hmdp.user.v1.User.GetProfile:output_type -> hmdp.user.v1.Profile
+	12, // 16: hmdp.user.v1.User.GetMyPublicProfile:output_type -> hmdp.user.v1.PublicProfileState
+	12, // 17: hmdp.user.v1.User.UpdatePublicProfile:output_type -> hmdp.user.v1.PublicProfileState
+	12, // 18: hmdp.user.v1.User.DeletePublicProfile:output_type -> hmdp.user.v1.PublicProfileState
+	8,  // 19: hmdp.user.v1.User.Exists:output_type -> hmdp.user.v1.ExistsResponse
+	10, // 20: hmdp.user.v1.User.BatchGetPublicProfiles:output_type -> hmdp.user.v1.BatchProfilesResponse
+	0,  // 21: hmdp.user.v1.User.Logout:output_type -> hmdp.user.v1.Empty
+	0,  // 22: hmdp.user.v1.User.Sign:output_type -> hmdp.user.v1.Empty
+	7,  // 23: hmdp.user.v1.User.SignCount:output_type -> hmdp.user.v1.SignCountResponse
+	13, // [13:24] is the sub-list for method output_type
+	2,  // [2:13] is the sub-list for method input_type
+	2,  // [2:2] is the sub-list for extension type_name
+	2,  // [2:2] is the sub-list for extension extendee
+	0,  // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_app_user_rpc_user_proto_init() }
@@ -618,13 +752,14 @@ func file_app_user_rpc_user_proto_init() {
 	if File_app_user_rpc_user_proto != nil {
 		return
 	}
+	file_app_user_rpc_user_proto_msgTypes[11].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_app_user_rpc_user_proto_rawDesc), len(file_app_user_rpc_user_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/profileevent"
 )
 
 type ProfileSource interface {
@@ -59,13 +60,16 @@ func (s *Service) batchProfiles(ctx context.Context, ids []uint64) (map[uint64]a
 	if !s.profileProjection || len(ids) == 0 {
 		return s.batchRemoteProfiles(ctx, ids)
 	}
-	var rows []auth.Profile
-	if err := s.db.WithContext(ctx).Table(projectionTable).Select("id, nick_name, icon").Where("id IN ?", ids).Find(&rows).Error; err != nil {
+	var rows []storedProfile
+	if err := s.db.WithContext(ctx).Table(projectionTable).Select("id, nick_name, icon, profile_deleted").Where("id IN ?", ids).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	profiles := make(map[uint64]auth.Profile, len(ids))
 	for _, row := range rows {
-		profiles[row.ID] = row
+		if row.ProfileDeleted {
+			row.Profile.NickName, row.Profile.Icon = profileevent.DeletedName, ""
+		}
+		profiles[row.ID] = row.Profile
 	}
 	missing := make([]uint64, 0, len(ids)-len(rows))
 	for _, id := range ids {

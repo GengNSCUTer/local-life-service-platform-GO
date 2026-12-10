@@ -72,10 +72,10 @@ tags: [upgrade, user, social, kafka, data-consistency]
 
 | Task | Description | Completed | Date |
 | --- | --- | --- | --- |
-| TASK-010 | 新建 `migrations/user/027_public_profile_lifecycle.sql` 和 `migrations/social/027_profile_projection_lifecycle.sql`，在 `tb_user` 和 `social_user_profiles` 增加 `profile_deleted`，存量默认 `false`。扩展 `common/profileevent/event.go` 解码版本 2 的 `upsert` 和 `delete` 完整快照，版本 1 解码为有效资料。两版共用源主题、分区键和消费组。`delete` 携带用户 ID 和版本，并将昵称与头像清空。Social 接收标记后保留删除版本。`ImportProfiles`、`CheckProfiles`、对账修复以及 `batchProfiles` 都识别该标记。 | | |
-| TASK-011 | 在 TASK-010 后为 `app/user/rpc/user.proto` 新增 `UpdatePublicProfile` 和 `DeletePublicProfile`，在 `app/user/rpc/user.go` 配置 Gateway 调用权限及本人身份要求，在 `app/gateway/api/gateway.api` 新增鉴权的 `PATCH /user/me/profile` 与 `DELETE /user/me/profile`。User 从可信的 Gateway 身份元数据取本人 ID，锁定账号行，修改仅允许昵称与头像，分别校验 32 和 255 个 Unicode 字符。复用 `internal/user/repository.go` 的事务写入模式，每次有效变更递增版本并写入完整事件。相同字段重复更新或重复删除返回当前版本，删除后普通更新返回冲突。用生成脚本更新 RPC 与 Gateway 代码。 | | |
-| TASK-012 | 在 TASK-010 后更新公开单查、`BatchGetPublicProfiles` 和 `/user/me` 的公开字段读取。已删除资料从公开查询结果剔除。本人查看从 User 读取当前字段和删除状态，对历史 Redis 会话中的昵称头像同样应用该规则。Social 已删除资料渲染固定昵称 `已删除用户` 和空头像。快照导出包含删除标记及版本，导入旧版本或旧快照仍按版本防止回填。 | | |
-| TASK-013 | 在 TASK-011 与 TASK-012 后关闭新版写入开关，先部署两域迁移、兼容两版的 Social Worker、RPC 和新版快照工具。核对消费位点与样本后启用 `USER_PROFILE_MUTATIONS`。发生故障时关闭写入口，使用能读两版的 Worker 和工具处理在途事件。启用过删除事件后，旧消费者和旧投影读路径退出回退范围。保留删除标记直到可重放事件和可用快照的期限均结束，本期保留标记。 | | |
+| TASK-010 | 新建 `migrations/user/027_public_profile_lifecycle.sql` 和 `migrations/social/027_profile_projection_lifecycle.sql`，在 `tb_user` 和 `social_user_profiles` 增加 `profile_deleted`，存量默认 `false`。扩展 `common/profileevent/event.go` 解码版本 2 的 `upsert` 和 `delete` 完整快照，版本 1 解码为有效资料。两版共用源主题、分区键和消费组。`delete` 携带用户 ID 和版本，并将昵称与头像清空。Social 接收标记后保留删除版本。`ImportProfiles`、`CheckProfiles`、对账修复以及 `batchProfiles` 都识别该标记。 | ✅ | 2026-12-10 |
+| TASK-011 | 在 TASK-010 后为 `app/user/rpc/user.proto` 新增 `UpdatePublicProfile` 和 `DeletePublicProfile`，在 `app/user/rpc/user.go` 配置 Gateway 调用权限及本人身份要求，在 `app/gateway/api/gateway.api` 新增鉴权的 `PATCH /user/me/profile` 与 `DELETE /user/me/profile`。User 从可信的 Gateway 身份元数据取本人 ID，锁定账号行，修改仅允许昵称与头像，分别校验 32 和 255 个 Unicode 字符。复用 `internal/user/repository.go` 的事务写入模式，每次有效变更递增版本并写入完整事件。相同字段重复更新或重复删除返回当前版本，删除后普通更新返回冲突。用生成脚本更新 RPC 与 Gateway 代码。 | ✅ | 2026-12-10 |
+| TASK-012 | 在 TASK-010 后更新公开单查、`BatchGetPublicProfiles` 和 `/user/me` 的公开字段读取。已删除资料从公开查询结果剔除。本人查看从 User 读取当前字段和删除状态，对历史 Redis 会话中的昵称头像同样应用该规则。Social 已删除资料渲染固定昵称 `已删除用户` 和空头像。快照导出包含删除标记及版本，导入旧版本或旧快照仍按版本防止回填。 | ✅ | 2026-12-10 |
+| TASK-013 | 在 TASK-011 与 TASK-012 后关闭新版写入开关，先部署两域迁移、兼容两版的 Social Worker、RPC 和新版快照工具。核对消费位点与样本后启用 `USER_PROFILE_MUTATIONS`。发生故障时关闭写入口，使用能读两版的 Worker 和工具处理在途事件。启用过删除事件后，旧消费者和旧投影读路径退出回退范围。保留删除标记直到可重放事件和可用快照的期限均结束，本期保留标记。 | ✅ | 2026-12-10 |
 
 ## 3. Alternatives
 

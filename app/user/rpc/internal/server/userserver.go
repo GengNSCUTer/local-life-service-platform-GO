@@ -38,6 +38,21 @@ func (s *UserServer) GetProfile(ctx context.Context, in *userpb.GetProfileReques
 	return l.GetProfile(in)
 }
 
+func (s *UserServer) GetMyPublicProfile(ctx context.Context, in *userpb.Empty) (*userpb.PublicProfileState, error) {
+	l := logic.NewGetMyPublicProfileLogic(ctx, s.svcCtx)
+	return l.GetMyPublicProfile(in)
+}
+
+func (s *UserServer) UpdatePublicProfile(ctx context.Context, in *userpb.UpdatePublicProfileRequest) (*userpb.PublicProfileState, error) {
+	l := logic.NewUpdatePublicProfileLogic(ctx, s.svcCtx)
+	return l.UpdatePublicProfile(in)
+}
+
+func (s *UserServer) DeletePublicProfile(ctx context.Context, in *userpb.Empty) (*userpb.PublicProfileState, error) {
+	l := logic.NewDeletePublicProfileLogic(ctx, s.svcCtx)
+	return l.DeletePublicProfile(in)
+}
+
 func (s *UserServer) Exists(ctx context.Context, in *userpb.GetProfileRequest) (*userpb.ExistsResponse, error) {
 	l := logic.NewExistsLogic(ctx, s.svcCtx)
 	return l.Exists(in)

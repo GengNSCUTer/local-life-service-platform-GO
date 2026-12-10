@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/user/rpc/internal/config"
@@ -34,6 +35,9 @@ func NewServiceContext(c config.Config, registry *observability.Registry) (*Serv
 	users := user.New(db, cache, slog.New(slog.DiscardHandler), c.DevCodes)
 	if c.ProfileOutbox {
 		users.EnableProfileOutbox()
+		if os.Getenv("USER_PROFILE_MUTATIONS") == "true" {
+			users.EnableProfileMutations()
+		}
 	}
 	return &ServiceContext{Users: users}, func() error {
 		return errors.Join(cache.Close(), pool.Close())

@@ -331,6 +331,7 @@ start_mysql "$mysql_data"
 for sql in migrations/*.sql; do "${mysql[@]}" "$MYSQL_DATABASE" < "$sql"; done
 if [[ "$social_rpc" == 1 && ${SOCIAL_PROFILE_PROJECTION:-false} == true ]]; then
     "${mysql[@]}" "$MYSQL_DATABASE" < migrations/social/025_user_profile_projection.sql
+    "${mysql[@]}" "$MYSQL_DATABASE" < migrations/social/027_profile_projection_lifecycle.sql
 fi
 if [[ "$mode" == orders && ${ORDER_TEST_MYSQL_INTEGRATION:-0} == 1 ]]; then
     HMDP_SECKILL_TEST_DSN="$MYSQL_USER:$MYSQL_PASSWORD@tcp($MYSQL_ADDR)/$MYSQL_DATABASE?parseTime=true" \

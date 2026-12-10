@@ -16,8 +16,10 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/segmentio/kafka-go"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 func TestStage07LoginAndOutbox(t *testing.T) {
@@ -151,5 +153,72 @@ func TestStage07RelayLease(t *testing.T) {
 		if count != 1 {
 			t.Fatalf("expected one version, got %d", count)
 		}
+	}
+}
+
+func TestStage07ProfileLifecycle(t *testing.T) {
+	address := os.Getenv("HMDP_PROFILE_STAGE07_USER_RPC")
+	if address == "" {
+		t.Skip("run isolated domain migration")
+	}
+	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	client := userpb.NewUserClient(conn)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	base := metadata.AppendToOutgoingContext(ctx, auth.CallerTokenMetadata, os.Getenv("HMDP_USER_RPC_CALLER_TOKEN"))
+	owner := metadata.AppendToOutgoingContext(base, auth.UserIDMetadata, "10")
+	nick := "最新资料"
+	change := &userpb.UpdatePublicProfileRequest{NickName: &nick}
+	if _, err := client.UpdatePublicProfile(base, change); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("no owner metadata: %v", err)
+	}
+	for range 2 {
+		updated, err := client.UpdatePublicProfile(owner, change)
+		if err != nil || updated.GetVersion() != 3 || updated.GetProfile().GetNickName() != nick {
+			t.Fatalf("updated %v: %v", updated, err)
+		}
+	}
+	// The two no-field-overlap updates must merge, even when they race.
+	second := metadata.AppendToOutgoingContext(base, auth.UserIDMetadata, "11")
+	newName, newIcon := "并发修改", "updated.png"
+	results := make(chan error, 2)
+	for _, request := range []*userpb.UpdatePublicProfileRequest{{NickName: &newName}, {Icon: &newIcon}} {
+		go func() {
+			_, err := client.UpdatePublicProfile(second, request)
+			results <- err
+		}()
+	}
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	merged, err := client.GetMyPublicProfile(second, &userpb.Empty{})
+	if err != nil || merged.GetVersion() != 3 || merged.GetProfile().GetNickName() != newName || merged.GetProfile().GetIcon() != newIcon {
+		t.Fatalf("concurrent updates %v: %v", merged, err)
+	}
+	for range 2 {
+		deleted, err := client.DeletePublicProfile(owner, &userpb.Empty{})
+		if err != nil || !deleted.GetDeleted() || deleted.GetVersion() != 4 {
+			t.Fatalf("deleted %v: %v", deleted, err)
+		}
+	}
+	if _, err := client.UpdatePublicProfile(owner, change); status.Code(err) != codes.Aborted {
+		t.Fatalf("change after deletion: %v", err)
+	}
+	if _, err := client.GetProfile(owner, &userpb.GetProfileRequest{Id: 10}); status.Code(err) != codes.NotFound {
+		t.Fatalf("private profile exposed: %v", err)
+	}
+	details, err := client.GetMyPublicProfile(owner, &userpb.Empty{})
+	if err != nil || !details.GetDeleted() || details.GetProfile().GetNickName() != "" {
+		t.Fatalf("owner state %v: %v", details, err)
+	}
+	batch, err := client.BatchGetPublicProfiles(base, &userpb.BatchProfilesRequest{Ids: []uint64{10, 11}})
+	if err != nil || len(batch.GetProfiles()) != 1 || batch.GetProfiles()[0].GetId() != 11 {
+		t.Fatalf("public batch %v: %v", batch, err)
 	}
 }

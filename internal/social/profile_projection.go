@@ -20,21 +20,22 @@ import (
 const projectionTable = "social_user_profiles"
 
 func CheckProfileProjection(ctx context.Context, db *gorm.DB) error {
-	rows, err := db.WithContext(ctx).Raw("SELECT profile_version FROM social_user_profiles LIMIT 0").Rows()
+	rows, err := db.WithContext(ctx).Raw("SELECT profile_version, profile_deleted FROM social_user_profiles LIMIT 0").Rows()
 	if err != nil {
 		return fmt.Errorf("check Social profile schema: %w", err)
 	}
 	return rows.Close()
 }
 
-func applyProfile(ctx context.Context, db *gorm.DB, profile profileevent.Profile) error {
-	return db.WithContext(ctx).Exec(`INSERT INTO social_user_profiles (id, nick_name, icon, profile_version)
-		VALUES (?, ?, ?, ?) AS incoming
+func applyProfile(ctx context.Context, db *gorm.DB, profile profileevent.Profile) *gorm.DB {
+	return db.WithContext(ctx).Exec(`INSERT INTO social_user_profiles (id, nick_name, icon, profile_version, profile_deleted)
+		VALUES (?, ?, ?, ?, ?) AS incoming
 		ON DUPLICATE KEY UPDATE
 		    nick_name = IF(incoming.profile_version > social_user_profiles.profile_version, incoming.nick_name, social_user_profiles.nick_name),
 		    icon = IF(incoming.profile_version > social_user_profiles.profile_version, incoming.icon, social_user_profiles.icon),
+		    profile_deleted = IF(incoming.profile_version > social_user_profiles.profile_version, incoming.profile_deleted, social_user_profiles.profile_deleted),
 		    profile_version = GREATEST(social_user_profiles.profile_version, incoming.profile_version)`,
-		profile.ID, profile.NickName, profile.Icon, profile.Version).Error
+		profile.ID, profile.NickName, profile.Icon, profile.Version, profile.Deleted)
 }
 
 func RunProfileConsumer(ctx context.Context, db *gorm.DB, brokers []string, group string, ready func()) error {
@@ -123,17 +124,18 @@ func consumeProfile(ctx context.Context, db *gorm.DB, message kafka.Message, com
 			}
 			return recordProfileFailure(tx, message, reason)
 		}
-		if err := applyProfile(operation, tx, profile); err != nil {
-			return err
+		applied := applyProfile(operation, tx, profile)
+		if applied.Error != nil {
+			return applied.Error
 		}
 		var actual storedProfile
 		if err := tx.Table(projectionTable).Take(&actual, "id=?", profile.ID).Error; err != nil {
 			return err
 		}
-		if actual.ProfileVersion == profile.Version && actual.Profile != profile.Profile {
+		if actual.ProfileVersion == profile.Version && !actual.matches(profile) {
 			return recordProfileFailure(tx, message, "version_conflict")
 		}
-		if actual.ProfileVersion == profile.Version {
+		if applied.RowsAffected > 0 {
 			return tx.Exec(`INSERT INTO social_profile_apply_delay(kafka_partition,delay_seconds)
 				VALUES (?,?) AS incoming ON DUPLICATE KEY UPDATE delay_seconds=incoming.delay_seconds`, message.Partition, max(0, time.Since(profile.OccurredAt).Seconds())).Error
 		}
@@ -150,30 +152,28 @@ func consumeProfile(ctx context.Context, db *gorm.DB, message kafka.Message, com
 }
 
 func (row storedProfile) matches(profile profileevent.Profile) bool {
-	return row.Profile == profile.Profile
+	return row.Profile == profile.Profile && row.ProfileDeleted == profile.Deleted
 }
 
 type storedProfile struct {
 	auth.Profile
 	ProfileVersion uint64
+	ProfileDeleted bool
 }
 
 func ImportProfiles(ctx context.Context, db *gorm.DB, input io.Reader) (int, error) {
 	return readProfiles(input, func(profile profileevent.Profile) error {
-		return applyProfile(ctx, db, profile)
+		return applyProfile(ctx, db, profile).Error
 	})
 }
 
 func CheckProfiles(ctx context.Context, db *gorm.DB, input io.Reader) (int, error) {
 	return readProfiles(input, func(expected profileevent.Profile) error {
-		var actual struct {
-			auth.Profile
-			ProfileVersion uint64
-		}
+		var actual storedProfile
 		if err := db.WithContext(ctx).Table(projectionTable).Take(&actual, "id = ?", expected.ID).Error; err != nil {
 			return err
 		}
-		if actual.ProfileVersion < expected.Version || (actual.ProfileVersion == expected.Version && actual.Profile != expected.Profile) {
+		if actual.ProfileVersion < expected.Version || (actual.ProfileVersion == expected.Version && !actual.matches(expected)) {
 			return fmt.Errorf("projection differs from snapshot version %d (projection version %d)", expected.Version, actual.ProfileVersion)
 		}
 		return nil

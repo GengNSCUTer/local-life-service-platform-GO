@@ -91,14 +91,14 @@ SQL
         app/user/rpc/etc/user.yaml > "$work/user-stage07.yaml"
     printf '\nProfileOutbox: true\n' >> "$work/user-stage07.yaml"
     export HMDP_USER_RPC_CALLER_TOKEN=stage07-local-trusted-caller-token
-    env MYSQL_PASSWORD="$port_password" "$work/user-rpc" -f "$work/user-stage07.yaml" > "$work/user-stage07.log" 2>&1 & user_rpc_pid=$!
+    env MYSQL_PASSWORD="$port_password" USER_PROFILE_MUTATIONS=true "$work/user-rpc" -f "$work/user-stage07.yaml" > "$work/user-stage07.log" 2>&1 & user_rpc_pid=$!
     for retry in $(seq 1 80); do
         if (true >/dev/tcp/127.0.0.1/"$((port+6))") 2>/dev/null; then break; fi
         kill -0 "$user_rpc_pid"
         sleep .25
     done
     MYSQL_DATABASE=hmdp_user MYSQL_USER=hmdp_user MYSQL_PASSWORD=$port_password HMDP_PROFILE_STAGE07_USER_RPC="127.0.0.1:$((port+6))" \
-        go test -count=1 -v ./internal/user -run '^TestStage07' | tee "$work/user-profile-test.log"
+        go test -count=1 -v ./internal/user -run '^TestStage07LoginAndOutbox$' | tee "$work/user-profile-test.log"
 
     env "${worker_env[@]}" SOCIAL_PROFILE_CONSUMER=true "$work/social-worker" > "$work/profile-consumer.log" 2>&1 & worker_pid=$!
     wait_ready "$WORKER_HEALTH_ADDR"
@@ -122,7 +122,7 @@ SQL
     env "${worker_env[@]}" "$work/profile-sync" import < "$work/profile-before.ndjson"
     env "${worker_env[@]}" "$work/profile-sync" check < "$work/profile-before.ndjson"
     "${mysql[@]}" -e "UPDATE hmdp_user.tb_user SET nick_name='实时昵称', icon='new.png', profile_version=2 WHERE id=10"
-    env "${worker_env[@]}" HMDP_PROFILE_STAGE07_SOCIAL=1 go test -count=1 -v ./internal/social -run '^TestStage07' | tee "$work/social-profile-test.log"
+    env "${worker_env[@]}" HMDP_PROFILE_STAGE07_SOCIAL=1 go test -count=1 -v ./internal/social -run '^TestStage07(WarmInbox|MissingBlogComment|Projection)$' | tee "$work/social-profile-test.log"
     for retry in $(seq 1 60); do
         number=$("${mysql[@]}" -NBe 'SELECT COUNT(*) FROM hmdp_social.social_profile_failures WHERE published_at IS NOT NULL')
         [[ $number == 2 ]] && break
@@ -136,15 +136,39 @@ SQL
     env "${worker_env[@]}" "$work/profile-sync" import < "$work/profile-before.ndjson"
     MYSQL_DATABASE=hmdp_user MYSQL_USER=hmdp_user MYSQL_PASSWORD=$port_password "$work/profile-sync" export > "$work/profile-after.ndjson"
     env "${worker_env[@]}" "$work/profile-sync" check < "$work/profile-after.ndjson"
+    "${mysql[@]}" -e 'INSERT INTO hmdp_user.tb_user (id,phone,nick_name) VALUES
+        (850,"13900000850","conflict"),(852,"13900000852","ahead");
+        INSERT INTO hmdp_social.social_user_profiles(id,nick_name,icon,profile_version) VALUES
+        (850,"conflict-local","",1),(851,"social-only","",1),(852,"ahead-local","",2)'
+    MYSQL_DATABASE=hmdp_user MYSQL_USER=hmdp_user MYSQL_PASSWORD=$port_password "$work/profile-sync" export > "$work/profile-after.ndjson"
     local digest
     digest=$(sha256sum "$work/profile-after.ndjson")
     "${mysql[@]}" -e "DELETE FROM hmdp_social.social_user_profiles WHERE id=11;
         UPDATE hmdp_social.social_user_profiles SET profile_version=1 WHERE id=10"
+    env "${worker_env[@]}" "$work/profile-sync" reconcile --snapshot "$work/profile-after.ndjson" \
+        --sha256 "${digest%% *}" --snapshot-at "$(date -u +%FT%TZ)" > "$work/reconcile-read.json"
+    python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["repaired"] == 0 and all(r[x] == 1 for x in ("missing", "behind", "conflict", "ahead", "socialOnly")), r' < "$work/reconcile-read.json"
+    if env "${worker_env[@]}" "$work/profile-sync" reconcile --snapshot "$work/profile-after.ndjson" \
+        --sha256 "$(printf '%064d' 0)" --snapshot-at "$(date -u +%FT%TZ)" --repair; then
+        printf 'Reconcile accepted a wrong snapshot digest\n' >&2
+        return 1
+    fi
     for number in 2 0; do
         env "${worker_env[@]}" "$work/profile-sync" reconcile --snapshot "$work/profile-after.ndjson" \
             --sha256 "${digest%% *}" --snapshot-at "$(date -u +%FT%TZ)" --repair > "$work/reconcile-$number.json"
         python3 -c 'import json,sys; assert json.load(sys.stdin)["repaired"] == int(sys.argv[1])' "$number" < "$work/reconcile-$number.json"
     done
+    MYSQL_DATABASE=hmdp_user MYSQL_USER=hmdp_user MYSQL_PASSWORD=$port_password HMDP_PROFILE_STAGE07_USER_RPC="127.0.0.1:$((port+6))" \
+        go test -count=1 -v ./internal/user -run '^TestStage07ProfileLifecycle$'
+    for retry in $(seq 1 120); do
+        number=$("${mysql[@]}" -NBe 'SELECT COUNT(*) FROM hmdp_social.social_user_profiles WHERE id=10 AND profile_deleted AND profile_version=4')
+        [[ $number == 1 ]] && break
+        sleep .25
+    done
+    [[ $number == 1 ]]
+    env "${worker_env[@]}" "$work/profile-sync" import < "$work/profile-before.ndjson"
+    [[ $("${mysql[@]}" -NBe 'SELECT COUNT(*) FROM hmdp_social.social_user_profiles WHERE id=10 AND profile_deleted AND profile_version=4') == 1 ]]
+    env "${worker_env[@]}" HMDP_PROFILE_STAGE07_SOCIAL=1 go test -count=1 -v ./internal/social -run '^TestStage07DeletedProfile$'
     "$KAFKA_BIN_DIR/kafka-get-offsets.sh" --bootstrap-server "$KAFKA_BROKERS" --topic "$profile_topic" --time latest | sort > "$work/profile-target-offsets.txt"
     for retry in $(seq 1 20); do
         "$KAFKA_BIN_DIR/kafka-consumer-groups.sh" --bootstrap-server "$KAFKA_BROKERS" --describe \

@@ -14,22 +14,27 @@ import (
 )
 
 type (
-	BatchProfilesRequest  = userpb.BatchProfilesRequest
-	BatchProfilesResponse = userpb.BatchProfilesResponse
-	Empty                 = userpb.Empty
-	ExistsResponse        = userpb.ExistsResponse
-	GetProfileRequest     = userpb.GetProfileRequest
-	LoginRequest          = userpb.LoginRequest
-	LoginResponse         = userpb.LoginResponse
-	LogoutRequest         = userpb.LogoutRequest
-	Profile               = userpb.Profile
-	SendCodeRequest       = userpb.SendCodeRequest
-	SignCountResponse     = userpb.SignCountResponse
+	BatchProfilesRequest       = userpb.BatchProfilesRequest
+	BatchProfilesResponse      = userpb.BatchProfilesResponse
+	Empty                      = userpb.Empty
+	ExistsResponse             = userpb.ExistsResponse
+	GetProfileRequest          = userpb.GetProfileRequest
+	LoginRequest               = userpb.LoginRequest
+	LoginResponse              = userpb.LoginResponse
+	LogoutRequest              = userpb.LogoutRequest
+	Profile                    = userpb.Profile
+	PublicProfileState         = userpb.PublicProfileState
+	SendCodeRequest            = userpb.SendCodeRequest
+	SignCountResponse          = userpb.SignCountResponse
+	UpdatePublicProfileRequest = userpb.UpdatePublicProfileRequest
 
 	User interface {
 		SendCode(ctx context.Context, in *SendCodeRequest, opts ...grpc.CallOption) (*Empty, error)
 		Login(ctx context.Context, in *LoginRequest, opts ...grpc.CallOption) (*LoginResponse, error)
 		GetProfile(ctx context.Context, in *GetProfileRequest, opts ...grpc.CallOption) (*Profile, error)
+		GetMyPublicProfile(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*PublicProfileState, error)
+		UpdatePublicProfile(ctx context.Context, in *UpdatePublicProfileRequest, opts ...grpc.CallOption) (*PublicProfileState, error)
+		DeletePublicProfile(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*PublicProfileState, error)
 		Exists(ctx context.Context, in *GetProfileRequest, opts ...grpc.CallOption) (*ExistsResponse, error)
 		BatchGetPublicProfiles(ctx context.Context, in *BatchProfilesRequest, opts ...grpc.CallOption) (*BatchProfilesResponse, error)
 		Logout(ctx context.Context, in *LogoutRequest, opts ...grpc.CallOption) (*Empty, error)
@@ -61,6 +66,21 @@ func (m *defaultUser) Login(ctx context.Context, in *LoginRequest, opts ...grpc.
 func (m *defaultUser) GetProfile(ctx context.Context, in *GetProfileRequest, opts ...grpc.CallOption) (*Profile, error) {
 	client := userpb.NewUserClient(m.cli.Conn())
 	return client.GetProfile(ctx, in, opts...)
+}
+
+func (m *defaultUser) GetMyPublicProfile(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*PublicProfileState, error) {
+	client := userpb.NewUserClient(m.cli.Conn())
+	return client.GetMyPublicProfile(ctx, in, opts...)
+}
+
+func (m *defaultUser) UpdatePublicProfile(ctx context.Context, in *UpdatePublicProfileRequest, opts ...grpc.CallOption) (*PublicProfileState, error) {
+	client := userpb.NewUserClient(m.cli.Conn())
+	return client.UpdatePublicProfile(ctx, in, opts...)
+}
+
+func (m *defaultUser) DeletePublicProfile(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*PublicProfileState, error) {
+	client := userpb.NewUserClient(m.cli.Conn())
+	return client.DeletePublicProfile(ctx, in, opts...)
 }
 
 func (m *defaultUser) Exists(ctx context.Context, in *GetProfileRequest, opts ...grpc.CallOption) (*ExistsResponse, error) {

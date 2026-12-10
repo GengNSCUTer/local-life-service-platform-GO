@@ -41,6 +41,16 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 				Handler: MeHandler(serverCtx),
 			},
 			{
+				Method:  http.MethodPatch,
+				Path:    "/user/me/profile",
+				Handler: UpdatePublicProfileHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodDelete,
+				Path:    "/user/me/profile",
+				Handler: DeletePublicProfileHandler(serverCtx),
+			},
+			{
 				Method:  http.MethodPost,
 				Path:    "/user/sign",
 				Handler: SignHandler(serverCtx),

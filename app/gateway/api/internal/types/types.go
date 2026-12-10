@@ -24,6 +24,19 @@ type ProfileResponse struct {
 	Data    *Profile `json:"data,omitempty"`
 }
 
+type PublicProfileResponse struct {
+	Success bool                `json:"success"`
+	Data    *PublicProfileState `json:"data,omitempty"`
+}
+
+type PublicProfileState struct {
+	Id       uint64 `json:"id"`
+	NickName string `json:"nickName"`
+	Icon     string `json:"icon"`
+	Version  uint64 `json:"profileVersion,omitempty"`
+	Deleted  bool   `json:"profileDeleted"`
+}
+
 type SignCountResponse struct {
 	Success bool   `json:"success"`
 	Data    uint32 `json:"data"`
@@ -31,4 +44,9 @@ type SignCountResponse struct {
 
 type SuccessResponse struct {
 	Success bool `json:"success"`
+}
+
+type UpdatePublicProfileRequest struct {
+	NickName *string `json:"nickName,optional"`
+	Icon     *string `json:"icon,optional"`
 }

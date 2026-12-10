@@ -8,18 +8,18 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/GengNSCUTer/local-life-service-platform-GO/common/profileevent"
-	"github.com/segmentio/kafka-go"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/profileevent"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/config"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/database"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/social"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/user"
+	"github.com/segmentio/kafka-go"
 )
 
 func main() {
@@ -33,7 +33,7 @@ func main() {
 
 func run(ctx context.Context, args []string) (runErr error) {
 	if len(args) == 0 {
-		return errors.New("usage: profile-sync export > snapshot.ndjson | profile-sync {import|check} < snapshot.ndjson")
+		return errors.New("usage: profile-sync {export|import|check|reconcile|review}")
 	}
 	cfg := config.Load()
 	db, pool, err := database.Open(cfg.MySQLConfig())
@@ -89,15 +89,15 @@ func run(ctx context.Context, args []string) (runErr error) {
 		}
 		var authority *profileevent.Profile
 		if *repair {
-			uri := json.NewDecoder(os.Stdin)
+			decoder := json.NewDecoder(os.Stdin)
 			authority = &profileevent.Profile{}
-			if err := uri.Decode(authority); err != nil {
+			if err := decoder.Decode(authority); err != nil {
 				return err
 			}
 		}
 		return social.ReviewProfileFailure(ctx, db, *id, strings.TrimSpace(*operator), strings.TrimSpace(*reason), authority)
 	default:
-		return errors.New("use profile-sync export, import, check or review")
+		return errors.New("use profile-sync export, import, check, reconcile or review")
 	}
 	if err != nil {
 		return err

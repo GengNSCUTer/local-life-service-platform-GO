@@ -107,12 +107,37 @@ func LoginHandler(s *svc.ServiceContext) http.HandlerFunc {
 }
 
 func MeHandler(s *svc.ServiceContext) http.HandlerFunc {
-	return userHandler(s, true, func(w http.ResponseWriter, _ *http.Request, session auth.Session) (any, error) {
+	return userHandler(s, true, func(w http.ResponseWriter, r *http.Request, _ auth.Session) (any, error) {
 		w.Header().Set("Cache-Control", "no-store")
-		return types.ProfileResponse{Success: true, Data: &types.Profile{
-			Id: session.ID, NickName: session.NickName, Icon: session.Icon,
-		}}, nil
+		return publicProfileResponse(s.User.GetMyPublicProfile(r.Context(), &user.Empty{}))
 	})
+}
+
+func UpdatePublicProfileHandler(s *svc.ServiceContext) http.HandlerFunc {
+	return userHandler(s, true, func(w http.ResponseWriter, r *http.Request, _ auth.Session) (any, error) {
+		w.Header().Set("Cache-Control", "no-store")
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		var input types.UpdatePublicProfileRequest
+		if err := httpx.Parse(r, &input); err != nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid public profile request")
+		}
+		return publicProfileResponse(s.User.UpdatePublicProfile(r.Context(), &user.UpdatePublicProfileRequest{NickName: input.NickName, Icon: input.Icon}))
+	})
+}
+
+func DeletePublicProfileHandler(s *svc.ServiceContext) http.HandlerFunc {
+	return userHandler(s, true, func(w http.ResponseWriter, r *http.Request, _ auth.Session) (any, error) {
+		w.Header().Set("Cache-Control", "no-store")
+		return publicProfileResponse(s.User.DeletePublicProfile(r.Context(), &user.Empty{}))
+	})
+}
+
+func publicProfileResponse(reply *user.PublicProfileState, err error) (any, error) {
+	if err != nil {
+		return nil, err
+	}
+	profile := reply.GetProfile()
+	return types.PublicProfileResponse{Success: true, Data: &types.PublicProfileState{Id: profile.GetId(), NickName: profile.GetNickName(), Icon: profile.GetIcon(), Version: reply.GetVersion(), Deleted: reply.GetDeleted()}}, nil
 }
 
 func GetProfileHandler(s *svc.ServiceContext) http.HandlerFunc {

@@ -9,6 +9,7 @@ import (
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/user/rpc/userpb"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
 	platformerrors "github.com/GengNSCUTer/local-life-service-platform-GO/common/errors"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/profileevent"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/user"
 	"github.com/zeromicro/go-zero/core/logx"
 	"google.golang.org/grpc/codes"
@@ -140,4 +141,37 @@ func (l *UserLogic) BatchGetPublicProfiles(in *userpb.BatchProfilesRequest) (*us
 		result.Profiles = append(result.Profiles, &userpb.Profile{Id: row.ID, NickName: row.NickName, Icon: row.Icon})
 	}
 	return result, nil
+}
+
+func NewGetMyPublicProfileLogic(ctx context.Context, s *svc.ServiceContext) *UserLogic {
+	return &UserLogic{ctx: ctx, users: s.Users}
+}
+func NewUpdatePublicProfileLogic(ctx context.Context, s *svc.ServiceContext) *UserLogic {
+	return &UserLogic{ctx: ctx, users: s.Users}
+}
+func NewDeletePublicProfileLogic(ctx context.Context, s *svc.ServiceContext) *UserLogic {
+	return &UserLogic{ctx: ctx, users: s.Users}
+}
+
+func (l *UserLogic) GetMyPublicProfile(_ *userpb.Empty) (*userpb.PublicProfileState, error) {
+	return l.publicProfile(l.users.OwnPublicProfile(l.ctx, userID(l.ctx)))
+}
+func (l *UserLogic) UpdatePublicProfile(in *userpb.UpdatePublicProfileRequest) (*userpb.PublicProfileState, error) {
+	return l.publicProfile(l.users.ChangeProfile(l.ctx, userID(l.ctx), in.NickName, in.Icon, false))
+}
+func (l *UserLogic) DeletePublicProfile(_ *userpb.Empty) (*userpb.PublicProfileState, error) {
+	return l.publicProfile(l.users.ChangeProfile(l.ctx, userID(l.ctx), nil, nil, true))
+}
+func (l *UserLogic) publicProfile(row profileevent.Profile, err error) (*userpb.PublicProfileState, error) {
+	switch {
+	case errors.Is(err, user.ErrProfileFields):
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, user.ErrProfileUpdatesDisabled):
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	case errors.Is(err, user.ErrProfileDeleted):
+		return nil, status.Error(codes.Aborted, err.Error())
+	case err != nil:
+		return nil, l.rpcError("write or read public profile", err)
+	}
+	return &userpb.PublicProfileState{Profile: &userpb.Profile{Id: row.ID, NickName: row.NickName, Icon: row.Icon}, Version: row.Version, Deleted: row.Deleted}, nil
 }

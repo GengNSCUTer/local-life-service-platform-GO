@@ -192,3 +192,38 @@ func assertProfileV2(t *testing.T, ctx context.Context, db *gorm.DB) {
 		t.Fatalf("profile version=%d err=%v", version, err)
 	}
 }
+
+func TestStage07DeletedProfile(t *testing.T) {
+	if os.Getenv("HMDP_PROFILE_STAGE07_SOCIAL") != "1" {
+		t.Skip("run scripts/stage7-local.sh microservices-db")
+	}
+	cfg := config.Load()
+	db, pool, err := database.Open(cfg.MySQLConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	ctx := t.Context()
+	for _, event := range []profileevent.Event{
+		{ID: "duplicate-deletion", SchemaVersion: 2, Kind: profileevent.Delete, Version: 4, Profile: auth.Profile{ID: 10}},
+		{ID: "delayed-update", SchemaVersion: 2, Kind: profileevent.Upsert, Version: 3, Profile: auth.Profile{ID: 10, NickName: "旧资料", Icon: "old.png"}},
+	} {
+		event.OccurredAt = time.Now().UTC()
+		payload, err := json.Marshal(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := consumeProfile(ctx, db, kafka.Message{Topic: profileevent.Topic, Key: profileevent.Key(10), Value: payload}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cache := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPassword})
+	defer cache.Close()
+	service := New(db, cache, slog.New(slog.DiscardHandler))
+	service.ConfigureAccounts(unavailableStage07User{}, nil)
+	service.EnableProfileProjection()
+	page, err := service.Feed(ctx, 11, 0)
+	if err != nil || len(page.List) != 1 || page.List[0].Name != profileevent.DeletedName || page.List[0].Icon != "" {
+		t.Fatalf("deleted author Feed page=%+v err=%v", page, err)
+	}
+}

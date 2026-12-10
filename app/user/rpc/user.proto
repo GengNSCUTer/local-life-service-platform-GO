@@ -7,6 +7,9 @@ service User {
   rpc SendCode(SendCodeRequest) returns (Empty);
   rpc Login(LoginRequest) returns (LoginResponse);
   rpc GetProfile(GetProfileRequest) returns (Profile);
+  rpc GetMyPublicProfile(Empty) returns (PublicProfileState);
+  rpc UpdatePublicProfile(UpdatePublicProfileRequest) returns (PublicProfileState);
+  rpc DeletePublicProfile(Empty) returns (PublicProfileState);
   rpc Exists(GetProfileRequest) returns (ExistsResponse);
   rpc BatchGetPublicProfiles(BatchProfilesRequest) returns (BatchProfilesResponse);
   rpc Logout(LogoutRequest) returns (Empty);
@@ -33,3 +36,13 @@ message SignCountResponse { uint32 count = 1; }
 message ExistsResponse { bool exists = 1; }
 message BatchProfilesRequest { repeated uint64 ids = 1; }
 message BatchProfilesResponse { repeated Profile profiles = 1; }
+
+message UpdatePublicProfileRequest {
+  optional string nick_name = 1;
+  optional string icon = 2;
+}
+message PublicProfileState {
+  Profile profile = 1;
+  uint64 version = 2;
+  bool deleted = 3;
+}

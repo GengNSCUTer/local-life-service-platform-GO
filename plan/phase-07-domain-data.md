@@ -137,3 +137,13 @@ profile-sync review --id 42 --operator oncall --reason '已核对原始事件'
 ## 公开资料后台对账
 
 应用 Social `028_profile_reconciliation.sql` 后启动新版 Social Worker。通过独立配置分别连接 User 和 Social。`scripts/reconcile-user-profiles.sh` 接收 `profile-sync` 二进制、User 环境文件和 Social 环境文件三个路径。将 `PROFILE_SYNC_STATE_DIR` 指向定时任务的私有目录，同一部署由一个调度实例每天北京时间 03:00 执行，失败后在 15 分钟重试一次。快照 SHA-256 校验通过后才开始修复，缺失和落后版本可自动修复。查证同版本冲突时使用带审计的 `review`。监控中查看最老待发时间、投影应用延迟、DLQ 积压、最近成功对账时间和前台缺失回源量。
+
+## 公开资料修改与删除
+
+先执行 User `027_public_profile_lifecycle.sql` 和 Social `027_profile_projection_lifecycle.sql`，再更新 User RPC、Gateway、Social Worker、Social RPC 及快照工具。User RPC 要先于 Gateway 升级，因为新版 `GET /user/me` 会调用 `GetMyPublicProfile` 获取本人当前资料。完整升级后检查 Kafka 位点和样本投影，再设置 `USER_PROFILE_MUTATIONS=true`。Helm 可通过 `--set-string components.user-rpc.env.USER_PROFILE_MUTATIONS=true` 开启。默认关闭。
+
+- `PATCH /user/me/profile` 接收 `nickName` 或 `icon`，可以同时修改。重复提交相同字段返回当前版本。
+- `DELETE /user/me/profile` 清空昵称和头像并记录删除版本，保留账号以及帖子、评论等业务关联。重复删除返回当前状态，已删除资料的普通修改返回 HTTP 409。
+- `GET /user/me` 返回本人最新的 `profileVersion` 和 `profileDeleted`。删除后公开查询省略该资料，Social 的帖子和评论使用 `已删除用户` 和空头像。
+
+首次登录仍产生 v1 事件。修改与删除产生 v2 完整快照，沿用 `hmdp.user.profile.v1`、十进制用户 ID 分区键和已有消费组位点。快照保留删除版本，旧事件和旧快照的应用受版本检查约束。若需中止写入，设置 `USER_PROFILE_MUTATIONS=false` 并保留兼容两版事件的读取路径，等待在途事件处理完毕。数据中的删除标记持续保留。

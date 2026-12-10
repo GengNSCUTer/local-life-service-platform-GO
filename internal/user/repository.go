@@ -62,15 +62,19 @@ func (r repository) create(ctx context.Context, row *account) error {
 		if err := tx.Table(userTable).Create(row).Error; err != nil {
 			return err
 		}
-		event := profileevent.Event{
-			ID: rand.Text(), SchemaVersion: profileevent.SchemaVersion, Version: profileevent.InitialVersion,
-			Trace: observability.TraceHeaders(ctx), OccurredAt: time.Now().UTC(), Profile: auth.Profile{ID: row.ID, NickName: row.NickName},
-		}
-		payload, err := json.Marshal(event)
-		if err != nil {
-			return err
-		}
-		return tx.Exec(`INSERT INTO user_profile_outbox (event_id, user_id, profile_version, payload)
-            VALUES (?, ?, ?, ?)`, event.ID, row.ID, event.Version, string(payload)).Error
+		return enqueueProfile(ctx, tx, profileevent.Profile{Profile: auth.Profile{ID: row.ID, NickName: row.NickName}, Version: profileevent.InitialVersion}, "")
 	})
+}
+
+func enqueueProfile(ctx context.Context, tx *gorm.DB, profile profileevent.Profile, kind string) error {
+	version := profileevent.SchemaVersion
+	if kind != "" {
+		version = profileevent.LifecycleVersion
+	}
+	event := profileevent.Event{ID: rand.Text(), Kind: kind, SchemaVersion: version, Version: profile.Version, Trace: observability.TraceHeaders(ctx), OccurredAt: time.Now().UTC(), Profile: profile.Profile}
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	return tx.Exec(`INSERT INTO user_profile_outbox(event_id,user_id,profile_version,payload) VALUES (?,?,?,?)`, event.ID, profile.ID, profile.Version, string(payload)).Error
 }
