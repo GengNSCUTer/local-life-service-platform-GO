@@ -1,10 +1,11 @@
 package paymentsaga
 
 import (
-	"math/rand/v2"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/outbox"
 )
 
 const ReviewAge = 24 * time.Hour
@@ -12,8 +13,7 @@ const MaxAttempts = 8
 
 // RetryDelay is measured from the last failure. Attempts start at one.
 func RetryDelay(attempt int) time.Duration {
-	base := min(5*time.Second<<min(max(attempt-1, 0), 8), 15*time.Minute)
-	return min(base+rand.N(base/5+1), 15*time.Minute)
+	return outbox.RetryDelay(attempt)
 }
 
 func ErrorDetail(err error) string {

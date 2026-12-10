@@ -116,3 +116,9 @@ MYSQL_BIN_DIR=/path/to/mysql/bin REDIS_BIN_DIR=/path/to/redis/bin KAFKA_BIN_DIR=
 两轮均确认 4,500 笔订单，MySQL 和 Redis 剩余库存均为 0。评论与点赞计数对账无差异，Outbox 与待处理、失败的 Fanout 分片均为 0，各有 12,951 篇帖子完成推送任务。抽样的 8 个用户在两个 Gateway 上的 Feed 和通知页均与 MySQL 一致。
 
 原始结果、差分统计、环境记录、运行脚本与测试补丁保存在项目相邻的 `runtime/microservices-stage07-performance/`。`off/` 和 `on/` 分别包含两轮发压结果、Prometheus 快照和对账记录。复跑可使用该目录下的 `stage07-fixture.patch` 和 `run.sh off 900`、`run.sh on 900`，并通过 `compare.py` 从归档整理 `comparison.json`。
+
+## User 资料 Relay 租约升级
+
+执行 User `026_profile_outbox_leases.sql` 后停止旧 User Worker，再启动新版。Kafka 发送期间并发领取其他用户的事件。同一用户从最早未确认的资料版本继续，Kafka 确认后按租约令牌更新。领取者退出后，30 秒租约到期即可接管。已有未发事件升级后立即可领取。
+
+回退前停止所有新版 User Worker，等待活动租约结束或到期，再启动旧版。保留原 Kafka 主题、消费组位点和数据库迁移字段。

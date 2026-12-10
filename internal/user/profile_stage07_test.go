@@ -98,3 +98,58 @@ func TestStage07LoginAndOutbox(t *testing.T) {
 		t.Fatalf("pending=%d err=%v", pending, err)
 	}
 }
+
+func TestStage07RelayLease(t *testing.T) {
+	if os.Getenv("HMDP_PROFILE_STAGE07_LEASE") != "1" {
+		t.Skip("run scripts/stage7-local.sh microservices-db")
+	}
+	db, pool, err := database.Open(config.Load().MySQLConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	ctx := t.Context()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const userID = 800001
+	defer db.Exec("DELETE FROM user_profile_outbox WHERE user_id=?", userID)
+	check(db.Exec(`INSERT INTO user_profile_outbox(event_id,user_id,profile_version,payload) VALUES
+		('lease-first',?,1,'{}'),('lease-second',?,2,'{}')`, userID, userID).Error)
+	writer := &kafka.Writer{Addr: kafka.TCP(config.Load().KafkaBrokers...), Topic: "hmdp.user.profile.lease-test.v1", RequiredAcks: kafka.RequireAll}
+	defer writer.Close()
+	count, err := publishProfileBatch(ctx, db, func(send context.Context, messages ...kafka.Message) error {
+		if len(messages) != 1 || string(messages[0].Key) != "800001" {
+			t.Fatalf("unexpected claimed batch %v", messages)
+		}
+		// An UPDATE from a separate transaction succeeds while this sender is still active.
+		check(db.WithContext(send).Exec("UPDATE user_profile_outbox SET lease_until=UTC_TIMESTAMP(3) WHERE event_id='lease-first'").Error)
+		check(writer.WriteMessages(send, messages...))
+		taken, err := claimProfileBatch(send, db, "replacement")
+		check(err)
+		if len(taken) != 1 || taken[0].Attempts != 1 {
+			t.Fatalf("lease takeover %+v", taken)
+		}
+		return nil
+	})
+	check(err)
+	if count != 1 {
+		t.Fatalf("published %d", count)
+	}
+	var leased int64
+	check(db.Raw("SELECT COUNT(*) FROM user_profile_outbox WHERE event_id='lease-first' AND published_at IS NULL AND lease_token='replacement'").Row().Scan(&leased))
+	if leased != 1 {
+		t.Fatal("expired sender confirmed the replacement lease")
+	}
+	check(db.Exec("UPDATE user_profile_outbox SET lease_until=UTC_TIMESTAMP(3) WHERE event_id='lease-first'").Error)
+	for range 2 {
+		count, err := publishProfileBatch(ctx, db, writer.WriteMessages)
+		check(err)
+		if count != 1 {
+			t.Fatalf("expected one version, got %d", count)
+		}
+	}
+}

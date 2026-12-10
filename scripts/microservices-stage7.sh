@@ -78,6 +78,9 @@ SQL
     printf 'PASS: fresh domain installs, two verified copies, 12 denied cross-domain reads and inventory reconciliation\n'
 
     "$KAFKA_BIN_DIR/kafka-topics.sh" --bootstrap-server "$KAFKA_BROKERS" --create --topic "$profile_topic" --partitions 3 --replication-factor 1
+    "$KAFKA_BIN_DIR/kafka-topics.sh" --bootstrap-server "$KAFKA_BROKERS" --create --topic hmdp.user.profile.lease-test.v1 --partitions 1 --replication-factor 1
+    MYSQL_DATABASE=hmdp_user MYSQL_USER=hmdp_user MYSQL_PASSWORD=$port_password HMDP_PROFILE_STAGE07_LEASE=1 \
+        go test -count=1 -v ./internal/user -run '^TestStage07RelayLease$'
     go build -o "$work/profile-sync" ./cmd/profile-sync
     go build -o "$work/user-worker" ./app/user/worker
     go build -o "$work/social-worker" ./app/social/worker
