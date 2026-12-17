@@ -27,10 +27,6 @@ type Service struct {
 	counterBucketCount uint64
 	counterBucketHash  bool
 	detailCache        bool
-	boundedFeed        bool
-	adaptiveFeedReads  bool
-	inboxReads         bool
-	inboxClocks        bool
 	writeSlots         chan struct{}
 	detailReads        chan struct{}
 	notificationReads  chan struct{}
@@ -48,11 +44,16 @@ type Service struct {
 }
 
 func New(db *gorm.DB, cache *redis.Client, logger *slog.Logger) *Service {
-	return &Service{db: db, cache: cache, notificationCache: cache, logger: logger, outboxBatch: 32, detailReads: make(chan struct{}, 4)}
+	s := &Service{
+		db: db, cache: cache, notificationCache: cache, logger: logger,
+		outboxBatch: 32, fanoutWorkers: 1, detailReads: make(chan struct{}, 4),
+	}
+	s.ConfigureNotificationRebuild(32)
+	return s
 }
 
-func (s *Service) ConfigureCapacity(buckets, detailCache, boundedFeed bool, writeLimit, fanoutWorkers int) {
-	s.bucketCounters, s.detailCache, s.boundedFeed = buckets, detailCache, boundedFeed
+func (s *Service) ConfigureCapacity(buckets, detailCache bool, writeLimit, fanoutWorkers int) {
+	s.bucketCounters, s.detailCache = buckets, detailCache
 	if writeLimit > 0 {
 		s.writeSlots = make(chan struct{}, writeLimit)
 	}
@@ -78,17 +79,10 @@ func (s *Service) ConfigureCounterLayout(count int, hash bool) {
 	s.counterBucketHash = hash
 }
 
-func (s *Service) ConfigureInboxReads(enabled bool) { s.inboxReads = enabled }
-
-func (s *Service) ConfigureInboxClocks(enabled bool, maxConnections int) {
-	s.inboxClocks = enabled
-	if enabled {
-		s.notificationReads = make(chan struct{}, min(8, max(1, maxConnections/4)))
-		s.notificationQueue = make(chan struct{}, 4*cap(s.notificationReads))
-	}
+func (s *Service) ConfigureNotificationRebuild(maxConnections int) {
+	s.notificationReads = make(chan struct{}, min(8, max(1, maxConnections/4)))
+	s.notificationQueue = make(chan struct{}, 4*cap(s.notificationReads))
 }
-
-func (s *Service) ConfigureAdaptiveFeed(enabled bool) { s.adaptiveFeedReads = enabled }
 
 func (s *Service) ConfigureLocalDetailCache(local bool) {
 	if s.detailCache && local {
@@ -144,7 +138,7 @@ func (s *Service) publish(ctx context.Context, author uint64, input BlogInput) (
 		}
 	}
 	item := Blog{ShopID: input.ShopID, UserID: author, Title: input.Title, Images: input.Images, Content: input.Content}
-	var event *feedEvent
+	var event feedEvent
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if s.shopExists == nil {
 			var shop struct{ ID uint64 }
@@ -175,16 +169,14 @@ func (s *Service) publish(ctx context.Context, author uint64, input BlogInput) (
 				return err
 			}
 		}
-		if s.inboxReads && s.inboxClocks {
-			event = &feedEvent{ID: item.ID, Author: author}
-		}
-		return advancePublication(tx, author, event)
+		event = feedEvent{ID: item.ID, Author: author}
+		return advancePublication(tx, author, &event)
 	})
-	if err == nil && event != nil {
-		s.cachePublication(ctx, *event, item.NotificationMode == notificationPull)
-	}
-	if err == nil && s.detailCache {
-		s.clearDetailCache(ctx, item.ID)
+	if err == nil {
+		s.cachePublication(ctx, event, item.NotificationMode == notificationPull)
+		if s.detailCache {
+			s.clearDetailCache(ctx, item.ID)
+		}
 	}
 	return item.ID, err
 }

@@ -2,14 +2,13 @@
 
 [Gateway](../app/gateway/api/gateway.api) 接收博客、关注、评论和图片上传。上传由 Gateway 处理，本地开发使用本地存储，集群使用对象存储。业务调用见 [Social RPC](../app/social/rpc/social.proto)。
 
-## 启用与回退
+## 升级与回退
 
-`SOCIAL_INBOX_READS` 和 `SOCIAL_INBOX_CLOCKS` 默认均为 `false`。先完成迁移 023、024，确认所有发帖进程都会在事务内推进发布版本，再在 Social RPC（单体部署为 API）和 Social Worker 同时将两个开关设为 `true`。Helm 在 [values](../deploy/helm/hmdp/values.yaml) 的 `components.social-rpc.env` 和 `components.social-worker.env` 中分别追加这两项，值用字符串 `"true"`，保留原有配置和 Chart 默认值。
+时钟收件箱和 Feed 推拉窗口默认启用，是当前唯一的读取路径，无需配置开关。旧版的收件箱读取、分片时钟、有界 Feed 和自适应 Feed 开关均不再生效，可从环境变量和 Helm 配置中移除。
 
-滚动升级时，只要所有写端持续推进分片发布版本和作者版本，旧实例漏写的 Feed 事件就能从 MySQL 补齐。回退时先调整 Social RPC 或 API 和 Worker 的开关，再降级写端，并留意 MySQL 负载。
+**切换前**，按顺序应用 [Social 迁移](../migrations/social/)，确认作者版本（022）、分片发布时钟（023）和最近帖子索引（024）已就绪。核对所有发帖进程的版本，确保每个写端都在发帖事务内推进分片时钟和作者版本，再切换 Social RPC（单体为 API）和 Social Worker。滚动升级期间，MySQL 可以补齐漏写的 Redis 事件，但写端未推进版本时，读端可能无法发现新帖。
 
-- 若旧写端不再推进分片发布版本，但仍更新作者版本 `social_author_revisions.revision`，关闭 `SOCIAL_INBOX_CLOCKS` 即可。保留 `SOCIAL_INBOX_READS` 时，Feed 首页使用旧版缓存，游标页走 MySQL。
-- 若任一写端不再推进作者版本，**必须在降级前关闭两个开关**。旧版首页缓存也依赖作者版本，否则读端可能漏掉新帖。
+**回退版本时**，先暂停相关读写和投递，将读写服务和 Worker 一起回退到兼容版本。清理受影响的 Feed 窗口、推拉事件、收件箱证明和通知缓存，重启相关实例清空本地 L1，核对页面与 MySQL 一致后再恢复流量。不要清空共用 Redis 中的登录和订单数据。
 
 恢复 MySQL 备份或重用 ID 时，先暂停相关读写和投递，清理受影响的 Feed 窗口、事件、收件箱证明、通知和详情缓存，重启相关实例清空本地 L1，再恢复流量。旧版本号和 ID 可能再次匹配，单靠版本校验无法识别旧数据。
 
@@ -17,9 +16,9 @@
 
 发布时按粉丝数决定每篇帖子的投递方式。`SOCIAL_PULL_MIN_FOLLOWERS` 默认 10,000，达到阈值走拉取，设为 0 则全部推送。**只有推送（push）在保存帖子的同一 MySQL 事务内写入 Outbox。拉取（pull）不创建 Outbox 记录。**
 
-两种方式都在发帖事务内按作者 ID 对 32 取模，锁定并递增对应分片的发布版本。双开关开启时，写端先为新作者插入版本记录，已有记录则递增 `revision`，避免多个新作者并发首发时锁住同一索引间隙。随后用 `SELECT ... FOR UPDATE` 当前读取得分片新版本和作者上次发布的版本，最后更新 `publication_revision`。即使事务先前读过旧快照，也能接上前一篇帖子。
+两种方式都在发帖事务内按作者 ID 对 32 取模，锁定并递增对应分片的发布版本。写端先为新作者插入版本记录，已有记录则递增 `revision`，避免多个新作者并发首发时锁住同一索引间隙。随后用 `SELECT ... FOR UPDATE` 当前读取得分片新版本和作者上次发布的版本，最后更新 `publication_revision`。即使事务先前读过旧快照，也能接上前一篇帖子。
 
-双开关开启后，发布端在事务提交后写入推送事件暂存键或作者拉取集合。Feed 事件和窗口使用通知 Redis，未单独配置时共用主 Redis。
+发布端在事务提交后写入推送事件暂存键或作者拉取集合。Feed 事件和窗口使用通知 Redis，未单独配置时共用主 Redis。
 
 | 键 | 用途 | 有效期 |
 | --- | --- | --- |
@@ -32,7 +31,7 @@
 
 ## Feed 如何处理乱序和漏投
 
-双开关开启时，Feed 和通知都在各自的 MySQL 可重复读快照中核对版本和页面数据。两者共用以下增量判断规则。
+Feed 和通知都在各自的 MySQL 可重复读快照中核对版本和页面数据。Redis 不可用时由 MySQL 兜底。两者共用以下增量判断规则。
 
 - 窗口或通知证明缺失、损坏，关注版本变化，或任一分片版本倒退时，不能复用旧结果。所有分片版本均未变化时，无需查询变更作者。
 - 各分片累计推进不超过 512 次时，直接筛选读者关注的变更作者，最多查 17 人。超过 512 次时，先跨分片查最多 513 名不同的变更作者，再核对关注关系。同一作者多次发帖只占一个名额。
@@ -54,20 +53,20 @@ Feed 窗口按本页候选 ID 用同一条 SQL 批量读取标题、图片、正
 
 ## 观察指标
 
-按实例和开关配置分组，查看 `hmdp_social_notification_cache_total` 的 `outcome` 在同一时段的增量。双开关开启时分开统计以下两组。
+按实例分组，查看 `hmdp_social_notification_cache_total` 的 `outcome` 在同一时段的增量。页面结果和事件链结果分开统计。
 
 - 页面结果为 `feed_hit`（沿用窗口）、`feed_delta`（增量合并）、`feed_authority`（重建或整页重查）、`feed_cursor_fallback`（游标回源）。计算窗口直接命中率时，用 `feed_hit` 除以这四项之和。命中仍会查 MySQL。
 - 仅在尝试增量合并时记录 `feed_events_complete` 或 `feed_events_fallback`。事件链完整率为前者除以两者之和。补查部分作者后仍可能记为 `feed_delta`，也可能继续走游标回源或整页重查。事件结果不能再加到页面总数。`feed_events_push` 和 `feed_events_pull` 标记用到的来源，同一次读取可同时计入两项。
 
-结合 `hmdp_social_inbox_sql_seconds` 的 `phase` 查看版本校验（`version`）、增量补查（`merge`）、页面重建（`rebuild`）和详情读取（`details`）。事件补查增多时，检查 Redis 超时、键过期、Outbox 积压和 Fanout 延迟。切换开关时同时观察 MySQL 连接等待和接口延迟。
+结合 `hmdp_social_inbox_sql_seconds` 的 `phase` 查看版本校验（`version`）、增量补查（`merge`）、页面重建（`rebuild`）和详情读取（`details`）。事件补查增多时，检查 Redis 超时、键过期、Outbox 积压和 Fanout 延迟。升级或切换 Redis 实例时同时观察 MySQL 连接等待和接口延迟。
 
 ## 通知与 Feed 独立
 
 通知保留最近 30 天的记录，最多 100 条。Feed 没有 30 天限制，超过缓存窗口仍可通过游标查询更早的帖子。
 
-通知沿用 `social:notifications:<读者ID>` 和 `social:inbox-proof:notifications:<读者ID>`，开启版本校验后证明键追加 `:clock`。旧版 Feed 首页使用 `social:inbox-proof:feed:<读者ID>`。Feed 事件写入失败不会触发通知重试，通知排障单独看 `notifications_*`。
+通知列表使用 `social:notifications:<读者ID>`，时钟证明使用 `social:inbox-proof:notifications:<读者ID>:clock`。Feed 事件写入失败不会触发通知重试，通知排障单独看 `notifications_*`。
 
-启用双开关后，通知完整回源在 MySQL 事务外排队。每个 Social 实例最多同时做 8 个完整回源，最多排队 32 个用户，等待上限 1.2 秒。同一用户在一个实例内只做一次完整回源，后续请求用自己的 MySQL 快照核对结果。队列满或超时返回 `503` 及 `Retry-After: 1`。
+通知完整回源在 MySQL 事务外排队。每个 Social 实例最多同时做 8 个完整回源，最多排队 32 个用户，等待上限 1.2 秒。同一用户在一个实例内只做一次完整回源，后续请求用自己的 MySQL 快照核对结果。队列满或超时返回 `503` 及 `Retry-After: 1`。
 
 最近帖子索引先返回 1,024 个候选，命中 32–99 条时扩大到 4,096。窗口仍不足时，每个关注作者先取四条。只有第四条进入首次合并的前 100 名时才继续查该作者，最后一次性加载详情，按发布时间和帖子 ID 排序。
 
@@ -89,8 +88,7 @@ Feed 窗口按本页候选 ID 用同一条 SQL 批量读取标题、图片、正
 export GOMAXPROCS=8 MYSQL_MAX_OPEN_CONNS=32 SOCIAL_WRITE_CONCURRENCY=48
 export SOCIAL_HOT_INTEGRATION=1 SOCIAL_HOT_RPC=1 SOCIAL_HOT_WORKLOAD=smoke
 export SOCIAL_HOT_BLOGS=5000 SOCIAL_HOT_COMMENTS=10000
-export SOCIAL_INBOX_READS=true SOCIAL_INBOX_CLOCKS=true
-export SOCIAL_ADAPTIVE_FEED=true SOCIAL_DETAIL_L1=true
+export SOCIAL_DETAIL_L1=true
 export SOCIAL_COUNTER_BUCKET_COUNT=64 SOCIAL_FANOUT_WORKERS=4 SOCIAL_BALANCED_FANOUT=true
 
 bash scripts/stage7-local.sh social-hot
@@ -125,4 +123,4 @@ done
 
 分别记录每轮 `Local validation artifacts` 目录。确认脚本退出码为 0、终端中 8 名读者的 Feed 和通知均与 MySQL 一致。查看 `social-warm.json` 和 `social-hot.json` 核对预热、漏发和请求状态。主 Redis 日志为 `redis.log`，快照为 `social-redis-{before,load-end,after}.txt`。隔离模式另查 `notification-redis.log` 和 `social-notification-redis-{before,load-end,after}.txt`。若 `social-redis-checks.log` 未显示 `PASS`，先核对端口、进程归属和持久化设置。
 
-**生产切换与回退。** 独立缓存必须使用专用 Redis 实例，禁止关闭主 Redis 的持久化。Social RPC（单体为 API）和 Social Worker 必须配置相同的 `SOCIAL_NOTIFICATION_REDIS_ADDR` 和 `SOCIAL_NOTIFICATION_REDIS_PASSWORD`。无持久化实例重启后，Feed 在后续读取时从 MySQL 重建窗口或补查缺失事件涉及的作者。通知缓存丢失会触发完整重建，集中访问可能增加 MySQL 负载并触发过载保护。先分批预热活跃读者的通知，再逐步恢复流量，观察重建队列和 `notifications_overload`。回退时在服务和 Worker 同步清空上述两项配置并重启，恢复共用主 Redis，重新核对预热和页面结果。
+**切换通知 Redis。** 独立缓存必须使用专用 Redis 实例，禁止关闭主 Redis 的持久化。Social RPC（单体为 API）和 Social Worker 必须配置相同的 `SOCIAL_NOTIFICATION_REDIS_ADDR` 和 `SOCIAL_NOTIFICATION_REDIS_PASSWORD`。无持久化实例重启后，Feed 在后续读取时从 MySQL 重建窗口或补查缺失事件涉及的作者。通知缓存丢失会触发完整重建，集中访问可能增加 MySQL 负载并触发过载保护。先分批预热活跃读者的通知，再逐步恢复流量，观察重建队列和 `notifications_overload`。若只需恢复共用主 Redis，在服务和 Worker 同步清空上述两项配置并重启，重新核对预热和页面结果。

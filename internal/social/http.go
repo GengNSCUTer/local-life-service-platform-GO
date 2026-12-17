@@ -154,46 +154,6 @@ func (s *Service) feed(c *gin.Context) {
 	s.respond(c, page, err)
 }
 
-func (s *Service) feedRows(ctx context.Context, viewer, before uint64) ([]blogView, error) {
-	if s.inboxReads && s.inboxClocks {
-		return s.windowFeed(ctx, viewer, before)
-	}
-	if s.inboxReads && before == 0 {
-		return s.inboxPage(ctx, viewer, false)
-	}
-	if s.adaptiveFeedReads {
-		return s.adaptiveFeed(ctx, viewer, before)
-	}
-	query := s.blogs(ctx, viewer)
-	if s.boundedFeed {
-		var ids []uint64
-		condition := ""
-		var args []any
-		if before != 0 {
-			condition = " AND candidate.id < ?"
-			args = append(args, before)
-		}
-		args = append(args, viewer)
-		err := s.db.WithContext(ctx).Raw(`SELECT recent.id FROM social_follows AS f
-			JOIN LATERAL (SELECT candidate.id FROM tb_blog AS candidate FORCE INDEX (idx_blog_author)
-			WHERE candidate.user_id = f.follow_user_id`+condition+` ORDER BY candidate.id DESC LIMIT 11) AS recent ON TRUE
-			WHERE f.user_id = ? ORDER BY recent.id DESC LIMIT 11`, args...).Scan(&ids).Error
-		if err != nil {
-			return nil, err
-		}
-		if len(ids) == 0 {
-			return []blogView{}, nil
-		}
-		query = query.Joins("JOIN social_follows f ON f.follow_user_id = b.user_id AND f.user_id = ?", viewer).Where("b.id IN ?", ids)
-	} else {
-		page := feedPrimaryIDs(s.db.WithContext(ctx), viewer, before, 0)
-		query = query.Joins("JOIN (?) feed_page ON feed_page.id = b.id", page)
-	}
-	items := make([]blogView, 0)
-	err := query.Order("b.id DESC").Limit(pageSize + 1).Find(&items).Error
-	return items, err
-}
-
 func makeFeedPage(items []blogView) feedPage {
 	page := feedPage{List: items}
 	if len(items) > pageSize {

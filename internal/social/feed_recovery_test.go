@@ -73,7 +73,7 @@ func TestFeedRecovery(t *testing.T) {
 	const viewer, author uint64 = 850001, 850002
 	const firstID uint64 = 850001000001
 	const pagePosts = 57
-	const total = pagePosts + 2 // old writer followed by a pull publication
+	const total = pagePosts + 2 // uncached post followed by a pull publication
 	must(db.Exec(fmt.Sprintf("ALTER TABLE tb_blog AUTO_INCREMENT = %d", firstID)).Error)
 	keys := []string{feedWindowKey(viewer), feedPushKey(viewer), feedPullKey(author), notificationKey(viewer)}
 	for id := firstID; id < firstID+total; id++ {
@@ -95,10 +95,7 @@ func TestFeedRecovery(t *testing.T) {
 	s := New(db.Session(&gorm.Session{Logger: trace}), cache, slog.Default())
 	accounts := feedRecoveryAccounts{}
 	s.ConfigureAccounts(accounts, accounts.Exists)
-	s.ConfigureInboxReads(true)
-	s.ConfigureInboxClocks(true, 32)
-	s.ConfigureAdaptiveFeed(true)
-	s.ConfigureCapacity(false, true, false, 0, 1)
+	s.ConfigureCapacity(false, true, 0, 1)
 	s.ConfigureLocalDetailCache(true)
 	must(s.Follow(ctx, viewer, author, true))
 	count := 0
@@ -214,12 +211,21 @@ func TestFeedRecovery(t *testing.T) {
 	s.ConfigureNotificationCache(cache)
 	check("restored window", 0, 0, 2)
 
-	// A legacy writer advances the publication clock without storing a Feed event.
-	s2 := New(db, cache, slog.Default())
-	s2.ConfigureAccounts(accounts, accounts.Exists)
-	publish(s2)
-	var revision uint64
-	must(db.Raw("SELECT publication_revision FROM social_author_revisions WHERE user_id = ?", author).Row().Scan(&revision))
+	// A cache outage must not prevent the publication clock from advancing.
+	authorRevision := func() uint64 {
+		t.Helper()
+		var revision uint64
+		must(db.Raw("SELECT publication_revision FROM social_author_revisions WHERE user_id = ?", author).Row().Scan(&revision))
+		return revision
+	}
+	previous := authorRevision()
+	uncached := New(db, nil, slog.Default())
+	uncached.ConfigureAccounts(accounts, accounts.Exists)
+	publish(uncached)
+	revision := authorRevision()
+	if revision <= previous {
+		t.Fatalf("uncached publication did not advance revision: %d -> %d", previous, revision)
+	}
 	head := post()
 	entries, err := cache.ZRevRange(ctx, feedPullKey(author), 0, 0).Result()
 	must(err)
@@ -227,8 +233,8 @@ func TestFeedRecovery(t *testing.T) {
 		t.Fatal("missing pull head")
 	}
 	if event, ok := parseFeedEvent(entries[0]); !ok || event.ID != head || event.Previous != revision {
-		t.Fatalf("pull head %+v does not link to legacy revision %d", event, revision)
+		t.Fatalf("pull head %+v does not link to uncached revision %d", event, revision)
 	}
-	check("legacy writer gap", 0, 1, 4)
+	check("uncached publication gap", 0, 1, 4)
 	check("recovered window", 0, 0, 2)
 }

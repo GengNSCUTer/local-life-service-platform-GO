@@ -2,10 +2,7 @@ package social
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -17,8 +14,6 @@ import (
 	"gorm.io/gorm"
 )
 
-const inboxFollowLimit = 2000
-const inboxProofTTL = time.Minute
 const clockInboxProofTTL = 3 * time.Minute
 
 var errInboxRebuild = errors.New("notification page needs a rebuild")
@@ -31,10 +26,8 @@ end
 return false
 `)
 
-// inboxProof caches notification pages and legacy feed pages when clocks are disabled.
-// With clocks enabled, notifications still use inboxProof and feeds use feedWindow.
+// inboxProof tracks the notification page and its publication snapshot.
 type inboxProof struct {
-	Version string      `json:"version,omitempty"`
 	Clock   *inboxClock `json:"clock,omitempty"`
 	Push    []uint64    `json:"push"`
 	Pull    []uint64    `json:"pull"`
@@ -42,66 +35,16 @@ type inboxProof struct {
 	missing bool
 }
 
-func (s *Service) inboxProofKey(viewer uint64, notifications bool) string {
-	kind := "feed"
-	if notifications {
-		kind = "notifications"
-	}
-	key := "social:inbox-proof:" + kind + ":" + strconv.FormatUint(viewer, 10)
-	if s.inboxClocks {
-		key += ":clock"
-	}
-	return key
+func inboxProofKey(viewer uint64) string {
+	return "social:inbox-proof:notifications:" + strconv.FormatUint(viewer, 10) + ":clock"
 }
 
-func inboxVersion(db *gorm.DB, viewer uint64) (string, error) {
-	var authors []struct{ UserID, Revision uint64 }
-	err := db.Raw(`SELECT f.follow_user_id AS user_id, COALESCE(a.revision, 0) AS revision
-		FROM social_follows f LEFT JOIN social_author_revisions a ON a.user_id = f.follow_user_id
-		WHERE f.user_id = ? ORDER BY f.follow_user_id LIMIT 2001`, viewer).Scan(&authors).Error
-	if err != nil || len(authors) > inboxFollowLimit {
-		return "", err
+func (s *Service) inboxPage(ctx context.Context, viewer uint64) ([]blogView, error) {
+	items, err := s.loadInboxPage(ctx, viewer, false)
+	if !errors.Is(err, errInboxRebuild) {
+		return items, err
 	}
-	// The complete author list is itself a membership version. A different
-	// follow set or any committed publication changes this fingerprint.
-	digest := sha256.New()
-	var entry [16]byte
-	for _, author := range authors {
-		binary.BigEndian.PutUint64(entry[:8], author.UserID)
-		binary.BigEndian.PutUint64(entry[8:], author.Revision)
-		digest.Write(entry[:])
-	}
-	return hex.EncodeToString(digest.Sum(nil)), nil
-}
-
-func (s *Service) inboxAuthoritative(db *gorm.DB, viewer uint64, notifications bool, cutoff time.Time) ([]blogView, error) {
-	if notifications {
-		if s.inboxClocks {
-			return s.boundedNotificationHead(db, viewer, cutoff)
-		}
-		return s.notificationHead(db, viewer)
-	}
-	if s.adaptiveFeedReads {
-		return s.adaptiveFeedPage(db, viewer, 0)
-	}
-	items := make([]blogView, 0, pageSize+1)
-	head := feedPrimaryIDs(db, viewer, 0, 0)
-	err := s.blogsQuery(db, viewer).Select(s.blogColumns()+", b.notification_mode").
-		Joins("JOIN (?) AS head ON head.id = b.id", head).Order("b.id DESC").Find(&items).Error
-	return items, err
-}
-
-func (s *Service) inboxPage(ctx context.Context, viewer uint64, notifications bool) ([]blogView, error) {
-	key := s.inboxProofKey(viewer, notifications)
-	allowRebuild := !notifications || !s.inboxClocks
-	proof := s.readInboxProof(ctx, key, viewer, notifications)
-	if allowRebuild || proof.valid() {
-		items, err := s.loadInboxPage(ctx, viewer, notifications, key, proof, allowRebuild)
-		if !errors.Is(err, errInboxRebuild) {
-			return items, err
-		}
-	}
-	return s.rebuildNotificationPage(ctx, viewer, key)
+	return s.rebuildNotificationPage(ctx, viewer)
 }
 
 // NewInboxWarmer reads just the Social data needed to build notification proofs.
@@ -109,23 +52,23 @@ func NewInboxWarmer(db *gorm.DB, cache, notificationCache *redis.Client, logger 
 	s := New(db, cache, logger)
 	s.skipAuthorProfiles = true
 	s.ConfigureNotificationCache(notificationCache)
-	s.ConfigureInboxClocks(true, maxConnections)
+	s.ConfigureNotificationRebuild(maxConnections)
 	return s
 }
 
 // WarmNotificationPage uses the same snapshot and Redis proof as normal reads.
 func (s *Service) WarmNotificationPage(ctx context.Context, viewer uint64) error {
-	if _, err := s.inboxPage(ctx, viewer, true); err != nil {
+	if _, err := s.inboxPage(ctx, viewer); err != nil {
 		return err
 	}
-	proof := s.readInboxProof(ctx, s.inboxProofKey(viewer, true), viewer, true)
+	proof := s.readInboxProof(ctx, viewer)
 	if proof.Clock == nil {
 		return errors.New("notification cache proof was not stored")
 	}
 	return nil
 }
 
-func (s *Service) rebuildNotificationPage(ctx context.Context, viewer uint64, key string) ([]blogView, error) {
+func (s *Service) rebuildNotificationPage(ctx context.Context, viewer uint64) ([]blogView, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
 	defer cancel()
 	for {
@@ -144,12 +87,9 @@ func (s *Service) rebuildNotificationPage(ctx context.Context, viewer uint64, ke
 			s.inboxMetric(true, "overload")
 			return nil, errNotificationRebuildBusy
 		case <-flight.(chan struct{}):
-			proof := s.readInboxProof(ctx, key, viewer, true)
-			if proof.valid() {
-				items, err := s.loadInboxPage(ctx, viewer, true, key, proof, false)
-				if !errors.Is(err, errInboxRebuild) {
-					return items, err
-				}
+			items, err := s.loadInboxPage(ctx, viewer, false)
+			if !errors.Is(err, errInboxRebuild) {
+				return items, err
 			}
 		}
 	}
@@ -171,34 +111,41 @@ func (s *Service) rebuildNotificationPage(ctx context.Context, viewer uint64, ke
 		}
 	}
 	defer func() { <-s.notificationReads }()
-	proof := s.readInboxProof(ctx, key, viewer, true)
-	return s.loadInboxPage(ctx, viewer, true, key, proof, true)
+	return s.loadInboxPage(ctx, viewer, true)
 }
 
-func (s *Service) loadInboxPage(ctx context.Context, viewer uint64, notifications bool, key string, proof inboxProof, allowRebuild bool) ([]blogView, error) {
+func (s *Service) loadInboxPage(ctx context.Context, viewer uint64, allowRebuild bool) ([]blogView, error) {
+	proof := s.readInboxProof(ctx, viewer)
+	if proof.Clock == nil && !allowRebuild {
+		return nil, errInboxRebuild
+	}
 	var refreshed inboxProof
 	var items []blogView
 	repair := proof.missing
 	cutoff := time.Now().Add(-notificationRetention)
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		started := time.Now()
-		authors, reusable, err := s.validateInboxProof(tx, viewer, proof, &refreshed)
+		clock, err := loadInboxClock(tx, viewer)
+		if err != nil {
+			s.observeInboxSQL("version", started)
+			return err
+		}
+		authors, reusable, err := clock.changes(tx, viewer, proof.Clock)
 		s.observeInboxSQL("version", started)
 		if err != nil {
 			return err
 		}
-		// Clock-enabled feed reads use windowFeed. Legacy feed proofs require
-		// an exact version match, so only notifications can have changed authors.
+		refreshed.Clock = clock
 		started = time.Now()
-		cached, reused := s.inboxProofRows(tx, proof, viewer, notifications, reusable)
+		cached, reused := s.inboxProofRows(tx, proof, viewer, reusable)
 		if reusable && len(proof.Push)+len(proof.Pull) != 0 {
 			s.observeInboxSQL("details", started)
 		}
 		switch {
 		case reused && len(authors) == 0:
 			items = cached
-			s.inboxMetric(notifications, "hit")
-			if refreshed.Clock != nil && *refreshed.Clock != *proof.Clock {
+			s.inboxMetric(true, "hit")
+			if *clock != *proof.Clock {
 				refreshed.Push, refreshed.Pull = proof.Push, proof.Pull
 			} else {
 				refreshed = inboxProof{}
@@ -214,12 +161,12 @@ func (s *Service) loadInboxPage(ctx context.Context, viewer uint64, notification
 				return errInboxRebuild
 			}
 			started = time.Now()
-			s.inboxMetric(notifications, "authority")
-			items, err = s.inboxAuthoritative(tx, viewer, notifications, cutoff)
+			s.inboxMetric(true, "authority")
+			items, err = s.boundedNotificationHead(tx, viewer, cutoff)
 			s.observeInboxSQL("rebuild", started)
 			repair = true
 		}
-		if err == nil && refreshed.valid() {
+		if err == nil {
 			for _, item := range items {
 				if item.NotificationMode == notificationPull || item.CreatedAt.Before(cutoff) {
 					refreshed.Pull = append(refreshed.Pull, item.ID)
@@ -233,7 +180,10 @@ func (s *Service) loadInboxPage(ctx context.Context, viewer uint64, notification
 	if err != nil {
 		return nil, err
 	}
-	if notifications && (repair || refreshed.valid()) {
+	if s.notificationCache == nil {
+		return items, nil
+	}
+	if repair || refreshed.Clock != nil {
 		recent := make([]blogView, 0, len(items))
 		for _, row := range items {
 			if !row.CreatedAt.Before(cutoff) && (repair || !slices.Contains(proof.Push, row.ID)) {
@@ -242,53 +192,32 @@ func (s *Service) loadInboxPage(ctx context.Context, viewer uint64, notification
 		}
 		s.repairNotificationCache(ctx, viewer, recent)
 	}
-	if refreshed.valid() {
+	if refreshed.Clock != nil {
 		cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 		defer cancel()
 		payload, _ := json.Marshal(refreshed)
-		ttl := inboxProofTTL
-		if s.inboxClocks {
-			ttl = clockInboxProofTTL + time.Duration(viewer%30)*time.Second
-		}
-		_ = replaceInboxProof.Run(cacheCtx, s.notificationCache, []string{key}, proof.payload, payload, ttl.Milliseconds()).Err()
+		ttl := clockInboxProofTTL + time.Duration(viewer%30)*time.Second
+		_ = replaceInboxProof.Run(cacheCtx, s.notificationCache, []string{inboxProofKey(viewer)}, proof.payload, payload, ttl.Milliseconds()).Err()
 	}
 	return items, nil
 }
 
-func (proof inboxProof) valid() bool { return proof.Version != "" || proof.Clock != nil }
-
-func (s *Service) validateInboxProof(tx *gorm.DB, viewer uint64, proof inboxProof, refreshed *inboxProof) ([]uint64, bool, error) {
-	if s.inboxClocks {
-		clock, err := loadInboxClock(tx, viewer)
-		if err != nil {
-			return nil, false, err
-		}
-		refreshed.Clock = clock
-		return clock.changes(tx, viewer, proof.Clock)
+func (s *Service) readInboxProof(ctx context.Context, viewer uint64) inboxProof {
+	if s.notificationCache == nil {
+		return inboxProof{}
 	}
-	version, err := inboxVersion(tx, viewer)
-	refreshed.Version = version
-	return nil, version != "" && proof.Version == version, err
-}
-
-func (s *Service) readInboxProof(ctx context.Context, key string, viewer uint64, notifications bool) inboxProof {
 	cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
-	payload, err := s.notificationCache.Get(cacheCtx, key).Result()
+	payload, err := s.notificationCache.Get(cacheCtx, inboxProofKey(viewer)).Result()
 	var proof inboxProof
-	if err != nil || json.Unmarshal([]byte(payload), &proof) != nil || !proof.valid() {
+	if err != nil || json.Unmarshal([]byte(payload), &proof) != nil || proof.Clock == nil {
 		return inboxProof{payload: payload}
 	}
 	proof.payload = payload
-	limit := pageSize + 1
-	if notifications {
-		limit = notificationLimit
-	}
-	total := len(proof.Push) + len(proof.Pull)
-	if total > limit {
+	if len(proof.Push)+len(proof.Pull) > notificationLimit {
 		return inboxProof{payload: payload}
 	}
-	if notifications && len(proof.Push) > 0 {
+	if len(proof.Push) > 0 {
 		args := make([]any, 2, 2+len(proof.Push))
 		args[0], args[1] = "ZMSCORE", notificationKey(viewer)
 		for _, id := range proof.Push {
@@ -297,14 +226,11 @@ func (s *Service) readInboxProof(ctx context.Context, key string, viewer uint64,
 		// ZMSCORE returns nil per missing member (including a partial loss).
 		values, err := s.notificationCache.Do(cacheCtx, args...).Slice()
 		proof.missing = err != nil || len(values) != len(proof.Push) || slices.Contains(values, nil)
-		if proof.missing && !s.inboxClocks {
-			return inboxProof{payload: payload}
-		}
 	}
 	return proof
 }
 
-func (s *Service) inboxProofRows(tx *gorm.DB, proof inboxProof, viewer uint64, notifications, reusable bool) ([]blogView, bool) {
+func (s *Service) inboxProofRows(tx *gorm.DB, proof inboxProof, viewer uint64, reusable bool) ([]blogView, bool) {
 	if !reusable {
 		return nil, false
 	}
@@ -315,11 +241,9 @@ func (s *Service) inboxProofRows(tx *gorm.DB, proof inboxProof, viewer uint64, n
 	}
 	ids := append(proof.Push, proof.Pull...)
 	query := s.blogsQuery(tx, viewer).Select(s.blogColumns()+", b.notification_mode").Where("b.id IN ?", ids).
-		Joins("JOIN social_follows f ON f.follow_user_id = b.user_id AND f.user_id = ?", viewer)
-	if notifications {
-		query = query.Where("b.create_time >= TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP)", -int(notificationRetention/time.Second)).Order("b.create_time DESC")
-	}
-	err := query.Order("b.id DESC").Find(&items).Error
+		Joins("JOIN social_follows f ON f.follow_user_id = b.user_id AND f.user_id = ?", viewer).
+		Where("b.create_time >= TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP)", -int(notificationRetention/time.Second))
+	err := query.Order("b.create_time DESC, b.id DESC").Find(&items).Error
 	return items, err == nil && len(items) == total
 }
 

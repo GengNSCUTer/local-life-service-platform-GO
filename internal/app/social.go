@@ -15,11 +15,9 @@ import (
 func (c *clients) socialService(cfg config.Config, logger *slog.Logger) *social.Service {
 	s := social.New(c.mysql, c.redis, logger)
 	s.ConfigureNotificationCache(c.notificationRedis)
-	s.ConfigureCapacity(cfg.SocialCounterBuckets, cfg.SocialDetailCache, cfg.SocialBoundedFeed, cfg.SocialWriteLimit, cfg.SocialFanoutWorkers)
+	s.ConfigureCapacity(cfg.SocialCounterBuckets, cfg.SocialDetailCache, cfg.SocialWriteLimit, cfg.SocialFanoutWorkers)
 	s.ConfigureCounterLayout(cfg.SocialCounterBucketCount, cfg.SocialCounterBucketHash)
-	s.ConfigureInboxReads(cfg.SocialInboxReads)
-	s.ConfigureInboxClocks(cfg.SocialInboxClocks, cfg.MySQLMaxOpenConns)
-	s.ConfigureAdaptiveFeed(cfg.SocialAdaptiveFeed)
+	s.ConfigureNotificationRebuild(cfg.MySQLMaxOpenConns)
 	s.ConfigureLocalDetailCache(cfg.SocialDetailL1)
 	s.ConfigureFanoutBalance(cfg.SocialBalanceFanout)
 	s.ConfigureOutboxBatch(cfg.SocialOutboxBatch)

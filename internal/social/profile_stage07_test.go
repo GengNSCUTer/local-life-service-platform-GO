@@ -37,7 +37,6 @@ func TestStage07WarmInbox(t *testing.T) {
 	}
 	command := exec.CommandContext(ctx, "go", "run", "./app/social/worker", "warm-social-inbox", "11")
 	command.Dir = "../.."
-	command.Env = append(os.Environ(), "SOCIAL_INBOX_READS=true", "SOCIAL_INBOX_CLOCKS=true")
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("warm inbox with Social credentials: %v\n%s", err, output)
 	}

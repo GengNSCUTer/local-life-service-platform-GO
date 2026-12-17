@@ -16,6 +16,17 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestFeedServiceDefaults(t *testing.T) {
+	s := New(nil, nil, nil)
+	if s.fanoutWorkers < 1 || cap(s.notificationReads) != 8 || cap(s.notificationQueue) != 32 {
+		t.Fatalf("unexpected defaults: fanout=%d reads=%d queue=%d", s.fanoutWorkers, cap(s.notificationReads), cap(s.notificationQueue))
+	}
+	s.ConfigureNotificationRebuild(4)
+	if cap(s.notificationReads) != 1 || cap(s.notificationQueue) != 4 {
+		t.Fatal("notification rebuild limits did not follow connection budget")
+	}
+}
+
 func TestFeedEventCodec(t *testing.T) {
 	var last string
 	for _, e := range []feedEvent{{9, 1, 1, 0}, {10, 2, 7, 3}, {1 << 53, 3, 8, 4}, {1<<53 + 1, 3, 9, 8}, {math.MaxUint64, math.MaxUint64, math.MaxUint64, math.MaxUint64 - 1}} {
@@ -72,7 +83,7 @@ func TestFeedEventCurrentRead(t *testing.T) {
 		if err := advancePublication(other, author, &first); err != nil {
 			return err
 		}
-		return advancePublication(other, author+publicationShards, nil)
+		return advancePublication(other, author+publicationShards, &feedEvent{})
 	}); err != nil {
 		t.Fatal(err)
 	}

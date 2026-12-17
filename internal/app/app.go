@@ -153,9 +153,6 @@ func PrepareSeckill(ctx context.Context, cfg config.Config, logger *slog.Logger,
 }
 
 func WarmSocialInbox(ctx context.Context, cfg config.Config, logger *slog.Logger, viewers []uint64) (warmed int, warmErr error) {
-	if !cfg.SocialInboxReads || !cfg.SocialInboxClocks {
-		return 0, errors.New("enable SOCIAL_INBOX_READS and SOCIAL_INBOX_CLOCKS first")
-	}
 	deps, err := openClients(cfg, false)
 	if err != nil {
 		return 0, err

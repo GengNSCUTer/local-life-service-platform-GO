@@ -146,9 +146,10 @@ func (s *Service) notifyBatch(ctx context.Context, event publishedBlog, last, en
 	if err != nil || len(followers) == 0 {
 		return followers, err
 	}
-	if s.inboxReads && s.inboxClocks {
-		s.pushFeedEvent(ctx, event, followers)
+	if s.notificationCache == nil {
+		return followers, errors.New("notification cache unavailable")
 	}
+	s.pushFeedEvent(ctx, event, followers)
 	blogID := strconv.FormatUint(event.BlogID, 10)
 	_, err = s.notificationCache.Pipelined(ctx, func(pipe redis.Pipeliner) error {
 		for _, id := range followers {
@@ -179,10 +180,6 @@ if inserted > 0 then
 end
 return inserted
 `)
-
-func (s *Service) loadNotifications(ctx context.Context, viewer uint64) ([]blogView, error) {
-	return s.notificationHead(s.db.WithContext(ctx), viewer)
-}
 
 // When this bounded slice of the global timeline fills a page, all older
 // publications can be skipped. Sparse feeds use the author index instead.
@@ -254,10 +251,6 @@ func (s *Service) notificationRows(db *gorm.DB, viewer uint64, ids []uint64) ([]
 	return items, err
 }
 
-func (s *Service) notificationHead(db *gorm.DB, viewer uint64) ([]blogView, error) {
-	return s.notificationHeadForAuthors(db, viewer, nil)
-}
-
 func (s *Service) notificationHeadForAuthors(db *gorm.DB, viewer uint64, authors []uint64) ([]blogView, error) {
 	items := make([]blogView, 0)
 	head := notificationCandidates(db, viewer, authors, notificationLimit, time.Now().Add(-notificationRetention)).Select("recent.id, recent.create_time")
@@ -282,19 +275,11 @@ func notificationCandidates(db *gorm.DB, viewer uint64, authors []uint64, perAut
 func (s *Service) notifications(c *gin.Context) {
 	ctx, cancel, viewer := requestContext(c)
 	defer cancel()
-	if s.inboxReads {
-		items, err := s.inboxPage(ctx, viewer, true)
-		if errors.Is(err, errNotificationRebuildBusy) {
-			c.Header("Retry-After", "1")
-			httpx.Respond(c, http.StatusServiceUnavailable, err.Error(), nil)
-			return
-		}
-		s.respond(c, items, err)
+	items, err := s.inboxPage(ctx, viewer)
+	if errors.Is(err, errNotificationRebuildBusy) {
+		c.Header("Retry-After", "1")
+		httpx.Respond(c, http.StatusServiceUnavailable, err.Error(), nil)
 		return
-	}
-	items, err := s.loadNotifications(ctx, viewer)
-	if err == nil {
-		s.repairNotificationCache(ctx, viewer, items)
 	}
 	s.respond(c, items, err)
 }

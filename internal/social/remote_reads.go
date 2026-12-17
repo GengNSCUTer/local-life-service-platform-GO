@@ -105,7 +105,7 @@ func (s *Service) Common(ctx context.Context, viewer, other, after uint64, limit
 }
 
 func (s *Service) Feed(ctx context.Context, viewer, before uint64) (feedPage, error) {
-	items, err := s.feedRows(ctx, viewer, before)
+	items, err := s.windowFeed(ctx, viewer, before)
 	if err == nil {
 		err = s.finishFeed(ctx, items)
 	}
@@ -113,16 +113,8 @@ func (s *Service) Feed(ctx context.Context, viewer, before uint64) (feedPage, er
 }
 
 func (s *Service) Notifications(ctx context.Context, viewer uint64) ([]blogView, error) {
-	if s.inboxReads {
-		items, err := s.inboxPage(ctx, viewer, true)
-		if err == nil {
-			err = s.hydrate(ctx, items)
-		}
-		return items, err
-	}
-	items, err := s.loadNotifications(ctx, viewer)
+	items, err := s.inboxPage(ctx, viewer)
 	if err == nil {
-		s.repairNotificationCache(ctx, viewer, items)
 		err = s.hydrate(ctx, items)
 	}
 	return items, err

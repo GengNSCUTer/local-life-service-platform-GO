@@ -46,9 +46,7 @@ func TestNotificationRecovery(t *testing.T) {
 	defer cache.Close()
 	ctx := t.Context()
 	s := New(db, cache, slog.Default())
-	s.ConfigureInboxReads(true)
-	s.ConfigureInboxClocks(true, 32)
-	s.ConfigureAdaptiveFeed(true)
+	s.ConfigureNotificationRebuild(32)
 	exec := func(query string, args ...any) {
 		t.Helper()
 		if err := db.WithContext(ctx).Exec(query, args...).Error; err != nil {
@@ -104,7 +102,7 @@ func TestNotificationRecovery(t *testing.T) {
 		if res.Code != 200 || err != nil {
 			t.Fatalf("notification read: status=%d error=%v", res.Code, err)
 		}
-		want, err := s.loadNotifications(ctx, viewer)
+		want, err := s.notificationHeadForAuthors(db.WithContext(ctx), viewer, nil)
 		if err != nil || !slices.EqualFunc(payload.Data, want, func(a, b blogView) bool { return a.ID == b.ID }) {
 			t.Fatalf("notification page disagrees with SQL: status=%d len=%d expected=%d error=%v", res.Code, len(payload.Data), len(want), err)
 		}
@@ -113,7 +111,7 @@ func TestNotificationRecovery(t *testing.T) {
 	if items := read(); len(items) != 100 || items[0].ID != pullPost || items[1].ID != lastPush || items[99].ID != firstPush+1 {
 		t.Fatalf("unexpected initial notification page: %+v", items)
 	}
-	if proof, err := cache.Exists(ctx, s.inboxProofKey(viewer, true)).Result(); err != nil || proof != 1 {
+	if proof, err := cache.Exists(ctx, inboxProofKey(viewer)).Result(); err != nil || proof != 1 {
 		t.Fatalf("notification proof missing after authority query: %d %v", proof, err)
 	}
 	read()
@@ -131,6 +129,8 @@ func TestNotificationRecovery(t *testing.T) {
 	if err := cache.ZScore(ctx, key, fmt.Sprint(lastPush)).Err(); err != nil {
 		t.Fatalf("read repair did not restore a missing member: %v", err)
 	}
+	s.notificationCache = nil
+	read()
 	closedCache := redis.NewClient(&redis.Options{Addr: addr})
 	closedCache.Close()
 	s.ConfigureNotificationCache(closedCache)
@@ -138,7 +138,7 @@ func TestNotificationRecovery(t *testing.T) {
 	s.ConfigureNotificationCache(cache)
 	assertFeed := func(expected uint64) {
 		t.Helper()
-		items, err := s.feedRows(ctx, viewer, 0)
+		items, err := s.windowFeed(ctx, viewer, 0)
 		if err != nil || len(items) != pageSize+1 || items[0].ID != expected {
 			t.Fatalf("feed page: expected %d first: %+v %v", expected, items, err)
 		}
@@ -152,15 +152,6 @@ func TestNotificationRecovery(t *testing.T) {
 			t.Fatalf("feed read restored notification cache: exists=%d err=%v", n, err)
 		}
 	}
-	// The legacy feed proof must remain independent of notification members.
-	s.ConfigureInboxClocks(false, 32)
-	assertFeed(pastPost)
-	if proof := s.readInboxProof(ctx, s.inboxProofKey(viewer, false), viewer, false); proof.Version == "" || len(proof.Push) == 0 || proof.missing {
-		t.Fatal("legacy feed proof depends on missing notification members")
-	}
-	assertNoNotificationRepair()
-	s.ConfigureInboxClocks(true, 32)
-
 	windowKey := feedWindowKey(viewer)
 	readWindow := func(expected uint64) (feedWindow, string) {
 		t.Helper()
@@ -182,7 +173,7 @@ func TestNotificationRecovery(t *testing.T) {
 	if err := s.changeFollow(ctx, viewer, ordinary, false); err != nil {
 		t.Fatal(err)
 	}
-	empty, err := s.feedRows(ctx, viewer, 0)
+	empty, err := s.windowFeed(ctx, viewer, 0)
 	if err != nil || len(empty) != 1 || empty[0].ID != pullPost {
 		t.Fatalf("unfollowed authors still visible: %+v %v", empty, err)
 	}
@@ -233,7 +224,7 @@ func TestNotificationRecovery(t *testing.T) {
 		t.Fatal("notifications omitted a committed publication awaiting fanout")
 	}
 	assertFeed(newPost)
-	if err := cache.Del(ctx, key, windowKey, s.inboxProofKey(viewer, true)).Err(); err != nil {
+	if err := cache.Del(ctx, key, windowKey, inboxProofKey(viewer)).Err(); err != nil {
 		t.Fatal(err)
 	}
 	for range cap(s.notificationReads) {

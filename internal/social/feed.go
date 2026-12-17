@@ -1,8 +1,6 @@
 package social
 
 import (
-	"context"
-	"database/sql"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,10 +11,6 @@ import (
 const feedProbeSpan = 4096
 const feedAuthorBatch = 64
 const feedAuthorFallbackLimit = 2000
-
-func feedPrimaryIDs(db *gorm.DB, viewer, before, floor uint64) *gorm.DB {
-	return feedPrimaryIDsLimit(db, viewer, before, floor, pageSize+1)
-}
 
 func feedPrimaryIDsLimit(db *gorm.DB, viewer, before, floor uint64, limit int) *gorm.DB {
 	query := db.Table("tb_blog AS candidate FORCE INDEX (PRIMARY)").Select("STRAIGHT_JOIN candidate.id").
@@ -75,16 +69,6 @@ func authorFeedIDsLimit(tx *gorm.DB, authors []uint64, before uint64, limit int)
 		ids = mergeFeedIDs(limit, ids, group)
 	}
 	return ids, nil
-}
-
-func (s *Service) adaptiveFeed(ctx context.Context, viewer, before uint64) ([]blogView, error) {
-	var items []blogView
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var err error
-		items, err = s.adaptiveFeedPage(tx, viewer, before)
-		return err
-	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	return items, err
 }
 
 func (s *Service) adaptiveFeedPage(tx *gorm.DB, viewer, before uint64) ([]blogView, error) {

@@ -43,7 +43,6 @@ type Config struct {
 	SocialPullMinFollowers int
 	SocialCounterBuckets   bool
 	SocialDetailCache      bool
-	SocialBoundedFeed      bool
 	SocialWriteLimit       int
 	SocialFanoutWorkers    int
 	MediaUploadLimit       int
@@ -79,9 +78,6 @@ type Config struct {
 	SocialDetailL1           bool
 	SocialCounterBucketCount int
 	SocialCounterBucketHash  bool
-	SocialAdaptiveFeed       bool
-	SocialInboxReads         bool
-	SocialInboxClocks        bool
 	SocialBalanceFanout      bool
 	SocialOutboxBatch        int
 
@@ -137,7 +133,6 @@ func Load() Config {
 	socialBuckets, _ := strconv.ParseBool(env("SOCIAL_COUNTER_BUCKETS", "true"))
 	socialCache, _ := strconv.ParseBool(env("SOCIAL_DETAIL_CACHE", "true"))
 	socialDetailL1, _ := strconv.ParseBool(env("SOCIAL_DETAIL_L1", "false"))
-	socialFeed, _ := strconv.ParseBool(env("SOCIAL_BOUNDED_FEED", "false"))
 	return Config{
 		HTTPAddr:               env("HTTP_ADDR", "127.0.0.1:8080"),
 		HTTPIdleTimeout:        durationEnv("HTTP_IDLE_TIMEOUT", time.Minute),
@@ -169,7 +164,6 @@ func Load() Config {
 		SocialPullMinFollowers: nonNegativeIntEnv("SOCIAL_PULL_MIN_FOLLOWERS", 10000),
 		SocialCounterBuckets:   socialBuckets,
 		SocialDetailCache:      socialCache,
-		SocialBoundedFeed:      socialFeed,
 		SocialWriteLimit:       nonNegativeIntEnv("SOCIAL_WRITE_CONCURRENCY", 12),
 		SocialFanoutWorkers:    min(positiveIntEnv("SOCIAL_FANOUT_WORKERS", 2), 8),
 		MediaUploadLimit:       positiveIntEnv("MEDIA_UPLOAD_CONCURRENCY", 2),
@@ -205,11 +199,8 @@ func Load() Config {
 		SocialDetailL1:           socialDetailL1,
 		SocialCounterBucketCount: positiveIntEnv("SOCIAL_COUNTER_BUCKET_COUNT", 16),
 		SocialCounterBucketHash:  env("SOCIAL_COUNTER_BUCKET_HASH", "false") == "true",
-		SocialInboxReads:         env("SOCIAL_INBOX_READS", "false") == "true",
-		SocialInboxClocks:        env("SOCIAL_INBOX_CLOCKS", "false") == "true",
 		SocialBalanceFanout:      env("SOCIAL_BALANCED_FANOUT", "false") == "true",
 		SocialOutboxBatch:        positiveIntEnv("SOCIAL_OUTBOX_BATCH", 32),
-		SocialAdaptiveFeed:       env("SOCIAL_ADAPTIVE_FEED", "false") == "true",
 
 		SeckillRedisRebalance:    seckillRedisRebalance,
 		SeckillStockBucketSpread: stockBucketSpread,

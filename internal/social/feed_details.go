@@ -44,7 +44,9 @@ func (s *Service) windowRows(tx *gorm.DB, viewer uint64, ids []uint64) ([]blogVi
 	return items, nil
 }
 
-// feedRows returns one complete window or replaces it with a legacy page.
+// windowFeed marks every windowRows result, including pages built from SQL IDs.
+// If the row count differs, adaptiveFeedPage replaces the entire page with
+// unmarked SQL rows that need normal profile hydration.
 func (s *Service) finishFeed(ctx context.Context, items []blogView) error {
 	if len(items) == 0 || !items[0].windowRow {
 		return s.hydrate(ctx, items)
