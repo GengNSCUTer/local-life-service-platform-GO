@@ -146,6 +146,9 @@ func (s *Service) notifyBatch(ctx context.Context, event publishedBlog, last, en
 	if err != nil || len(followers) == 0 {
 		return followers, err
 	}
+	if s.inboxReads && s.inboxClocks {
+		s.pushFeedEvent(ctx, event, followers)
+	}
 	blogID := strconv.FormatUint(event.BlogID, 10)
 	_, err = s.notificationCache.Pipelined(ctx, func(pipe redis.Pipeliner) error {
 		for _, id := range followers {

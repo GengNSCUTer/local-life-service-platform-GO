@@ -16,7 +16,7 @@ type inboxClock struct {
 	Revision [publicationShards]uint64 `json:"revision"`
 }
 
-func advancePublication(tx *gorm.DB, author uint64) error {
+func advancePublication(tx *gorm.DB, author uint64, event *feedEvent) error {
 	shard := author % publicationShards
 	updated := tx.Exec("UPDATE social_publication_clocks SET revision = revision + 1 WHERE shard = ?", shard)
 	if updated.Error != nil {
@@ -24,6 +24,16 @@ func advancePublication(tx *gorm.DB, author uint64) error {
 	}
 	if updated.RowsAffected != 1 {
 		return errors.New("publication clock shard is missing")
+	}
+	if event != nil {
+		// Earlier shop/follower reads may have established an old RR snapshot.
+		// Read current values after acquiring this shard's publication lock.
+		if err := tx.Raw(`SELECT c.revision, COALESCE(a.publication_revision, 0)
+            FROM social_publication_clocks c
+            LEFT JOIN social_author_revisions a ON a.user_id = ?
+            WHERE c.shard = ? FOR UPDATE`, author, shard).Row().Scan(&event.Revision, &event.Previous); err != nil {
+			return err
+		}
 	}
 	return tx.Exec(`INSERT INTO social_author_revisions (user_id, revision, publication_revision)
 		SELECT ?, 1, clock.revision FROM social_publication_clocks clock WHERE clock.shard = ?

@@ -143,6 +143,7 @@ func (s *Service) publish(ctx context.Context, author uint64, input BlogInput) (
 		}
 	}
 	item := Blog{ShopID: input.ShopID, UserID: author, Title: input.Title, Images: input.Images, Content: input.Content}
+	var event *feedEvent
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if s.shopExists == nil {
 			var shop struct{ ID uint64 }
@@ -173,8 +174,14 @@ func (s *Service) publish(ctx context.Context, author uint64, input BlogInput) (
 				return err
 			}
 		}
-		return advancePublication(tx, author)
+		if s.inboxReads && s.inboxClocks {
+			event = &feedEvent{ID: item.ID, Author: author}
+		}
+		return advancePublication(tx, author, event)
 	})
+	if err == nil && event != nil {
+		s.cachePublication(ctx, *event, item.NotificationMode == notificationPull)
+	}
 	if err == nil && s.detailCache {
 		s.clearDetailCache(ctx, item.ID)
 	}
