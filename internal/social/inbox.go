@@ -31,8 +31,8 @@ end
 return false
 `)
 
-// Fanout writes one bounded push inbox per viewer. Feed and notifications use
-// separate proofs because their ordering and retention rules differ.
+// inboxProof caches notification pages and legacy feed pages when clocks are disabled.
+// With clocks enabled, notifications still use inboxProof and feeds use feedWindow.
 type inboxProof struct {
 	Version string      `json:"version,omitempty"`
 	Clock   *inboxClock `json:"clock,omitempty"`
@@ -187,27 +187,14 @@ func (s *Service) loadInboxPage(ctx context.Context, viewer uint64, notification
 		if err != nil {
 			return err
 		}
-		candidates := proof
-		feedDelta := !notifications && reusable && len(authors) != 0
-		if feedDelta {
-			started = time.Now()
-			fresh, err := authorFeedIDs(tx, authors, 0)
-			s.observeInboxSQL("merge", started)
-			if err != nil {
-				return err
-			}
-			candidates.Push = mergeFeedIDs(pageSize+1, proof.Push, proof.Pull, fresh)
-			candidates.Pull = nil
-		}
+		// Clock-enabled feed reads use windowFeed. Legacy feed proofs require
+		// an exact version match, so only notifications can have changed authors.
 		started = time.Now()
-		cached, reused := s.inboxProofRows(tx, candidates, viewer, notifications, reusable)
-		if reusable && len(candidates.Push)+len(candidates.Pull) != 0 {
+		cached, reused := s.inboxProofRows(tx, proof, viewer, notifications, reusable)
+		if reusable && len(proof.Push)+len(proof.Pull) != 0 {
 			s.observeInboxSQL("details", started)
 		}
 		switch {
-		case reused && feedDelta:
-			items = cached
-			s.inboxMetric(false, "delta")
 		case reused && len(authors) == 0:
 			items = cached
 			s.inboxMetric(notifications, "hit")

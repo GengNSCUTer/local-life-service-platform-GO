@@ -45,10 +45,6 @@ func mergeFeedIDs(limit int, groups ...[]uint64) []uint64 {
 
 // Constant author predicates let MySQL start each range directly at the cursor.
 // Any author can contribute at most one full page to a global page.
-func authorFeedIDs(tx *gorm.DB, authors []uint64, before uint64) ([]uint64, error) {
-	return authorFeedIDsLimit(tx, authors, before, pageSize+1)
-}
-
 func authorFeedIDsLimit(tx *gorm.DB, authors []uint64, before uint64, limit int) ([]uint64, error) {
 	if limit <= 0 {
 		return nil, nil

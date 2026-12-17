@@ -138,7 +138,7 @@ func TestNotificationRecovery(t *testing.T) {
 	s.ConfigureNotificationCache(cache)
 	assertFeed := func(expected uint64) {
 		t.Helper()
-		items, err := s.inboxPage(ctx, viewer, false)
+		items, err := s.feedRows(ctx, viewer, 0)
 		if err != nil || len(items) != pageSize+1 || items[0].ID != expected {
 			t.Fatalf("feed page: expected %d first: %+v %v", expected, items, err)
 		}
@@ -152,20 +152,41 @@ func TestNotificationRecovery(t *testing.T) {
 			t.Fatalf("feed read restored notification cache: exists=%d err=%v", n, err)
 		}
 	}
+	// The legacy feed proof must remain independent of notification members.
+	s.ConfigureInboxClocks(false, 32)
 	assertFeed(pastPost)
-	assertNoNotificationRepair()
-	if proof := s.readInboxProof(ctx, s.inboxProofKey(viewer, false), viewer, false); len(proof.Push) == 0 || proof.missing {
-		t.Fatal("feed proof depends on missing notification members")
+	if proof := s.readInboxProof(ctx, s.inboxProofKey(viewer, false), viewer, false); proof.Version == "" || len(proof.Push) == 0 || proof.missing {
+		t.Fatal("legacy feed proof depends on missing notification members")
 	}
+	assertNoNotificationRepair()
+	s.ConfigureInboxClocks(true, 32)
+
+	windowKey := feedWindowKey(viewer)
+	readWindow := func(expected uint64) (feedWindow, string) {
+		t.Helper()
+		raw, err := cache.Get(ctx, windowKey).Result()
+		if err != nil {
+			t.Fatal(err)
+		}
+		window := decodeFeedWindow(viewer, raw)
+		if window.Clock == nil || len(window.IDs) == 0 || window.IDs[0] != expected {
+			t.Fatalf("expected feed window headed by %d, got %+v", expected, window)
+		}
+		return window, raw
+	}
+	assertFeed(pastPost)
+	readWindow(pastPost)
+	assertNoNotificationRepair()
 	assertFeed(pastPost)
 	assertNoNotificationRepair()
 	if err := s.changeFollow(ctx, viewer, ordinary, false); err != nil {
 		t.Fatal(err)
 	}
-	empty, err := s.inboxPage(ctx, viewer, false)
+	empty, err := s.feedRows(ctx, viewer, 0)
 	if err != nil || len(empty) != 1 || empty[0].ID != pullPost {
 		t.Fatalf("unfollowed authors still visible: %+v %v", empty, err)
 	}
+	readWindow(pullPost)
 	exec("INSERT INTO tb_user (id, phone) VALUES (?, '19900007002')", ordinary)
 	if err := s.changeFollow(ctx, viewer, ordinary, true); err != nil {
 		t.Fatal(err)
@@ -175,27 +196,28 @@ func TestNotificationRecovery(t *testing.T) {
 	exec("ALTER TABLE tb_blog AUTO_INCREMENT = 9000")
 	exec("INSERT INTO tb_shop_type (id, name) VALUES (71, 'Social fixture')")
 	exec("INSERT INTO tb_shop (id, name, type_id, images, address, x, y) VALUES (71, 'Social fixture', 71, '', '', 0, 0)")
-	proof := s.readInboxProof(ctx, s.inboxProofKey(viewer, false), viewer, false)
-	if proof.Clock == nil {
-		t.Fatal("feed proof has no publication clock")
-	}
+	window, payload := readWindow(pastPost)
 	input := BlogInput{ShopID: 71, Title: "new post", Content: "outbox pending"}
-	// An unfollowed author in the same shard should keep the proof valid.
+	// An unfollowed author in the same shard should keep the window valid.
 	if _, err := s.publish(ctx, ordinary+publicationShards, input); err != nil {
 		t.Fatal(err)
 	}
-	refreshed := inboxProof{}
-	if changed, hit, err := s.validateInboxProof(db.WithContext(ctx), viewer, proof, &refreshed); err != nil || !hit || len(changed) != 0 {
+	clock, err := loadInboxClock(db.WithContext(ctx), viewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed, hit, err := clock.feedChanges(db.WithContext(ctx), viewer, window.Clock); err != nil || !hit || len(changed) != 0 {
 		t.Fatalf("unrelated publication invalidated the page: %v %v %v", changed, hit, err)
 	}
 	assertFeed(pastPost)
-	advanced := s.readInboxProof(ctx, s.inboxProofKey(viewer, false), viewer, false)
-	if advanced.Clock == nil || *advanced.Clock != *refreshed.Clock || !slices.Equal(advanced.Push, proof.Push) || !slices.Equal(advanced.Pull, proof.Pull) {
-		t.Fatalf("unrelated publication did not advance the cached proof: %+v", advanced.Clock)
+	advanced, _ := readWindow(pastPost)
+	shard := ordinary % publicationShards
+	if advanced.Clock.Revision[shard] <= window.Clock.Revision[shard] || *advanced.Clock != *clock || !slices.Equal(advanced.IDs, window.IDs) {
+		t.Fatalf("unrelated publication did not advance the cached window: %+v", advanced.Clock)
 	}
-	// An older concurrent reader must not replace the new proof.
-	if err := replaceInboxProof.Run(ctx, cache, []string{s.inboxProofKey(viewer, false)}, proof.payload, proof.payload, 60000).Err(); !errors.Is(err, redis.Nil) {
-		t.Fatalf("outdated proof could replace a newer snapshot: %v", err)
+	// An older concurrent reader must not replace the new window.
+	if err := replaceInboxProof.Run(ctx, cache, []string{windowKey}, payload, payload, 60000).Err(); !errors.Is(err, redis.Nil) {
+		t.Fatalf("outdated window could replace a newer snapshot: %v", err)
 	}
 	newPost, err := s.publish(ctx, ordinary, input)
 	if err != nil {
@@ -205,12 +227,13 @@ func TestNotificationRecovery(t *testing.T) {
 		t.Fatal("push publication has no pending event")
 	}
 	assertFeed(newPost)
+	readWindow(newPost)
 	assertNoNotificationRepair()
 	if items := read(); items[0].ID != newPost {
 		t.Fatal("notifications omitted a committed publication awaiting fanout")
 	}
 	assertFeed(newPost)
-	if err := cache.Del(ctx, key, s.inboxProofKey(viewer, false), s.inboxProofKey(viewer, true)).Err(); err != nil {
+	if err := cache.Del(ctx, key, windowKey, s.inboxProofKey(viewer, true)).Err(); err != nil {
 		t.Fatal(err)
 	}
 	for range cap(s.notificationReads) {
@@ -224,6 +247,7 @@ func TestNotificationRecovery(t *testing.T) {
 		t.Fatalf("notification rebuild overload: status=%d retry=%q", busyResponse.Code, busyResponse.Header().Get("Retry-After"))
 	}
 	assertFeed(newPost)
+	readWindow(newPost)
 	for range cap(s.notificationReads) {
 		<-s.notificationReads
 	}

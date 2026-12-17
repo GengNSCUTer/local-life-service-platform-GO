@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 	"gorm.io/driver/mysql"
@@ -79,6 +80,62 @@ func TestFeedEventCurrentRead(t *testing.T) {
 	}
 	if first.Revision != before+1 || second.Previous != first.Revision || second.Revision != before+3 {
 		t.Fatalf("snapshot %d, first %+v, second %+v", before, first, second)
+	}
+}
+
+func TestFeedEventConcurrentFirstPublication(t *testing.T) {
+	dsn := os.Getenv("HMDP_SOCIAL_TEST_DSN")
+	if dsn == "" {
+		t.Skip("requires isolated MySQL with social migrations")
+	}
+	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	const workers = 24
+	// Consecutive fresh IDs share an index gap but use distinct clock shards.
+	base := uint64(time.Now().UnixNano())
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	start := make(chan struct{})
+	type result struct {
+		author uint64
+		event  feedEvent
+		err    error
+	}
+	results := make(chan result, workers)
+	for i := range workers {
+		go func(author uint64) {
+			<-start
+			var event feedEvent
+			err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				return advancePublication(tx, author, &event)
+			}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+			results <- result{author, event, err}
+		}(base + uint64(i))
+	}
+	close(start)
+	for range workers {
+		r := <-results
+		if r.err != nil || r.event.Previous != 0 || r.event.Revision == 0 {
+			t.Errorf("first publication for %d: event %+v, err %v", r.author, r.event, r.err)
+		}
+	}
+	var count int
+	if err := db.Raw(`SELECT COUNT(*) FROM social_author_revisions a
+		JOIN social_publication_clocks c ON c.shard = a.publication_shard
+		WHERE a.user_id >= ? AND a.user_id < ? AND a.revision = 1 AND a.publication_revision = c.revision`,
+		base, base+workers).Row().Scan(&count); err != nil || count != workers {
+		t.Errorf("correct first publications: %d of %d, err %v", count, workers, err)
+	}
+	if err := db.Exec("DELETE FROM social_author_revisions WHERE user_id >= ? AND user_id < ?", base, base+workers).Error; err != nil {
+		t.Fatal(err)
 	}
 }
 

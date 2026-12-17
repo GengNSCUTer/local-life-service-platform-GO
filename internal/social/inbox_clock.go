@@ -26,14 +26,21 @@ func advancePublication(tx *gorm.DB, author uint64, event *feedEvent) error {
 		return errors.New("publication clock shard is missing")
 	}
 	if event != nil {
-		// Earlier shop/follower reads may have established an old RR snapshot.
-		// Read current values after acquiring this shard's publication lock.
-		if err := tx.Raw(`SELECT c.revision, COALESCE(a.publication_revision, 0)
-            FROM social_publication_clocks c
-            LEFT JOIN social_author_revisions a ON a.user_id = ?
-            WHERE c.shard = ? FOR UPDATE`, author, shard).Row().Scan(&event.Revision, &event.Previous); err != nil {
+		// Insert first so concurrent new authors never lock the same empty
+		// primary-key gap with FOR UPDATE before trying to insert into it.
+		if err := tx.Exec(`INSERT INTO social_author_revisions (user_id, revision) VALUES (?, 1)
+			ON DUPLICATE KEY UPDATE revision = revision + 1`, author).Error; err != nil {
 			return err
 		}
+		// Earlier shop/follower reads may have established an old RR snapshot.
+		// Keep the previous publication revision intact until this current read.
+		if err := tx.Raw(`SELECT c.revision, a.publication_revision
+			FROM social_publication_clocks c
+			JOIN social_author_revisions a ON a.user_id = ?
+			WHERE c.shard = ? FOR UPDATE`, author, shard).Row().Scan(&event.Revision, &event.Previous); err != nil {
+			return err
+		}
+		return tx.Exec("UPDATE social_author_revisions SET publication_revision = ? WHERE user_id = ?", event.Revision, author).Error
 	}
 	return tx.Exec(`INSERT INTO social_author_revisions (user_id, revision, publication_revision)
 		SELECT ?, 1, clock.revision FROM social_publication_clocks clock WHERE clock.shard = ?
