@@ -143,8 +143,22 @@ func TestNotificationRecovery(t *testing.T) {
 			t.Fatalf("feed page: expected %d first: %+v %v", expected, items, err)
 		}
 	}
+	if err := cache.Del(ctx, key).Err(); err != nil {
+		t.Fatal(err)
+	}
+	assertNoNotificationRepair := func() {
+		t.Helper()
+		if n, err := cache.Exists(ctx, key).Result(); err != nil || n != 0 {
+			t.Fatalf("feed read restored notification cache: exists=%d err=%v", n, err)
+		}
+	}
 	assertFeed(pastPost)
+	assertNoNotificationRepair()
+	if proof := s.readInboxProof(ctx, s.inboxProofKey(viewer, false), viewer, false); len(proof.Push) == 0 || proof.missing {
+		t.Fatal("feed proof depends on missing notification members")
+	}
 	assertFeed(pastPost)
+	assertNoNotificationRepair()
 	if err := s.changeFollow(ctx, viewer, ordinary, false); err != nil {
 		t.Fatal(err)
 	}
@@ -190,6 +204,8 @@ func TestNotificationRecovery(t *testing.T) {
 	if n := count("SELECT COUNT(*) FROM social_blog_outbox WHERE blog_id = ?", newPost); n != 1 {
 		t.Fatal("push publication has no pending event")
 	}
+	assertFeed(newPost)
+	assertNoNotificationRepair()
 	if items := read(); items[0].ID != newPost {
 		t.Fatal("notifications omitted a committed publication awaiting fanout")
 	}

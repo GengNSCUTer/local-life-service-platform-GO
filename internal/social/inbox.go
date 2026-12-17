@@ -187,12 +187,27 @@ func (s *Service) loadInboxPage(ctx context.Context, viewer uint64, notification
 		if err != nil {
 			return err
 		}
+		candidates := proof
+		feedDelta := !notifications && reusable && len(authors) != 0
+		if feedDelta {
+			started = time.Now()
+			fresh, err := authorFeedIDs(tx, authors, 0)
+			s.observeInboxSQL("merge", started)
+			if err != nil {
+				return err
+			}
+			candidates.Push = mergeFeedIDs(pageSize+1, proof.Push, proof.Pull, fresh)
+			candidates.Pull = nil
+		}
 		started = time.Now()
-		cached, reused := s.inboxProofRows(tx, proof, viewer, notifications, reusable)
-		if reusable && len(proof.Push)+len(proof.Pull) != 0 {
+		cached, reused := s.inboxProofRows(tx, candidates, viewer, notifications, reusable)
+		if reusable && len(candidates.Push)+len(candidates.Pull) != 0 {
 			s.observeInboxSQL("details", started)
 		}
 		switch {
+		case reused && feedDelta:
+			items = cached
+			s.inboxMetric(false, "delta")
 		case reused && len(authors) == 0:
 			items = cached
 			s.inboxMetric(notifications, "hit")
@@ -204,9 +219,9 @@ func (s *Service) loadInboxPage(ctx context.Context, viewer uint64, notification
 			return nil
 		case reused:
 			started = time.Now()
-			items, err = s.mergeInboxChanges(tx, viewer, notifications, cached, authors)
+			items, err = s.mergeNotificationChanges(tx, viewer, cached, authors)
 			s.observeInboxSQL("merge", started)
-			s.inboxMetric(notifications, "delta")
+			s.inboxMetric(true, "delta")
 		default:
 			if !allowRebuild {
 				return errInboxRebuild
@@ -231,9 +246,7 @@ func (s *Service) loadInboxPage(ctx context.Context, viewer uint64, notification
 	if err != nil {
 		return nil, err
 	}
-	if repair || refreshed.valid() {
-		// Both endpoints share the fanout ZSET. Older Feed posts keep their IDs
-		// in the proof and stay outside the notification retention window.
+	if notifications && (repair || refreshed.valid()) {
 		recent := make([]blogView, 0, len(items))
 		for _, row := range items {
 			if !row.CreatedAt.Before(cutoff) && (repair || !slices.Contains(proof.Push, row.ID)) {
@@ -288,7 +301,7 @@ func (s *Service) readInboxProof(ctx context.Context, key string, viewer uint64,
 	if total > limit {
 		return inboxProof{payload: payload}
 	}
-	if len(proof.Push) > 0 {
+	if notifications && len(proof.Push) > 0 {
 		args := make([]any, 2, 2+len(proof.Push))
 		args[0], args[1] = "ZMSCORE", notificationKey(viewer)
 		for _, id := range proof.Push {
@@ -325,28 +338,14 @@ func (s *Service) inboxProofRows(tx *gorm.DB, proof inboxProof, viewer uint64, n
 
 // Unchanged authors can contribute only IDs that were already on the old
 // page. Each changed author can contribute at most one page of candidates.
-func (s *Service) mergeInboxChanges(tx *gorm.DB, viewer uint64, notifications bool, cached []blogView, authors []uint64) ([]blogView, error) {
-	limit := pageSize + 1
-	var fresh []blogView
-	if notifications {
-		limit = notificationLimit
-		var err error
-		fresh, err = s.notificationHeadForAuthors(tx, viewer, authors)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		ids, err := authorFeedIDs(tx, authors, 0)
-		if err != nil {
-			return nil, err
-		}
-		if err := s.blogsQuery(tx, viewer).Select(s.blogColumns()+", b.notification_mode").Where("b.id IN ?", ids).Find(&fresh).Error; err != nil {
-			return nil, err
-		}
+func (s *Service) mergeNotificationChanges(tx *gorm.DB, viewer uint64, cached []blogView, authors []uint64) ([]blogView, error) {
+	fresh, err := s.notificationHeadForAuthors(tx, viewer, authors)
+	if err != nil {
+		return nil, err
 	}
 	items := append(cached, fresh...)
 	slices.SortFunc(items, func(a, b blogView) int {
-		if notifications && !a.CreatedAt.Equal(b.CreatedAt) {
+		if !a.CreatedAt.Equal(b.CreatedAt) {
 			return b.CreatedAt.Compare(a.CreatedAt)
 		}
 		if a.ID > b.ID {
@@ -358,7 +357,7 @@ func (s *Service) mergeInboxChanges(tx *gorm.DB, viewer uint64, notifications bo
 		return 0
 	})
 	items = slices.CompactFunc(items, func(a, b blogView) bool { return a.ID == b.ID })
-	return items[:min(limit, len(items))], nil
+	return items[:min(notificationLimit, len(items))], nil
 }
 
 func (s *Service) inboxMetric(notifications bool, result string) {

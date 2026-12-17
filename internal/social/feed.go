@@ -27,6 +27,17 @@ func feedPrimaryIDs(db *gorm.DB, viewer, before, floor uint64) *gorm.DB {
 	return query
 }
 
+func mergeFeedIDs(limit int, groups ...[]uint64) []uint64 {
+	if limit <= 0 {
+		return nil
+	}
+	ids := slices.Concat(groups...)
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	slices.Reverse(ids)
+	return ids[:min(limit, len(ids))]
+}
+
 // Constant author predicates let MySQL start each range directly at the cursor.
 // Any author can contribute at most one full page to a global page.
 func authorFeedIDs(tx *gorm.DB, authors []uint64, before uint64) ([]uint64, error) {
@@ -52,17 +63,7 @@ func authorFeedIDs(tx *gorm.DB, authors []uint64, before uint64) ([]uint64, erro
 		if err := tx.Raw(query.String(), args...).Scan(&group).Error; err != nil {
 			return nil, err
 		}
-		ids = append(ids, group...)
-		slices.SortFunc(ids, func(a, b uint64) int {
-			if a > b {
-				return -1
-			}
-			if a < b {
-				return 1
-			}
-			return 0
-		})
-		ids = ids[:min(len(ids), pageSize+1)]
+		ids = mergeFeedIDs(pageSize+1, ids, group)
 	}
 	return ids, nil
 }
