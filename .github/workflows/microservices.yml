@@ -1,7 +1,7 @@
 name: Microservices
 on:
   push:
-    branches: [refactor/microservices]
+    branches: [master]
     tags: [hmdp-release-*, hmdp-deploy-*]
   pull_request:
   workflow_dispatch:
@@ -65,7 +65,7 @@ jobs:
           docker build --target worker -t "hmdp-legacy-worker:$GITHUB_SHA" .
   release:
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/refactor/microservices') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') ||
       (github.event_name == 'push' && github.ref_type == 'tag')
     needs: verify
     runs-on: ubuntu-24.04
@@ -88,11 +88,11 @@ jobs:
       - name: Verify the release commit
         if: github.ref_type == 'tag'
         run: |
-          branch_commit=$(git ls-remote --exit-code origin refs/heads/refactor/microservices | cut -f1)
+          branch_commit=$(git ls-remote --exit-code origin refs/heads/master | cut -f1)
           test "$branch_commit" = "$GITHUB_SHA"
           case "$GITHUB_REF_NAME" in
             "hmdp-release-${GITHUB_SHA:0:12}"|"hmdp-deploy-${GITHUB_SHA:0:12}") ;;
-            *) echo "Release tag must include the first 12 characters of the migration commit SHA" >&2; exit 1 ;;
+            *) echo "Release tag must include the first 12 characters of the master commit SHA" >&2; exit 1 ;;
           esac
       - name: Publish commit-tagged images
         env:

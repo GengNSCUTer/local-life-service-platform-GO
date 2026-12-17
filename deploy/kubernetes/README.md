@@ -11,7 +11,7 @@
 - Worker 的 KEDA 配置明确指定主 Topic 的实际分区数。`kafka.scalerBrokers` 和 Kafka 广播的地址都需要从 KEDA 命名空间解析。连接预算为同一 MySQL 实例的应用连接配额。用服务的副本上限、完整的上一版终止副本及一个滚动 surge 校验，MySQL 的监控、管理和其他客户端额度需另计。两次滚动之间应等待上一批 Pod 退出。
 - 配置 `ingress.host`、`ingress.className` 和 `ingress.tlsSecret`。NetworkPolicy 匹配 `networkPolicy.ingressNamespaces` 与 `networkPolicy.metricsNamespaces`，由目标集群 CNI 执行。监控发现 `app.kubernetes.io/instance=hmdp` 的 Pod 并抓取命名端口 `metrics` 的 `/metrics`，可复用项目的 [Prometheus](../prometheus) 规则。pprof 保持关闭。
 
-GitHub [发布流水线](../../.github/workflows/microservices.yml) 在 `refactor/microservices` 推送和 PR 上运行生成差异、Go、镜像与 Helm 检查。以 `hmdp-release-<SHA 前 12 位>` 标签触发镜像发布，以 `hmdp-deploy-<SHA 前 12 位>` 标签触发发布并部署。标签指向 `refactor/microservices` 当前提交，发布任务会重新核验该提交。也可在 Actions 手动选择 `refactor/microservices`。在 `microservices-release` 配置审批和允许的分支、标签，然后将环境变量 `HMDP_RELEASE_ENABLED` 设为 `true`。镜像写入 GHCR 并在流水线汇总记录每个 digest。触发部署时，环境还需提供 `HMDP_KUBECONFIG_BASE64`、`HMDP_NAMESPACE` 和只含非密钥设置的 `HMDP_HELM_VALUES`。私有镜像使用 `image.pullSecrets`。发布以 commit SHA 作为镜像标签。
+GitHub [发布流水线](../../.github/workflows/microservices.yml) 在 `master` 推送和 PR 上运行生成差异、Go、镜像与 Helm 检查。以 `hmdp-release-<SHA 前 12 位>` 标签触发镜像发布，以 `hmdp-deploy-<SHA 前 12 位>` 标签触发发布并部署。标签指向 `master` 当前提交，发布任务会重新核验该提交。也可在 Actions 手动选择 `master`。在 `microservices-release` 配置审批和允许的分支、标签，然后将环境变量 `HMDP_RELEASE_ENABLED` 设为 `true`。镜像写入 GHCR 并在流水线汇总记录每个 digest。触发部署时，环境还需提供 `HMDP_KUBECONFIG_BASE64`、`HMDP_NAMESPACE` 和只含非密钥设置的 `HMDP_HELM_VALUES`。私有镜像使用 `image.pullSecrets`。发布以 commit SHA 作为镜像标签。
 
 ```bash
 helm history hmdp -n "$namespace"
