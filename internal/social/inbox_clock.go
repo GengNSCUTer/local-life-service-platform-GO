@@ -135,12 +135,3 @@ func boundedAuthorChanges(tx *gorm.DB, viewer uint64, predicate string, args []a
 	}
 	return authors, true, nil
 }
-
-func (clock *inboxClock) changes(tx *gorm.DB, viewer uint64, prev *inboxClock) ([]uint64, bool, error) {
-	changes, reusable, err := clock.feedChanges(tx, viewer, prev)
-	var authors []uint64
-	for _, change := range changes {
-		authors = append(authors, change.UserID)
-	}
-	return authors, reusable, err
-}

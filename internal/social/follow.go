@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -26,12 +27,26 @@ func (s *Service) changeFollow(ctx context.Context, viewer, target uint64, follo
 		}
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec(`INSERT INTO social_follow_versions (user_id, revision) VALUES (?, 1)
-			ON DUPLICATE KEY UPDATE revision = revision + 1`, viewer).Error; err != nil {
+		// Serialize changes for this viewer before inspecting the relationship.
+		if err := tx.Exec(`INSERT INTO social_follow_versions (user_id, revision) VALUES (?, 0)
+			ON DUPLICATE KEY UPDATE revision = revision`, viewer).Error; err != nil {
+			return err
+		}
+		var exists bool
+		if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM social_follows WHERE user_id=? AND follow_user_id=?)`, viewer, target).Row().Scan(&exists); err != nil {
+			return err
+		}
+		if exists == follow {
+			return nil
+		}
+		if err := tx.Exec("UPDATE social_follow_versions SET revision=revision+1 WHERE user_id=?", viewer).Error; err != nil {
 			return err
 		}
 		if !follow {
-			return tx.Exec("DELETE FROM social_follows WHERE user_id = ? AND follow_user_id = ?", viewer, target).Error
+			if err := tx.Exec("DELETE FROM social_follows WHERE user_id = ? AND follow_user_id = ?", viewer, target).Error; err != nil {
+				return err
+			}
+			return removeSpecialFollow(tx, viewer, target)
 		}
 		if s.profiles == nil {
 			var account profile
@@ -42,9 +57,57 @@ func (s *Service) changeFollow(ctx context.Context, viewer, target uint64, follo
 				return err
 			}
 		}
-		return tx.Exec(`INSERT INTO social_follows (user_id, follow_user_id) VALUES (?, ?)
-			ON DUPLICATE KEY UPDATE follow_user_id = follow_user_id`, viewer, target).Error
+		if err := tx.Exec("INSERT INTO social_follows (user_id, follow_user_id) VALUES (?, ?)", viewer, target).Error; err != nil {
+			return err
+		}
+		return queueMessage(tx, viewer, target, target, "follow")
 	})
+}
+
+func removeSpecialFollow(tx *gorm.DB, viewer, author uint64) error {
+	return tx.Exec("DELETE FROM social_special_follows WHERE user_id=? AND follow_user_id=?", viewer, author).Error
+}
+
+func (s *Service) SetSpecialFollow(ctx context.Context, viewer, author uint64, enabled bool) error {
+	if viewer == 0 {
+		return errMessageLogin
+	}
+	if author == 0 || viewer == author {
+		return RequestError{http.StatusBadRequest, "invalid special follow target"}
+	}
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Lock in the same order as unfollow: ordinary relationship, then subscription.
+		var id uint64
+		err := tx.Raw("SELECT user_id FROM social_follows WHERE user_id=? AND follow_user_id=? FOR UPDATE", viewer, author).Row().Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			if enabled {
+				return RequestError{http.StatusBadRequest, "follow the author before enabling reminders"}
+			}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !enabled {
+			return removeSpecialFollow(tx, viewer, author)
+		}
+		// Take the first snapshot only after earlier publications on this shard
+		// commit. Repeated enables must preserve the original cutoff.
+		var revision, since uint64
+		if err := tx.Raw("SELECT revision FROM social_publication_clocks WHERE shard=? FOR SHARE", author%publicationShards).Row().Scan(&revision); err != nil {
+			return err
+		}
+		if err := tx.Raw("SELECT COALESCE(MAX(id),0) FROM tb_blog").Row().Scan(&since); err != nil {
+			return err
+		}
+		return tx.Exec(`INSERT INTO social_special_follows (user_id,follow_user_id,since_blog_id)
+			VALUES (?,?,?) ON DUPLICATE KEY UPDATE since_blog_id=since_blog_id`, viewer, author, since).Error
+	})
+	var issue RequestError
+	if err != nil && !errors.As(err, &issue) {
+		return errMessageStore
+	}
+	return err
 }
 
 var commonSets = redis.NewScript(`

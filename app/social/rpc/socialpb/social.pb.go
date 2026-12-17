@@ -378,6 +378,102 @@ func (x *FeedRequest) GetBefore() uint64 {
 	return 0
 }
 
+type MessagesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Cursor        string                 `protobuf:"bytes,1,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MessagesRequest) Reset() {
+	*x = MessagesRequest{}
+	mi := &file_app_social_rpc_social_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MessagesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MessagesRequest) ProtoMessage() {}
+
+func (x *MessagesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_social_rpc_social_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MessagesRequest.ProtoReflect.Descriptor instead.
+func (*MessagesRequest) Descriptor() ([]byte, []int) {
+	return file_app_social_rpc_social_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *MessagesRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+type SpecialFollowRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AuthorId      uint64                 `protobuf:"varint,1,opt,name=author_id,json=authorId,proto3" json:"author_id,omitempty"`
+	Enabled       bool                   `protobuf:"varint,2,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SpecialFollowRequest) Reset() {
+	*x = SpecialFollowRequest{}
+	mi := &file_app_social_rpc_social_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpecialFollowRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpecialFollowRequest) ProtoMessage() {}
+
+func (x *SpecialFollowRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_social_rpc_social_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpecialFollowRequest.ProtoReflect.Descriptor instead.
+func (*SpecialFollowRequest) Descriptor() ([]byte, []int) {
+	return file_app_social_rpc_social_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *SpecialFollowRequest) GetAuthorId() uint64 {
+	if x != nil {
+		return x.AuthorId
+	}
+	return 0
+}
+
+func (x *SpecialFollowRequest) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
 type LikeRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	BlogId        uint64                 `protobuf:"varint,1,opt,name=blog_id,json=blogId,proto3" json:"blog_id,omitempty"`
@@ -388,7 +484,7 @@ type LikeRequest struct {
 
 func (x *LikeRequest) Reset() {
 	*x = LikeRequest{}
-	mi := &file_app_social_rpc_social_proto_msgTypes[7]
+	mi := &file_app_social_rpc_social_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -400,7 +496,7 @@ func (x *LikeRequest) String() string {
 func (*LikeRequest) ProtoMessage() {}
 
 func (x *LikeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_app_social_rpc_social_proto_msgTypes[7]
+	mi := &file_app_social_rpc_social_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -413,7 +509,7 @@ func (x *LikeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LikeRequest.ProtoReflect.Descriptor instead.
 func (*LikeRequest) Descriptor() ([]byte, []int) {
-	return file_app_social_rpc_social_proto_rawDescGZIP(), []int{7}
+	return file_app_social_rpc_social_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *LikeRequest) GetBlogId() uint64 {
@@ -440,7 +536,7 @@ type FollowRequest struct {
 
 func (x *FollowRequest) Reset() {
 	*x = FollowRequest{}
-	mi := &file_app_social_rpc_social_proto_msgTypes[8]
+	mi := &file_app_social_rpc_social_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -452,7 +548,7 @@ func (x *FollowRequest) String() string {
 func (*FollowRequest) ProtoMessage() {}
 
 func (x *FollowRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_app_social_rpc_social_proto_msgTypes[8]
+	mi := &file_app_social_rpc_social_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -465,7 +561,7 @@ func (x *FollowRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FollowRequest.ProtoReflect.Descriptor instead.
 func (*FollowRequest) Descriptor() ([]byte, []int) {
-	return file_app_social_rpc_social_proto_rawDescGZIP(), []int{8}
+	return file_app_social_rpc_social_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *FollowRequest) GetUserId() uint64 {
@@ -493,7 +589,7 @@ type CommonRequest struct {
 
 func (x *CommonRequest) Reset() {
 	*x = CommonRequest{}
-	mi := &file_app_social_rpc_social_proto_msgTypes[9]
+	mi := &file_app_social_rpc_social_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -505,7 +601,7 @@ func (x *CommonRequest) String() string {
 func (*CommonRequest) ProtoMessage() {}
 
 func (x *CommonRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_app_social_rpc_social_proto_msgTypes[9]
+	mi := &file_app_social_rpc_social_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -518,7 +614,7 @@ func (x *CommonRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommonRequest.ProtoReflect.Descriptor instead.
 func (*CommonRequest) Descriptor() ([]byte, []int) {
-	return file_app_social_rpc_social_proto_rawDescGZIP(), []int{9}
+	return file_app_social_rpc_social_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *CommonRequest) GetOtherId() uint64 {
@@ -554,7 +650,7 @@ type CommentInput struct {
 
 func (x *CommentInput) Reset() {
 	*x = CommentInput{}
-	mi := &file_app_social_rpc_social_proto_msgTypes[10]
+	mi := &file_app_social_rpc_social_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -566,7 +662,7 @@ func (x *CommentInput) String() string {
 func (*CommentInput) ProtoMessage() {}
 
 func (x *CommentInput) ProtoReflect() protoreflect.Message {
-	mi := &file_app_social_rpc_social_proto_msgTypes[10]
+	mi := &file_app_social_rpc_social_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -579,7 +675,7 @@ func (x *CommentInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommentInput.ProtoReflect.Descriptor instead.
 func (*CommentInput) Descriptor() ([]byte, []int) {
-	return file_app_social_rpc_social_proto_rawDescGZIP(), []int{10}
+	return file_app_social_rpc_social_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *CommentInput) GetBlogId() uint64 {
@@ -621,7 +717,7 @@ type CommentPage struct {
 
 func (x *CommentPage) Reset() {
 	*x = CommentPage{}
-	mi := &file_app_social_rpc_social_proto_msgTypes[11]
+	mi := &file_app_social_rpc_social_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -633,7 +729,7 @@ func (x *CommentPage) String() string {
 func (*CommentPage) ProtoMessage() {}
 
 func (x *CommentPage) ProtoReflect() protoreflect.Message {
-	mi := &file_app_social_rpc_social_proto_msgTypes[11]
+	mi := &file_app_social_rpc_social_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -646,7 +742,7 @@ func (x *CommentPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommentPage.ProtoReflect.Descriptor instead.
 func (*CommentPage) Descriptor() ([]byte, []int) {
-	return file_app_social_rpc_social_proto_rawDescGZIP(), []int{11}
+	return file_app_social_rpc_social_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *CommentPage) GetBlogId() uint64 {
@@ -680,7 +776,7 @@ type CommentID struct {
 
 func (x *CommentID) Reset() {
 	*x = CommentID{}
-	mi := &file_app_social_rpc_social_proto_msgTypes[12]
+	mi := &file_app_social_rpc_social_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -692,7 +788,7 @@ func (x *CommentID) String() string {
 func (*CommentID) ProtoMessage() {}
 
 func (x *CommentID) ProtoReflect() protoreflect.Message {
-	mi := &file_app_social_rpc_social_proto_msgTypes[12]
+	mi := &file_app_social_rpc_social_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -705,7 +801,7 @@ func (x *CommentID) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommentID.ProtoReflect.Descriptor instead.
 func (*CommentID) Descriptor() ([]byte, []int) {
-	return file_app_social_rpc_social_proto_rawDescGZIP(), []int{12}
+	return file_app_social_rpc_social_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *CommentID) GetBlogId() uint64 {
@@ -732,7 +828,7 @@ type Failure struct {
 
 func (x *Failure) Reset() {
 	*x = Failure{}
-	mi := &file_app_social_rpc_social_proto_msgTypes[13]
+	mi := &file_app_social_rpc_social_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -744,7 +840,7 @@ func (x *Failure) String() string {
 func (*Failure) ProtoMessage() {}
 
 func (x *Failure) ProtoReflect() protoreflect.Message {
-	mi := &file_app_social_rpc_social_proto_msgTypes[13]
+	mi := &file_app_social_rpc_social_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -757,7 +853,7 @@ func (x *Failure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Failure.ProtoReflect.Descriptor instead.
 func (*Failure) Descriptor() ([]byte, []int) {
-	return file_app_social_rpc_social_proto_rawDescGZIP(), []int{13}
+	return file_app_social_rpc_social_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Failure) GetRetryAfter() uint32 {
@@ -802,7 +898,12 @@ const file_app_social_rpc_social_proto_rawDesc = "" +
 	"\b_currentB\t\n" +
 	"\a_cursor\"%\n" +
 	"\vFeedRequest\x12\x16\n" +
-	"\x06before\x18\x01 \x01(\x04R\x06before\"<\n" +
+	"\x06before\x18\x01 \x01(\x04R\x06before\")\n" +
+	"\x0fMessagesRequest\x12\x16\n" +
+	"\x06cursor\x18\x01 \x01(\tR\x06cursor\"M\n" +
+	"\x14SpecialFollowRequest\x12\x1b\n" +
+	"\tauthor_id\x18\x01 \x01(\x04R\bauthorId\x12\x18\n" +
+	"\aenabled\x18\x02 \x01(\bR\aenabled\"<\n" +
 	"\vLikeRequest\x12\x17\n" +
 	"\ablog_id\x18\x01 \x01(\x04R\x06blogId\x12\x14\n" +
 	"\x05liked\x18\x02 \x01(\bR\x05liked\"D\n" +
@@ -833,13 +934,20 @@ const file_app_social_rpc_social_proto_rawDesc = "" +
 	"\vretry_after\x18\x01 \x01(\rR\n" +
 	"retryAfter\x12\x1f\n" +
 	"\vhttp_status\x18\x02 \x01(\rR\n" +
-	"httpStatus2\x88\a\n" +
+	"httpStatus2\x9f\n" +
+	"\n" +
 	"\x06Social\x12=\n" +
 	"\aPublish\x12\x19.hmdp.social.v1.BlogInput\x1a\x17.hmdp.social.v1.Payload\x125\n" +
 	"\x06Detail\x12\x12.hmdp.social.v1.ID\x1a\x17.hmdp.social.v1.Payload\x129\n" +
 	"\x04List\x12\x18.hmdp.social.v1.BlogList\x1a\x17.hmdp.social.v1.Payload\x12:\n" +
 	"\x03Hot\x12\x1a.hmdp.social.v1.HotRequest\x1a\x17.hmdp.social.v1.Payload\x12<\n" +
-	"\x04Feed\x12\x1b.hmdp.social.v1.FeedRequest\x1a\x17.hmdp.social.v1.Payload\x12?\n" +
+	"\x04Feed\x12\x1b.hmdp.social.v1.FeedRequest\x1a\x17.hmdp.social.v1.Payload\x12=\n" +
+	"\vFeedUpdates\x12\x15.hmdp.social.v1.Empty\x1a\x17.hmdp.social.v1.Payload\x12;\n" +
+	"\fMarkFeedSeen\x12\x12.hmdp.social.v1.ID\x1a\x17.hmdp.social.v1.Payload\x12D\n" +
+	"\bMessages\x12\x1f.hmdp.social.v1.MessagesRequest\x1a\x17.hmdp.social.v1.Payload\x12@\n" +
+	"\x0eUnreadMessages\x12\x15.hmdp.social.v1.Empty\x1a\x17.hmdp.social.v1.Payload\x12>\n" +
+	"\x0fMarkMessageRead\x12\x12.hmdp.social.v1.ID\x1a\x17.hmdp.social.v1.Payload\x12Q\n" +
+	"\x10SetSpecialFollow\x12$.hmdp.social.v1.SpecialFollowRequest\x1a\x17.hmdp.social.v1.Payload\x12?\n" +
 	"\rNotifications\x12\x15.hmdp.social.v1.Empty\x1a\x17.hmdp.social.v1.Payload\x12<\n" +
 	"\x04Like\x12\x1b.hmdp.social.v1.LikeRequest\x1a\x17.hmdp.social.v1.Payload\x12:\n" +
 	"\vRecentLikes\x12\x12.hmdp.social.v1.ID\x1a\x17.hmdp.social.v1.Payload\x12@\n" +
@@ -863,22 +971,24 @@ func file_app_social_rpc_social_proto_rawDescGZIP() []byte {
 	return file_app_social_rpc_social_proto_rawDescData
 }
 
-var file_app_social_rpc_social_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_app_social_rpc_social_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_app_social_rpc_social_proto_goTypes = []any{
-	(*Empty)(nil),         // 0: hmdp.social.v1.Empty
-	(*ID)(nil),            // 1: hmdp.social.v1.ID
-	(*Payload)(nil),       // 2: hmdp.social.v1.Payload
-	(*BlogInput)(nil),     // 3: hmdp.social.v1.BlogInput
-	(*BlogList)(nil),      // 4: hmdp.social.v1.BlogList
-	(*HotRequest)(nil),    // 5: hmdp.social.v1.HotRequest
-	(*FeedRequest)(nil),   // 6: hmdp.social.v1.FeedRequest
-	(*LikeRequest)(nil),   // 7: hmdp.social.v1.LikeRequest
-	(*FollowRequest)(nil), // 8: hmdp.social.v1.FollowRequest
-	(*CommonRequest)(nil), // 9: hmdp.social.v1.CommonRequest
-	(*CommentInput)(nil),  // 10: hmdp.social.v1.CommentInput
-	(*CommentPage)(nil),   // 11: hmdp.social.v1.CommentPage
-	(*CommentID)(nil),     // 12: hmdp.social.v1.CommentID
-	(*Failure)(nil),       // 13: hmdp.social.v1.Failure
+	(*Empty)(nil),                // 0: hmdp.social.v1.Empty
+	(*ID)(nil),                   // 1: hmdp.social.v1.ID
+	(*Payload)(nil),              // 2: hmdp.social.v1.Payload
+	(*BlogInput)(nil),            // 3: hmdp.social.v1.BlogInput
+	(*BlogList)(nil),             // 4: hmdp.social.v1.BlogList
+	(*HotRequest)(nil),           // 5: hmdp.social.v1.HotRequest
+	(*FeedRequest)(nil),          // 6: hmdp.social.v1.FeedRequest
+	(*MessagesRequest)(nil),      // 7: hmdp.social.v1.MessagesRequest
+	(*SpecialFollowRequest)(nil), // 8: hmdp.social.v1.SpecialFollowRequest
+	(*LikeRequest)(nil),          // 9: hmdp.social.v1.LikeRequest
+	(*FollowRequest)(nil),        // 10: hmdp.social.v1.FollowRequest
+	(*CommonRequest)(nil),        // 11: hmdp.social.v1.CommonRequest
+	(*CommentInput)(nil),         // 12: hmdp.social.v1.CommentInput
+	(*CommentPage)(nil),          // 13: hmdp.social.v1.CommentPage
+	(*CommentID)(nil),            // 14: hmdp.social.v1.CommentID
+	(*Failure)(nil),              // 15: hmdp.social.v1.Failure
 }
 var file_app_social_rpc_social_proto_depIdxs = []int32{
 	3,  // 0: hmdp.social.v1.Social.Publish:input_type -> hmdp.social.v1.BlogInput
@@ -886,31 +996,43 @@ var file_app_social_rpc_social_proto_depIdxs = []int32{
 	4,  // 2: hmdp.social.v1.Social.List:input_type -> hmdp.social.v1.BlogList
 	5,  // 3: hmdp.social.v1.Social.Hot:input_type -> hmdp.social.v1.HotRequest
 	6,  // 4: hmdp.social.v1.Social.Feed:input_type -> hmdp.social.v1.FeedRequest
-	0,  // 5: hmdp.social.v1.Social.Notifications:input_type -> hmdp.social.v1.Empty
-	7,  // 6: hmdp.social.v1.Social.Like:input_type -> hmdp.social.v1.LikeRequest
-	1,  // 7: hmdp.social.v1.Social.RecentLikes:input_type -> hmdp.social.v1.ID
-	8,  // 8: hmdp.social.v1.Social.Follow:input_type -> hmdp.social.v1.FollowRequest
-	1,  // 9: hmdp.social.v1.Social.IsFollowing:input_type -> hmdp.social.v1.ID
-	9,  // 10: hmdp.social.v1.Social.CommonFollows:input_type -> hmdp.social.v1.CommonRequest
-	10, // 11: hmdp.social.v1.Social.CreateComment:input_type -> hmdp.social.v1.CommentInput
-	11, // 12: hmdp.social.v1.Social.ListComments:input_type -> hmdp.social.v1.CommentPage
-	12, // 13: hmdp.social.v1.Social.DeleteComment:input_type -> hmdp.social.v1.CommentID
-	2,  // 14: hmdp.social.v1.Social.Publish:output_type -> hmdp.social.v1.Payload
-	2,  // 15: hmdp.social.v1.Social.Detail:output_type -> hmdp.social.v1.Payload
-	2,  // 16: hmdp.social.v1.Social.List:output_type -> hmdp.social.v1.Payload
-	2,  // 17: hmdp.social.v1.Social.Hot:output_type -> hmdp.social.v1.Payload
-	2,  // 18: hmdp.social.v1.Social.Feed:output_type -> hmdp.social.v1.Payload
-	2,  // 19: hmdp.social.v1.Social.Notifications:output_type -> hmdp.social.v1.Payload
-	2,  // 20: hmdp.social.v1.Social.Like:output_type -> hmdp.social.v1.Payload
-	2,  // 21: hmdp.social.v1.Social.RecentLikes:output_type -> hmdp.social.v1.Payload
-	2,  // 22: hmdp.social.v1.Social.Follow:output_type -> hmdp.social.v1.Payload
-	2,  // 23: hmdp.social.v1.Social.IsFollowing:output_type -> hmdp.social.v1.Payload
-	2,  // 24: hmdp.social.v1.Social.CommonFollows:output_type -> hmdp.social.v1.Payload
-	2,  // 25: hmdp.social.v1.Social.CreateComment:output_type -> hmdp.social.v1.Payload
-	2,  // 26: hmdp.social.v1.Social.ListComments:output_type -> hmdp.social.v1.Payload
-	2,  // 27: hmdp.social.v1.Social.DeleteComment:output_type -> hmdp.social.v1.Payload
-	14, // [14:28] is the sub-list for method output_type
-	0,  // [0:14] is the sub-list for method input_type
+	0,  // 5: hmdp.social.v1.Social.FeedUpdates:input_type -> hmdp.social.v1.Empty
+	1,  // 6: hmdp.social.v1.Social.MarkFeedSeen:input_type -> hmdp.social.v1.ID
+	7,  // 7: hmdp.social.v1.Social.Messages:input_type -> hmdp.social.v1.MessagesRequest
+	0,  // 8: hmdp.social.v1.Social.UnreadMessages:input_type -> hmdp.social.v1.Empty
+	1,  // 9: hmdp.social.v1.Social.MarkMessageRead:input_type -> hmdp.social.v1.ID
+	8,  // 10: hmdp.social.v1.Social.SetSpecialFollow:input_type -> hmdp.social.v1.SpecialFollowRequest
+	0,  // 11: hmdp.social.v1.Social.Notifications:input_type -> hmdp.social.v1.Empty
+	9,  // 12: hmdp.social.v1.Social.Like:input_type -> hmdp.social.v1.LikeRequest
+	1,  // 13: hmdp.social.v1.Social.RecentLikes:input_type -> hmdp.social.v1.ID
+	10, // 14: hmdp.social.v1.Social.Follow:input_type -> hmdp.social.v1.FollowRequest
+	1,  // 15: hmdp.social.v1.Social.IsFollowing:input_type -> hmdp.social.v1.ID
+	11, // 16: hmdp.social.v1.Social.CommonFollows:input_type -> hmdp.social.v1.CommonRequest
+	12, // 17: hmdp.social.v1.Social.CreateComment:input_type -> hmdp.social.v1.CommentInput
+	13, // 18: hmdp.social.v1.Social.ListComments:input_type -> hmdp.social.v1.CommentPage
+	14, // 19: hmdp.social.v1.Social.DeleteComment:input_type -> hmdp.social.v1.CommentID
+	2,  // 20: hmdp.social.v1.Social.Publish:output_type -> hmdp.social.v1.Payload
+	2,  // 21: hmdp.social.v1.Social.Detail:output_type -> hmdp.social.v1.Payload
+	2,  // 22: hmdp.social.v1.Social.List:output_type -> hmdp.social.v1.Payload
+	2,  // 23: hmdp.social.v1.Social.Hot:output_type -> hmdp.social.v1.Payload
+	2,  // 24: hmdp.social.v1.Social.Feed:output_type -> hmdp.social.v1.Payload
+	2,  // 25: hmdp.social.v1.Social.FeedUpdates:output_type -> hmdp.social.v1.Payload
+	2,  // 26: hmdp.social.v1.Social.MarkFeedSeen:output_type -> hmdp.social.v1.Payload
+	2,  // 27: hmdp.social.v1.Social.Messages:output_type -> hmdp.social.v1.Payload
+	2,  // 28: hmdp.social.v1.Social.UnreadMessages:output_type -> hmdp.social.v1.Payload
+	2,  // 29: hmdp.social.v1.Social.MarkMessageRead:output_type -> hmdp.social.v1.Payload
+	2,  // 30: hmdp.social.v1.Social.SetSpecialFollow:output_type -> hmdp.social.v1.Payload
+	2,  // 31: hmdp.social.v1.Social.Notifications:output_type -> hmdp.social.v1.Payload
+	2,  // 32: hmdp.social.v1.Social.Like:output_type -> hmdp.social.v1.Payload
+	2,  // 33: hmdp.social.v1.Social.RecentLikes:output_type -> hmdp.social.v1.Payload
+	2,  // 34: hmdp.social.v1.Social.Follow:output_type -> hmdp.social.v1.Payload
+	2,  // 35: hmdp.social.v1.Social.IsFollowing:output_type -> hmdp.social.v1.Payload
+	2,  // 36: hmdp.social.v1.Social.CommonFollows:output_type -> hmdp.social.v1.Payload
+	2,  // 37: hmdp.social.v1.Social.CreateComment:output_type -> hmdp.social.v1.Payload
+	2,  // 38: hmdp.social.v1.Social.ListComments:output_type -> hmdp.social.v1.Payload
+	2,  // 39: hmdp.social.v1.Social.DeleteComment:output_type -> hmdp.social.v1.Payload
+	20, // [20:40] is the sub-list for method output_type
+	0,  // [0:20] is the sub-list for method input_type
 	0,  // [0:0] is the sub-list for extension type_name
 	0,  // [0:0] is the sub-list for extension extendee
 	0,  // [0:0] is the sub-list for field type_name
@@ -922,15 +1044,15 @@ func file_app_social_rpc_social_proto_init() {
 		return
 	}
 	file_app_social_rpc_social_proto_msgTypes[5].OneofWrappers = []any{}
-	file_app_social_rpc_social_proto_msgTypes[9].OneofWrappers = []any{}
-	file_app_social_rpc_social_proto_msgTypes[10].OneofWrappers = []any{}
+	file_app_social_rpc_social_proto_msgTypes[11].OneofWrappers = []any{}
+	file_app_social_rpc_social_proto_msgTypes[12].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_app_social_rpc_social_proto_rawDesc), len(file_app_social_rpc_social_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   14,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

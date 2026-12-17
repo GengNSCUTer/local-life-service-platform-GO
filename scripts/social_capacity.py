@@ -1,4 +1,4 @@
-"""Measure notification visibility and fixed-rate read latency with a cold fixture."""
+"""Measure Feed visibility and fixed-rate read latency with a cold fixture."""
 import argparse
 import http.client
 import json
@@ -44,6 +44,16 @@ def measure(port, followers, seconds):
             raise RuntimeError((response.status, path, data))
         return data.get("data")
 
+    def feed(viewer):
+        items, path = [], "/blog/of/follow"
+        while True:
+            page = request("GET", path, viewer)
+            items.extend(page["list"])
+            if not page.get("nextCursor"):
+                return items
+            assert page["list"] and page["nextCursor"] == str(items[-1]["id"])
+            path = "/blog/of/follow?cursor=" + page["nextCursor"]
+
     def publish(author, index):
         start = time.monotonic()
         blog_id = request("POST", "/blog", author, {"shopId": 1, "title": f"Fanout {index}", "content": "Exercise"})
@@ -64,7 +74,7 @@ def measure(port, followers, seconds):
         while time.monotonic() - started < seconds:
             tick = time.monotonic()
             viewer = list(viewers)[visits % len(viewers)]
-            rows = request("GET", "/blog/notifications", viewer)
+            rows = feed(viewer)
             elapsed = time.monotonic()
             ids = [row["id"] for row in rows]
             if ids != sorted(set(ids), reverse=True):
@@ -81,11 +91,11 @@ def measure(port, followers, seconds):
         else:
             raise RuntimeError(f"delivery timed out: {viewers}")
         ordered = sorted(latencies[:200])
-        print(json.dumps({"followers": followers, "notifications": viewers, "popularPosts": list(popular),
+        print(json.dumps({"followers": followers, "feed": viewers, "popularPosts": list(popular),
                           "ordinaryPost": ordinary, "readRequests": visits,
                           "first200ReadsP99ms": round(ordered[math.ceil(len(ordered) * .99) - 1], 3)}), flush=True)
         request("PUT", "/follow/2/false", 101)
-        if any(row["userId"] == 2 for row in request("GET", "/blog/notifications", 101)):
+        if any(row["userId"] == 2 for row in feed(101)):
             raise RuntimeError("unfollowed author's post is visible")
     finally:
         conn.close()

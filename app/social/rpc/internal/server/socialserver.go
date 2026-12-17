@@ -48,6 +48,37 @@ func (s *SocialServer) Feed(ctx context.Context, in *socialpb.FeedRequest) (*soc
 	return l.Feed(in)
 }
 
+func (s *SocialServer) FeedUpdates(ctx context.Context, in *socialpb.Empty) (*socialpb.Payload, error) {
+	l := logic.NewFeedUpdatesLogic(ctx, s.svcCtx)
+	return l.FeedUpdates(in)
+}
+
+func (s *SocialServer) MarkFeedSeen(ctx context.Context, in *socialpb.ID) (*socialpb.Payload, error) {
+	l := logic.NewMarkFeedSeenLogic(ctx, s.svcCtx)
+	return l.MarkFeedSeen(in)
+}
+
+func (s *SocialServer) Messages(ctx context.Context, in *socialpb.MessagesRequest) (*socialpb.Payload, error) {
+	l := logic.NewMessagesLogic(ctx, s.svcCtx)
+	return l.Messages(in)
+}
+
+func (s *SocialServer) UnreadMessages(ctx context.Context, in *socialpb.Empty) (*socialpb.Payload, error) {
+	l := logic.NewUnreadMessagesLogic(ctx, s.svcCtx)
+	return l.UnreadMessages(in)
+}
+
+func (s *SocialServer) MarkMessageRead(ctx context.Context, in *socialpb.ID) (*socialpb.Payload, error) {
+	l := logic.NewMarkMessageReadLogic(ctx, s.svcCtx)
+	return l.MarkMessageRead(in)
+}
+
+func (s *SocialServer) SetSpecialFollow(ctx context.Context, in *socialpb.SpecialFollowRequest) (*socialpb.Payload, error) {
+	l := logic.NewSetSpecialFollowLogic(ctx, s.svcCtx)
+	return l.SetSpecialFollow(in)
+}
+
+// Compatibility timeline for the last 30 days, up to 100 posts.
 func (s *SocialServer) Notifications(ctx context.Context, in *socialpb.Empty) (*socialpb.Payload, error) {
 	l := logic.NewNotificationsLogic(ctx, s.svcCtx)
 	return l.Notifications(in)

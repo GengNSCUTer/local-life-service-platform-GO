@@ -7,7 +7,7 @@
 | 找 HTTP 路由、RPC 调用和服务配置 | [架构与开发](docs/architecture.md) |
 | 排查抢券、库存、取消与补偿 | [秒杀与订单](docs/orders.md) |
 | 处理付款、回调、退款和渠道对账 | [支付与账务](docs/payments.md) |
-| 理解 Feed、通知和社交写入 | [社交读写](docs/social.md) |
+| 理解 Feed、消息中心和社交写入 | [社交读写](docs/social.md) |
 | 拆库、同步公开资料、修复异常 | [数据迁移与资料同步](docs/data.md) |
 | 查看容量、失败率和验收缺口 | [性能与验收](docs/performance.md) |
 | 部署微服务或回滚 | [Kubernetes 手册](deploy/kubernetes/README.md) |

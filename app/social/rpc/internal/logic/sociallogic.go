@@ -81,7 +81,11 @@ func NewDeleteCommentLogic(ctx context.Context, s *svc.ServiceContext) *SocialLo
 func (l *SocialLogic) run(required, write, comments bool, operation func(context.Context, uint64) (any, error)) (*pb.Payload, error) {
 	var id uint64
 	if users := metadata.ValueFromIncomingContext(l.ctx, auth.UserIDMetadata); len(users) == 1 {
-		id, _ = strconv.ParseUint(users[0], 10, 64)
+		var err error
+		id, err = strconv.ParseUint(users[0], 10, 64)
+		if err != nil {
+			return nil, status.Error(codes.Unauthenticated, auth.ErrInvalidSession.Error())
+		}
 	}
 	if required && id == 0 {
 		return nil, status.Error(codes.Unauthenticated, auth.ErrInvalidSession.Error())
@@ -260,5 +264,74 @@ func (l *SocialLogic) DeleteComment(in *pb.CommentID) (*pb.Payload, error) {
 			return nil, invalid("invalid ID")
 		}
 		return nil, l.service.DeleteComment(ctx, viewer, in.BlogId, in.CommentId)
+	})
+}
+
+func NewMessagesLogic(ctx context.Context, s *svc.ServiceContext) *SocialLogic {
+	return &SocialLogic{ctx: ctx, service: s.Social}
+}
+
+func (l *SocialLogic) Messages(in *pb.MessagesRequest) (*pb.Payload, error) {
+	return l.run(true, false, false, func(ctx context.Context, viewer uint64) (any, error) {
+		return l.service.Messages(ctx, viewer, in.GetCursor())
+	})
+}
+
+func NewUnreadMessagesLogic(ctx context.Context, s *svc.ServiceContext) *SocialLogic {
+	return &SocialLogic{ctx: ctx, service: s.Social}
+}
+
+func (l *SocialLogic) UnreadMessages(_ *pb.Empty) (*pb.Payload, error) {
+	return l.run(true, false, false, func(ctx context.Context, viewer uint64) (any, error) {
+		return l.service.UnreadMessages(ctx, viewer)
+	})
+}
+
+func NewMarkMessageReadLogic(ctx context.Context, s *svc.ServiceContext) *SocialLogic {
+	return &SocialLogic{ctx: ctx, service: s.Social}
+}
+
+func (l *SocialLogic) MarkMessageRead(in *pb.ID) (*pb.Payload, error) {
+	return l.run(true, true, false, func(ctx context.Context, viewer uint64) (any, error) {
+		if in.GetId() == 0 {
+			return nil, invalid("invalid ID")
+		}
+		return true, l.service.MarkMessageRead(ctx, viewer, in.GetId())
+	})
+}
+
+func NewSetSpecialFollowLogic(ctx context.Context, s *svc.ServiceContext) *SocialLogic {
+	return &SocialLogic{ctx: ctx, service: s.Social}
+}
+
+func (l *SocialLogic) SetSpecialFollow(in *pb.SpecialFollowRequest) (*pb.Payload, error) {
+	return l.run(true, true, false, func(ctx context.Context, viewer uint64) (any, error) {
+		if in.GetAuthorId() == 0 {
+			return nil, invalid("invalid ID")
+		}
+		return true, l.service.SetSpecialFollow(ctx, viewer, in.GetAuthorId(), in.GetEnabled())
+	})
+}
+
+func NewFeedUpdatesLogic(ctx context.Context, s *svc.ServiceContext) *SocialLogic {
+	return &SocialLogic{ctx: ctx, service: s.Social}
+}
+
+func (l *SocialLogic) FeedUpdates(_ *pb.Empty) (*pb.Payload, error) {
+	return l.run(true, false, false, func(ctx context.Context, viewer uint64) (any, error) {
+		return l.service.FeedUpdates(ctx, viewer)
+	})
+}
+
+func NewMarkFeedSeenLogic(ctx context.Context, s *svc.ServiceContext) *SocialLogic {
+	return &SocialLogic{ctx: ctx, service: s.Social}
+}
+
+func (l *SocialLogic) MarkFeedSeen(in *pb.ID) (*pb.Payload, error) {
+	return l.run(true, true, false, func(ctx context.Context, viewer uint64) (any, error) {
+		if in.GetId() == 0 {
+			return nil, invalid("invalid ID")
+		}
+		return true, l.service.MarkFeedSeen(ctx, viewer, in.GetId())
 	})
 }

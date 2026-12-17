@@ -79,7 +79,20 @@ func (s *Service) CreateComment(ctx context.Context, viewer, blogID uint64, pare
 		bodyDigest := sha256.Sum256([]byte(target + "\x00" + item.Content))
 		item.RequestKey, item.RequestDigest = keyDigest[:], bodyDigest[:]
 	}
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	mentions, err := mentionIDs(content)
+	if err != nil {
+		return 0, err
+	}
+	// A committed retry remains valid even if a mentioned account disappeared.
+	if len(mentions) > 0 && len(item.RequestKey) > 0 {
+		if err := item.findRetry(s.db.WithContext(ctx)); !errors.Is(err, gorm.ErrRecordNotFound) {
+			return item.ID, err
+		}
+	}
+	if err := s.validateMentions(ctx, mentions); err != nil {
+		return 0, err
+	}
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Top-level inserts acquire a shared blog lock through their foreign key.
 		// Replies take that lock first to maintain the blog-before-parent order.
 		if !s.bucketCounters || parent != nil {
@@ -92,9 +105,9 @@ func (s *Service) CreateComment(ctx context.Context, viewer, blogID uint64, pare
 				return err
 			}
 		}
+		var parentRow comment
 		if parent != nil {
-			var parentRow comment
-			if err := tx.Table(commentTable).Clauses(clause.Locking{Strength: "SHARE"}).Select("id, parent_id").Take(&parentRow, "id = ? AND blog_id = ? AND deleted_at IS NULL", *parent, blogID).Error; err != nil {
+			if err := tx.Table(commentTable).Clauses(clause.Locking{Strength: "SHARE"}).Select("id, parent_id, author_id").Take(&parentRow, "id = ? AND blog_id = ? AND deleted_at IS NULL", *parent, blogID).Error; err != nil {
 				// A concurrent create may have committed before the parent was deleted.
 				if errors.Is(err, gorm.ErrRecordNotFound) && len(item.RequestKey) != 0 {
 					return item.findRetry(tx.Clauses(clause.Locking{Strength: "SHARE"}))
@@ -119,6 +132,16 @@ func (s *Service) CreateComment(ctx context.Context, viewer, blogID uint64, pare
 					}
 				}
 			}
+			return err
+		}
+		if parent != nil {
+			if err := queueMessage(tx, viewer, parentRow.AuthorID, item.ID, "reply"); err != nil {
+				return err
+			}
+		} else if err := queueBlogMessage(tx, viewer, blogID, item.ID, "comment"); err != nil {
+			return err
+		}
+		if err := queueMentions(tx, viewer, item.ID, "mention_comment", mentions); err != nil {
 			return err
 		}
 		return s.changeCounters(tx, blogID, viewer, 0, 1)
@@ -245,6 +268,11 @@ func (s *Service) DeleteComment(ctx context.Context, viewer, blogID, commentID u
 }
 
 func (s *Service) commentError(c *gin.Context, err error) {
+	var issue RequestError
+	if errors.As(err, &issue) {
+		httpx.Respond(c, issue.Status, issue.Message, nil)
+		return
+	}
 	if errors.Is(err, errCommentContent) || errors.Is(err, errCommentKey) {
 		httpx.Respond(c, http.StatusBadRequest, err.Error(), nil)
 		return

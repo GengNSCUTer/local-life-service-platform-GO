@@ -7,7 +7,7 @@
 | [User](../internal/user) | 验证码原子消费、登录、签到、公开资料 | 投递资料变更 |
 | [Shop](../internal/shop) | 分类、详情、GEO 检索、店铺维护、每日 UV | 写入后失效缓存并维护 GEO 版本 |
 | [Trade](../internal/seckill) | 创建券时校验店铺，预占、查单、取消、发起付款 | 确认订单、库存补偿、处理支付结果 |
-| [Social](../internal/social) | 发帖校验店铺，关注校验用户，批量读取本地作者资料 | 消费资料、分发通知、更新计数和榜单 |
+| [Social](../internal/social) | 发帖校验店铺，关注校验用户，读取 Feed 和[消息中心](social.md) | 消费资料、分发 Feed 与互动消息、更新计数和榜单 |
 | [Payment](../internal/payment) | 内部支付与退款 RPC，独立渠道回调 | 渠道查单、关单、退款和交易结果投递 |
 
 ## 运行方式
@@ -47,7 +47,7 @@ SOCIAL_HOT_RPC=1 SOCIAL_HOT_WORKLOAD=smoke SOCIAL_HOT_BLOGS=5000 SOCIAL_HOT_COMM
 
 ## 请求预算与隔离
 
-Gateway 按路由保留 go-zero 的入口超时，默认 7 秒，交易路由 11 秒，旧 HTTP 代理 10 秒。RPC client 的预算受上游 Deadline 和本地超时共同约束。默认 Gateway 至 User、Shop 分别为 3 秒，Social 为 3.5 秒，Trade 为 7.5 秒。Social 到 User 的资料批量查询为 600 毫秒。Trade 与 Social 到 Shop 的存在性查询为 1 秒。RPC 回退预算为 2 秒。go-zero 的客户端熔断按下游方法隔离，Shop 保留缓存回源熔断，Social 保留写入并发槽及通知冷查询限额。
+Gateway 按路由保留 go-zero 的入口超时，默认 7 秒，交易路由 11 秒，旧 HTTP 代理 10 秒。RPC client 的预算受上游 Deadline 和本地超时共同约束。默认 Gateway 至 User、Shop 分别为 3 秒，Social 为 3.5 秒，Trade 为 7.5 秒。Social 到 User 的资料批量查询为 600 毫秒。Trade 与 Social 到 Shop 的存在性查询为 1 秒。RPC 回退预算为 2 秒。go-zero 的客户端熔断按下游方法隔离，Shop 保留缓存回源熔断，Social 保留写入并发槽，消息列表按收件人分页查询。
 
 只有 Trade 和 Social 调用的 `Shop.Exists`、`User.Exists` 与 `User.BatchGetPublicProfiles` 允许对 `Unavailable` 补发一次。补发共用原 Deadline，仅在剩余时间大于 75 毫秒时等待 15 毫秒后尝试。秒杀提交、验证码、登录、付款与取消均按目标方法调用一次。Redis 预占与订单唯一键、验证码冷却与原子消费、支付单唯一键及 Saga Outbox 继续约束客户端主动重发。
 
@@ -57,5 +57,5 @@ Gateway 按路由保留 go-zero 的入口超时，默认 7 秒，交易路由 11
 
 - HTTP 延迟按方法、路由模板、状态码汇总，RPC 直方图区分客户端、服务端和 gRPC 状态。指标不带用户、请求或订单 ID 维度。
 - SQL 连接等待使用 `go_sql_wait_count_total`、`go_sql_wait_duration_seconds_total`。Redis 延迟区分逻辑连接池、命令或 pipeline，以及是否报错。
-- 交易 Worker 沿用各分区 Kafka Lag、预占年龄和 Redis Outbox 指标。Social 额外暴露 MySQL Outbox 最老事件年龄，可查看缓存回源、写入拒绝与 Fanout 状态。Grafana 也展示分服务的成功吞吐、进程 CPU 和 RSS。
+- 交易 Worker 沿用各分区 Kafka Lag、预占年龄和 Redis Outbox 指标。Social 暴露博客 Outbox 最老事件年龄、Feed 回源、写入拒绝与 Fanout 状态。消息积压另查消息 Outbox 和 Kafka 消费组。Grafana 也展示分服务的成功吞吐、进程 CPU 和 RSS。
 - 使用 `TRACE_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/traces` 和 `TRACE_SAMPLE_RATIO` 上报。Gateway 生成 `X-Request-ID`，RPC 使用受信元数据转发，Kafka 使用 W3C `traceparent` 延续被采样的秒杀、支付和 User 资料事件。RPC Span 记录状态码，保留既有敏感接口的请求和响应日志限制。

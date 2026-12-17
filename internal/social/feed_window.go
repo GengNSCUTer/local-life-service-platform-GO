@@ -124,13 +124,13 @@ func (s *Service) windowFeed(ctx context.Context, viewer, before uint64) ([]blog
 			return err
 		}
 		if len(items) != len(ids) {
-			s.inboxMetric(false, "authority")
+			s.inboxMetric("authority")
 			started = time.Now()
 			items, err = s.adaptiveFeedPage(tx, viewer, before)
 			s.observeInboxSQL("rebuild", started)
 			return err
 		}
-		s.inboxMetric(false, result)
+		s.inboxMetric(result)
 		write = (reusable || before == 0) && (window.Clock == nil || *clock != *window.Clock)
 		window.Clock = clock
 		return nil
@@ -142,8 +142,8 @@ func (s *Service) windowFeed(ctx context.Context, viewer, before uint64) ([]blog
 		if payload := window.encode(viewer); payload != "" {
 			cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 			defer cancel()
-			ttl := clockInboxProofTTL + time.Duration(viewer%30)*time.Second
-			_ = replaceInboxProof.Run(cacheCtx, s.notificationCache, []string{key}, raw, payload, ttl.Milliseconds()).Err()
+			ttl := 3*time.Minute + time.Duration(viewer%30)*time.Second
+			_ = replaceCacheIfUnchanged.Run(cacheCtx, s.notificationCache, []string{key}, raw, payload, ttl.Milliseconds()).Err()
 		}
 	}
 	return items, nil

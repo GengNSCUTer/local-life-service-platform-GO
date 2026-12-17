@@ -26,6 +26,9 @@ run_social_hot() {
     if [[ "$workload" == feed_matrix || "$workload" == inbox || "$workload" == notifications ]]; then
         python3 scripts/social_hot.py seed-sparse-feed | "${mysql[@]}" "$MYSQL_DATABASE"
     fi
+    if [[ "$workload" == notifications ]]; then
+        python3 scripts/social_hot.py seed-messages | "${mysql[@]}" "$MYSQL_DATABASE"
+    fi
     if [[ "$workload" == clock_publish ]]; then
         [[ ${SOCIAL_PULL_MIN_FOLLOWERS:-} == 1 ]]
         python3 scripts/social_hot.py seed-clock-authors | "${mysql[@]}" "$MYSQL_DATABASE"
@@ -50,6 +53,9 @@ run_social_hot() {
             HMDP_SOCIAL_TEST_REDIS_DB=1 go test -race -count=1 -v ./internal/social > "$work/social-integration.log"
     fi
     python3 scripts/social_hot.py verify "$port" "$((port+8))" "$api_count" "$workload" "$(( ${SOCIAL_HOT_BLOGS:-1000000} + 1 ))" | tee "$work/social-smoke.log"
+    if [[ "$workload" == smoke ]]; then
+        social_hot_check_messages
+    fi
     if [[ "$workload" == matrix || "$workload" == sweep ]]; then
         social_hot_matrix
         return
@@ -115,6 +121,9 @@ run_social_hot() {
     social_hot_assert_counters
     if [[ "$workload" == inbox_mix || "$workload" == combined ]]; then
         social_hot_audit_inbox "${targets[@]}"
+    elif [[ "$workload" == notifications ]]; then
+        local viewer
+        for viewer in 1 5 2 3 6 7 8 9; do social_hot_audit_viewer "$viewer" "${targets[@]}"; done
     fi
     if [[ "$workload" == clock_publish ]]; then
         social_hot_audit_clock
@@ -153,7 +162,8 @@ PY
 social_hot_audit_inbox() {
     local attempt pending expected first_unseeded=$(( ${SOCIAL_HOT_BLOGS:-1000000} + 1 ))
     expected=$("${mysql[@]}" -N "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM tb_blog
-        WHERE id >= $first_unseeded AND notification_mode=0 AND title LIKE 'Concurrent post %'")
+        WHERE id >= $first_unseeded AND notification_mode=0 AND title LIKE 'Concurrent post %'
+        AND EXISTS (SELECT 1 FROM social_follows WHERE follow_user_id=tb_blog.user_id)")
     for attempt in {1..120}; do
         pending=$("${mysql[@]}" -N "$MYSQL_DATABASE" -e "SELECT COUNT(DISTINCT blog_id) FROM social_fanout_shards
             WHERE due_at IS NULL AND failed_at IS NULL")
@@ -167,15 +177,56 @@ social_hot_audit_inbox() {
         (SELECT COUNT(DISTINCT blog_id) FROM social_fanout_shards WHERE due_at IS NULL AND failed_at IS NULL)' |
         tee "$work/social-fanout-audit.tsv"
     [[ $(cat "$work/social-fanout-audit.tsv") == $'0\t0\t0\t'"$expected" ]]
-    local viewer
-    for ((viewer=8001; viewer<8001+${SOCIAL_HOT_INBOX_VIEWERS:-1200} && viewer<8009; viewer++)); do
-        "${mysql[@]}" -N "$MYSQL_DATABASE" -e "SELECT 'feed', b.id FROM social_follows f
-            JOIN tb_blog b ON b.user_id=f.follow_user_id WHERE f.user_id=$viewer ORDER BY b.id DESC LIMIT 10;
-            SELECT 'notifications', b.id FROM social_follows f JOIN tb_blog b ON b.user_id=f.follow_user_id
-            WHERE f.user_id=$viewer AND b.create_time >= CURRENT_TIMESTAMP - INTERVAL 30 DAY
-            ORDER BY b.create_time DESC, b.id DESC LIMIT 100;" |
-            python3 scripts/social_hot.py audit-inbox "$viewer" "$@"
+    # Check delivery, not only agreement between an empty table and an empty API.
+    local viewer delivered
+    expected=$("${mysql[@]}" -N "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM tb_blog b
+        JOIN social_special_follows s ON s.follow_user_id=b.user_id AND b.id>s.since_blog_id
+        WHERE b.id >= $first_unseeded AND b.title LIKE 'Concurrent post %'")
+    for attempt in {1..120}; do
+        delivered=$("${mysql[@]}" -N "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM social_notifications
+            WHERE type='special_post' AND receiver_id>=8001")
+        [[ "$delivered" == "$expected" ]] && break
+        sleep .5
     done
+    echo "Special post deliveries: $delivered/$expected"
+    [[ "$delivered" == "$expected" ]]
+    for ((viewer=8001; viewer<8001+${SOCIAL_HOT_INBOX_VIEWERS:-1200} && viewer<8009; viewer++)); do
+        social_hot_audit_viewer "$viewer" "$@"
+    done
+}
+
+social_hot_audit_viewer() {
+    local viewer=$1
+    shift
+    "${mysql[@]}" -N "$MYSQL_DATABASE" -e "SELECT 'feed', b.id FROM social_follows f
+        JOIN tb_blog b ON b.user_id=f.follow_user_id WHERE f.user_id=$viewer ORDER BY b.id DESC LIMIT 10;
+        SELECT 'messages', id FROM social_notifications WHERE receiver_id=$viewer
+        ORDER BY created_at DESC, id DESC LIMIT 20;
+        SELECT 'unread', COUNT(*) FROM social_notifications WHERE receiver_id=$viewer AND is_read=0;" |
+        python3 scripts/social_hot.py audit-inbox "$viewer" "$@"
+}
+
+social_hot_check_messages() {
+    # Confirm broker commits independently of the HTTP and database checks.
+    local attempt drained=0 lag="$work/social-message-lag.log"
+    for attempt in {1..5}; do
+        if "$KAFKA_BIN_DIR/kafka-consumer-groups.sh" --bootstrap-server "$KAFKA_BROKERS" \
+            --describe --group hmdp-social-messages-v1 > "$lag" 2>&1 &&
+            awk '$2=="hmdp.social.messages.v1" && $5+0>0 {total+=$4; if ($6!="0") pending++}
+                END {exit !(total>=27 && !pending)}' "$lag"; then
+            drained=1
+            break
+        fi
+        sleep 1
+    done
+    cat "$lag"
+    [[ "$drained" == 1 ]]
+    # Only these receivers belong to verify_messages. Other checks also write comments.
+    "${mysql[@]}" -N "$MYSQL_DATABASE" -e 'SELECT COUNT(*), SUM(is_read), COUNT(DISTINCT type),
+        (SELECT COUNT(*) FROM social_message_outbox) FROM social_notifications WHERE receiver_id BETWEEN 40 AND 80' |
+        tee "$work/social-message-audit.tsv"
+    [[ $(cat "$work/social-message-audit.tsv") == $'27\t1\t7\t0' ]]
+    echo 'PASS Kafka message delivery, 7 types, one read and empty message outbox'
 }
 
 social_hot_sample_loop() {
@@ -323,9 +374,7 @@ social_hot_failures() {
     [[ $("${mysql[@]}" -N "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM social_fanout_shards WHERE blog_id=$blog AND due_at IS NULL AND failed_at IS NULL") -ge 1 ]]
     [[ $("${mysql[@]}" -N "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM social_fanout_shards WHERE blog_id=$blog AND failed_at IS NOT NULL") == 0 ]]
     [[ $("${mysql[@]}" -N "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM social_blog_outbox WHERE blog_id=$blog") == 0 ]]
-    for id in 2 2048 4096; do
-        [[ -n $("${notification_redis[@]}" ZSCORE "social:notifications:$id" "$blog") ]]
-    done
+    assert_feed_push "$blog" 2 2048 4096
     printf 'Worker and Kafka stopped during publish, worker killed after claiming a fanout task, recovered with no missing samples\n' | tee "$work/social-faults.log"
 }
 

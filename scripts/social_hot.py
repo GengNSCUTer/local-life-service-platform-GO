@@ -9,6 +9,8 @@ import sys
 import threading
 import time
 from collections import defaultdict
+from datetime import datetime
+from urllib.parse import urlencode
 
 
 INBOX_VIEWER_START = 8001
@@ -49,6 +51,15 @@ def seed_clock_authors():
     insert("social_follows", "user_id,follow_user_id", (f"(11900,{author})" for author in range(1, 513)))
 
 
+def seed_messages(viewers):
+    from catalog_seed import insert
+
+    # More than one page per receiver, including equal creation times.
+    insert("social_notifications", "receiver_id,sender_id,target_id,type,event_id,is_read", (
+        f"({viewer},{3000+i},{viewer},'follow','fixture-{viewer}-{i}',{i % 2})"
+        for viewer in viewers for i in range(25)))
+
+
 def seed_inbox(viewers):
     from catalog_seed import insert
 
@@ -63,6 +74,7 @@ def seed_inbox(viewers):
     insert("tb_blog", "shop_id,user_id,title,images,content", (
         f"(1,{author},'Recent post','','fixture')"
         for _ in range(3) for author in (*range(INBOX_AUTHOR_START, INBOX_AUTHOR_START + 52), *range(5000, 6998))))
+    seed_messages(range(INBOX_VIEWER_START, INBOX_VIEWER_START + viewers))
     head_posts = int(os.getenv("SOCIAL_HOT_SEED_POSTS", "0"))
     assert 0 <= head_posts <= 100000
     if head_posts:
@@ -71,6 +83,11 @@ def seed_inbox(viewers):
             f"(1,{INBOX_AUTHOR_START + (48 + rng.randrange(4) if i % 5 == 0 else rng.randrange(48))},"
             f"'Historical head post','','fixture',{int(i % 5 == 0)})"
             for i in range(head_posts)))
+    # One real subscriber per active author keeps message reads changing under load.
+    print(f"""INSERT INTO social_special_follows (user_id,follow_user_id,since_blog_id)
+        SELECT MIN(user_id),follow_user_id,(SELECT MAX(id) FROM tb_blog) FROM social_follows
+        WHERE user_id >= {INBOX_VIEWER_START} AND follow_user_id BETWEEN {INBOX_AUTHOR_START}
+        AND {INBOX_AUTHOR_START+51} GROUP BY follow_user_id;""")
     print("COMMIT;")
 
 
@@ -97,6 +114,90 @@ def request(port, method, path, user=0, body=None, key=""):
     except (OSError, ValueError, http.client.HTTPException):
         conn.close()
         return 0, None
+
+
+def verify_messages(check, reader):
+    def get(path, user):
+        return check("GET", path, user, target=reader)
+
+    def write(path, user):
+        assert check("PUT", path, user) is True, path
+
+    def wait_unread(user, count):
+        deadline = time.monotonic() + 30
+        while True:
+            actual = get("/messages/unread", user)
+            if type(actual) is int and actual == count:
+                return
+            if time.monotonic() >= deadline:
+                raise AssertionError((user, "unread", actual, count, get("/messages", user)))
+            time.sleep(.2)
+
+    def messages(user, expected):
+        wait_unread(user, len(expected))
+        page = get("/messages", user)
+        rows = page["list"]
+        assert len(rows) == min(20, len(expected)), page
+        if len(expected) > 20:
+            assert page["nextCursor"], page
+            page = get("/messages?" + urlencode({"cursor": page["nextCursor"]}), user)
+            rows = rows + page["list"]
+        assert not page["nextCursor"] and len(rows) == len(expected), rows
+        assert all(m["receiverId"] == user and m["isRead"] is False for m in rows)
+        assert {(m["type"], m["senderId"], m["targetId"]) for m in rows} == expected, rows
+        order = [(datetime.fromisoformat(m["createdAt"].replace("Z", "+00:00")), m["id"]) for m in rows]
+        assert order == sorted(order, reverse=True) and len({m["id"] for m in rows}) == len(rows)
+        return rows
+
+    updates = "/blog/of/follow/updates"
+    special = "/follow/special/80/"
+    seen = "/blog/of/follow/seen/"
+    for path in ("/messages", "/messages/unread", updates):
+        check("GET", path, status=401)
+    for path in ("/messages/1/read", special + "true", seen + "1"):
+        check("PUT", path, status=401)
+    check("GET", "/messages?cursor=bad", 40, status=400)
+    check("PUT", special + "true", 40, status=400)
+    check("PUT", seen + "1", 40, status=404)
+    assert get(updates, 40) == {"latestId": 0, "hasUpdates": False}
+    messages(40, set())
+    messages(80, set())
+    for viewer in range(40, 61):
+        check("PUT", "/follow/80/true", viewer)
+    check("PUT", "/follow/80/true", 40)
+    normal = check("POST", "/blog", 80, {"shopId": 1, "title": "ordinary", "content": "hello @63 @63"})
+    assert get(updates, 40) == {"latestId": normal, "hasUpdates": True}
+    write(seen + str(normal), 40)
+    assert get(updates, 40) == {"latestId": normal, "hasUpdates": False}
+    write(special + "true", 40)
+    blog = check("POST", "/blog", 80, {"shopId": 1, "title": "special", "content": "reminder"})
+    assert get(updates, 40) == {"latestId": blog, "hasUpdates": True}
+    reminder, = messages(40, {("special_post", 80, blog)})
+    read = f"/messages/{reminder['id']}/read"
+    check("PUT", read, 41, status=404)
+    write(read, 40)
+    write(read, 40)
+    wait_unread(40, 0)
+    assert get("/messages", 40)["list"][0]["isRead"] is True
+    assert get(updates, 40)["hasUpdates"] is True
+    write(seen + str(blog), 40)
+    write(seen + str(normal), 40)
+    assert get(updates, 40) == {"latestId": blog, "hasUpdates": False}
+    write(special + "false", 40)
+    last = check("POST", "/blog", 80, {"shopId": 1, "title": "off", "content": "feed only"})
+    assert [item["id"] for item in get("/blog/of/follow", 40)["list"]] == [last, blog, normal]
+    for _ in range(2):
+        check("PUT", f"/blog/like/{blog}?liked=true", 41)
+    path = f"/blog/{blog}/comments"
+    comment = check("POST", path, 61, {"content": "hello @64"}, status=201)["id"]
+    reply = check("POST", path, 62, {"content": "reply", "parentId": comment}, status=201)["id"]
+    messages(80, {("follow", i, 80) for i in range(40, 61)} | {("like", 41, blog), ("comment", 61, comment)})
+    messages(61, {("reply", 62, reply)})
+    messages(63, {("mention_blog", 80, normal)})
+    messages(64, {("mention_comment", 61, comment)})
+    messages(41, set())
+    wait_unread(40, 0)
+    print("PASS messages, pagination, follow, like, comment, reply, mentions, read isolation, special follow and Feed updates")
 
 
 def verify(port, second, api_count, workload, next_blog):
@@ -152,6 +253,7 @@ def verify(port, second, api_count, workload, next_blog):
         published = check("POST", "/blog", 1, {"shopId": 1, "title": "New", "content": "Fresh"})
         assert published == next_blog
         assert check("GET", f"/blog/{published}")["id"] == published
+        verify_messages(check, second if api_count == 2 else port)
     for _ in range(30):
         status, page = request(port, "GET", "/blog/hot?snapshot=true")
         if status == 200 and page.get("nextCursor"):
@@ -166,17 +268,18 @@ def verify(port, second, api_count, workload, next_blog):
 
 
 def audit_inbox(viewer, ports):
-    expected = {"feed": [], "notifications": []}
+    expected = {"feed": [], "messages": [], "unread": []}
     for line in sys.stdin:
-        kind, blog_id = line.split()
-        expected[kind].append(int(blog_id))
+        kind, value = line.split()
+        expected[kind].append(int(value))
     for port in ports:
-        for kind, path in (("feed", "/blog/of/follow"), ("notifications", "/blog/notifications")):
+        for kind, path in (("feed", "/blog/of/follow"), ("messages", "/messages")):
             status, data = request(port, "GET", path, viewer)
             assert status == 200, (viewer, port, path, status)
-            items = data["list"] if kind == "feed" else data
+            items = data["list"]
             assert [row["id"] for row in items] == expected[kind], (viewer, port, path)
-    print(f"Inbox viewer {viewer}: both pages match MySQL on {len(ports)} API(s)")
+        assert request(port, "GET", "/messages/unread", viewer) == (200, expected["unread"][0]), (viewer, port)
+    print(f"Inbox viewer {viewer}: Feed, messages and unread match MySQL on {len(ports)} API(s)")
 
 
 def warm_inbox(viewers, ports):
@@ -186,9 +289,8 @@ def warm_inbox(viewers, ports):
     def warm(index):
         port = ports[index % len(ports)]
         viewer = INBOX_VIEWER_START + index
-        return request(port, "GET", "/blog/notifications", viewer)[0]
+        return request(port, "GET", "/messages", viewer)[0]
 
-    # Keep warmup below the cold-rebuild admission budget of the test APIs.
     with cf.ThreadPoolExecutor(4) as executor:
         warmed = sum(status == 200 for status in executor.map(warm, range(viewers)))
     print(json.dumps({"viewers": viewers, "warmed": warmed, "seconds": round(time.monotonic() - started, 3)}))
@@ -213,6 +315,9 @@ def run_load(rate, duration, mode, first_user, ports, started, process_index, pr
 
     def perform(port, action, method, path, user, body, sent):
         status, data = request(port, method, path, user, body)
+        if action.startswith("messages_") and status == 200:
+            if not isinstance(data, dict) or len(data.get("list") or []) != 20 or not data.get("nextCursor"):
+                raise AssertionError((action, user, data))
         if action == "comment" and status == 201:
             status, _ = request(port, "DELETE", f"{path}/{data['id']}", user)
             if status == 200:
@@ -254,8 +359,8 @@ def run_load(rate, duration, mode, first_user, ports, started, process_index, pr
                         args = ("like", method, f"/blog/like/{blog}" + ("?liked=true" if method == "PUT" else ""), user, None)
                 else:
                     index = rng.randrange(inbox_viewers)
-                    kind = "feed" if rng.randrange(2) == 0 else "notifications"
-                    path = "/blog/of/follow" if kind == "feed" else "/blog/notifications"
+                    kind = "feed" if rng.randrange(2) == 0 else "messages"
+                    path = "/blog/of/follow" if kind == "feed" else "/messages"
                     args = (f"{kind}_{INBOX_READ_COUNTS[index % 4]}", "GET", path, INBOX_VIEWER_START + index, None)
             elif mode in ("publish", "clock_publish"):
                 author = 1 + rng.randrange(512) if mode == "clock_publish" else user
@@ -271,7 +376,7 @@ def run_load(rate, duration, mode, first_user, ports, started, process_index, pr
                 accounts = (1, 2, 3) if mode == "feed" else (1, 5, 2, 3, 6, 7, 8, 9)
                 viewer = accounts[i % len(accounts)]
                 if mode == "notifications":
-                    args = (f"notifications_{viewer}", "GET", "/blog/notifications", viewer, None)
+                    args = (f"messages_{viewer}", "GET", "/messages", viewer, None)
                 else:
                     depth = (i // len(accounts)) % 2 if mode != "inbox" else 0
                     before = "?cursor=900000" if depth else ""
@@ -290,7 +395,7 @@ def run_load(rate, duration, mode, first_user, ports, started, process_index, pr
                 dropped += 1
                 dropped_by_action[args[0]] += 1
                 continue
-            if args[0].startswith(("feed_", "notifications_")):
+            if args[0].startswith(("feed_", "messages_")):
                 seen_viewers.add(args[3])
             target = (i // process_count + process_index) % len(ports)
             pending.add(executor.submit(perform, ports[target], *args, scheduled))
@@ -339,6 +444,8 @@ if __name__ == "__main__":
         seed(*map(int, sys.argv[2:]))
     elif sys.argv[1] == "seed-sparse-feed":
         seed_sparse_feed()
+    elif sys.argv[1] == "seed-messages":
+        seed_messages((1, 5, 2, 3, 6, 7, 8, 9))
     elif sys.argv[1] == "seed-inbox":
         seed_inbox(int(sys.argv[2]))
     elif sys.argv[1] == "seed-clock-authors":

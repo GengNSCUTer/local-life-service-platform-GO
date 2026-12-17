@@ -5,7 +5,7 @@
 | User RPC、User Worker | `hmdp_user` | `tb_user`、资料版本及 `user_profile_outbox` |
 | Shop RPC | `hmdp_shop` | 店铺、类目、`shop_geo_versions` |
 | Trade RPC、Trade Worker | `hmdp_trade` | 优惠券、秒杀活动、订单、库存桶、补偿和库存初始化任务 |
-| Social RPC、Social Worker | `hmdp_social` | 帖子、评论、关注、互动计数、通知和 Fanout 状态、`social_user_profiles` |
+| Social RPC、Social Worker | `hmdp_social` | 帖子、评论、关注、互动计数、特别关注、消息与待发事件、Feed 已看位置和 Fanout 状态、`social_user_profiles` |
 | Payment RPC、Worker 和渠道回调 | `hmdp_payment` | 付款尝试、退款、流水、凭证与对账差异 |
 
 ## 从共享库迁移
@@ -17,7 +17,7 @@
 scripts/migrate-domain-mysql.sh "$MIGRATION_CNF" install hmdp
 ```
 
-复制前确认源库已应用根目录 001 至 024，备份目录尚未创建。停止 HTTP 写入和后台任务，记录 Kafka 位点、Redis 持久化位置、库存及未完成任务。保持两侧停写。
+复制前确认源库已应用根目录 001 至 024 和 [029](../migrations/029_social_messages.sql)，备份目录尚未创建。先停止 HTTP 写入，按[社交升级与回退](social.md#升级与回退)排空待发事件，再停止后台任务。记录 Kafka 位点、Redis 持久化位置、库存及未完成任务。保持两侧停写。
 
 ```bash
 # 参数依次为目标前缀、源库名和备份目录

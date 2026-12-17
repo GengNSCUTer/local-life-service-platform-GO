@@ -23,7 +23,7 @@ declare -A tables=(
     [shop]='shop_geo_versions tb_shop tb_shop_type'
     [trade]='seckill_activities seckill_dead_letters seckill_inventory_audits seckill_order_claims seckill_order_resolutions seckill_orders seckill_redis_transfers seckill_redis_transfers_archive seckill_repair_attempts seckill_reservation_anomalies seckill_stock_buckets tb_voucher voucher_create_requests voucher_seckill_links voucher_stock_init_tasks'
     [payment]=''
-    [social]='social_author_revisions social_blog_comments social_blog_counter_buckets social_blog_likes social_blog_outbox social_fanout_jobs social_fanout_shards social_fanout_tasks social_follow_versions social_follows social_publication_clocks tb_blog'
+    [social]='social_author_revisions social_blog_comments social_blog_counter_buckets social_blog_likes social_blog_outbox social_fanout_jobs social_fanout_shards social_fanout_tasks social_feed_seen social_follow_versions social_follows social_message_outbox social_notifications social_publication_clocks social_special_follows tb_blog'
 )
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -32,8 +32,12 @@ apply_migrations() {
     local domain=$1 target=$2 phase=$3 file name
     for file in "$root"/migrations/"$domain"/*.sql; do
         name=${file##*/}
-        if [[ $phase == base && ${name:0:3} > 024 ]]; then continue; fi
-        if [[ $phase == extensions && ${name:0:3} < 025 ]]; then continue; fi
+        # 029 is shared with the source schema and must precede the row copy.
+        if [[ ${name:0:3} < 025 || $name == 029_social_messages.sql ]]; then
+            if [[ $phase == extensions ]]; then continue; fi
+        elif [[ $phase == base ]]; then
+            continue
+        fi
         "${mysql[@]}" "$target" < "$file" >/dev/null
     done
 }

@@ -212,6 +212,16 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 				Handler: FeedHandler(serverCtx),
 			},
 			{
+				Method:  http.MethodPut,
+				Path:    "/blog/of/follow/seen/:id",
+				Handler: MarkFeedSeenHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/blog/of/follow/updates",
+				Handler: FeedUpdatesHandler(serverCtx),
+			},
+			{
 				Method:  http.MethodGet,
 				Path:    "/blog/of/me",
 				Handler: MyBlogsHandler(serverCtx),
@@ -235,6 +245,26 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 				Method:  http.MethodGet,
 				Path:    "/follow/or/not/:id",
 				Handler: IsFollowingHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPut,
+				Path:    "/follow/special/:id/:enabled",
+				Handler: SetSpecialFollowHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/messages",
+				Handler: MessagesHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPut,
+				Path:    "/messages/:id/read",
+				Handler: MarkMessageReadHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/messages/unread",
+				Handler: UnreadMessagesHandler(serverCtx),
 			},
 		},
 	)

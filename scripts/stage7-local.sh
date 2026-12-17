@@ -321,6 +321,19 @@ start_worker() {
     OBSERVABILITY_ADDR="127.0.0.1:$((port+7))" "$work/$binary" >>"$work/worker.log" 2>&1 & worker_pid=$!
     wait_ready "$WORKER_HEALTH_ADDR"
 }
+# Feed ZSET members are encoded events, all with score zero. SQL visibility
+# alone cannot prove that Kafka fanout reached the sampled followers.
+assert_feed_push() {
+    local blog=$1 event viewer
+    shift
+    event=$("${notification_redis[@]}" GET "social:feed:event:$blog")
+    [[ "$event" == "$(printf '%020d:' "$blog")"* ]] || { echo "Missing Feed event $blog" >&2; return 1; }
+    for viewer in "$@"; do
+        [[ $("${notification_redis[@]}" ZSCORE "social:feed:push:$viewer" "$event") == 0 ]] ||
+            { echo "Missing Feed push for blog $blog viewer $viewer" >&2; return 1; }
+    done
+}
+
 seed_sessions() {
     python3 - "$1" <<'PY' | "${redis[@]}" --pipe
 import sys
@@ -419,7 +432,8 @@ if [[ "$mode" == trade ]]; then
     exit 0
 fi
 if [[ "$mode" == restore ]]; then export SECKILL_PENDING_LIMIT=2; fi
-if [[ "$mode" == catalog ]]; then export AUTH_DEV_LOG_CODES=true; fi
+# The catalog scenario explicitly exercises push fanout to 99,999 followers.
+if [[ "$mode" == catalog ]]; then export AUTH_DEV_LOG_CODES=true SOCIAL_PULL_MIN_FOLLOWERS=0; fi
 if [[ "$mode" == capacity ]]; then
     export PPROF_ENABLED=true KAFKA_CONSUMER_WORKERS=2
 fi

@@ -29,8 +29,6 @@ func Classify(err error, comments bool) (RequestError, int) {
 		return RequestError{http.StatusConflict, err.Error()}, 0
 	case errors.Is(err, errCommentOwner):
 		return RequestError{http.StatusForbidden, err.Error()}, 0
-	case errors.Is(err, errNotificationRebuildBusy):
-		return RequestError{http.StatusServiceUnavailable, err.Error()}, 1
 	case errors.Is(err, gorm.ErrRecordNotFound), errors.Is(err, errInvalidShop):
 		if comments {
 			return RequestError{http.StatusNotFound, "blog or comment not found"}, 0

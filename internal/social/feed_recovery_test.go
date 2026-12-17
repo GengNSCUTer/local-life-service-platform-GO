@@ -75,7 +75,7 @@ func TestFeedRecovery(t *testing.T) {
 	const pagePosts = 57
 	const total = pagePosts + 2 // uncached post followed by a pull publication
 	must(db.Exec(fmt.Sprintf("ALTER TABLE tb_blog AUTO_INCREMENT = %d", firstID)).Error)
-	keys := []string{feedWindowKey(viewer), feedPushKey(viewer), feedPullKey(author), notificationKey(viewer)}
+	keys := []string{feedWindowKey(viewer), feedPushKey(viewer), feedPullKey(author)}
 	for id := firstID; id < firstID+total; id++ {
 		key, lease := detailCacheKeys(id)
 		keys = append(keys, key, lease, feedEventKey(id))

@@ -112,8 +112,18 @@ func (s *Service) Feed(ctx context.Context, viewer, before uint64) (feedPage, er
 	return makeFeedPage(items), err
 }
 
+// Notifications serves legacy clients a read-only slice of the followed Feed.
+// It neither updates the Feed cursor nor reads or acknowledges messages.
 func (s *Service) Notifications(ctx context.Context, viewer uint64) ([]blogView, error) {
-	items, err := s.inboxPage(ctx, viewer)
+	if viewer == 0 {
+		return nil, errMessageLogin
+	}
+	// Imported posts can have IDs that do not follow publication order.
+	items := make([]blogView, 0, 100)
+	err := s.blogsQuery(s.db.WithContext(ctx), viewer).
+		Joins("JOIN social_follows f ON f.follow_user_id = b.user_id AND f.user_id = ?", viewer).
+		Where("b.create_time >= CURRENT_TIMESTAMP - INTERVAL 30 DAY").
+		Order("b.create_time DESC, b.id DESC").Limit(100).Find(&items).Error
 	if err == nil {
 		err = s.hydrate(ctx, items)
 	}

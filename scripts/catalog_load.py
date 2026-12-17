@@ -55,14 +55,14 @@ def smoke(args):
         ids = [row["id"] for page in (first, second) for row in page["list"]]
         assert len(ids) == len(set(ids)) == 20 and ids == sorted(ids, reverse=True)
         assert all(2 <= row["userId"] <= 11 for page in (first, second) for row in page["list"])
-        blog_id = call("/blog", token, {"shopId": 1, "title": "Notification smoke", "content": "Kafka delivery check"}, "POST")
+        blog_id = call("/blog", token, {"shopId": 1, "title": "Feed smoke", "content": "Feed visibility check"}, "POST")
         for _ in range(60):
-            notifications = call("/blog/notifications", "catalog-1")
-            if any(row["id"] == blog_id and row["userId"] == 2 for row in notifications):
-                print(f"PASS login, shops, GEO, feed cursor, Kafka notification (blog {blog_id})")
+            items = call("/blog/of/follow", "catalog-1")["list"]
+            if any(row["id"] == blog_id and row["userId"] == 2 for row in items):
+                print(f"PASS login, shops, GEO, feed cursor, Feed publication (blog {blog_id})")
                 return
             time.sleep(.5)
-        raise RuntimeError(f"Notification for blog {blog_id} was not delivered")
+        raise RuntimeError(f"Blog {blog_id} missing from Feed")
     finally:
         with_connection.close()
 

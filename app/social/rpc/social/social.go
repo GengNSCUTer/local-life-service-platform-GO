@@ -14,20 +14,22 @@ import (
 )
 
 type (
-	BlogInput     = socialpb.BlogInput
-	BlogList      = socialpb.BlogList
-	CommentID     = socialpb.CommentID
-	CommentInput  = socialpb.CommentInput
-	CommentPage   = socialpb.CommentPage
-	CommonRequest = socialpb.CommonRequest
-	Empty         = socialpb.Empty
-	Failure       = socialpb.Failure
-	FeedRequest   = socialpb.FeedRequest
-	FollowRequest = socialpb.FollowRequest
-	HotRequest    = socialpb.HotRequest
-	ID            = socialpb.ID
-	LikeRequest   = socialpb.LikeRequest
-	Payload       = socialpb.Payload
+	BlogInput            = socialpb.BlogInput
+	BlogList             = socialpb.BlogList
+	CommentID            = socialpb.CommentID
+	CommentInput         = socialpb.CommentInput
+	CommentPage          = socialpb.CommentPage
+	CommonRequest        = socialpb.CommonRequest
+	Empty                = socialpb.Empty
+	Failure              = socialpb.Failure
+	FeedRequest          = socialpb.FeedRequest
+	FollowRequest        = socialpb.FollowRequest
+	HotRequest           = socialpb.HotRequest
+	ID                   = socialpb.ID
+	LikeRequest          = socialpb.LikeRequest
+	MessagesRequest      = socialpb.MessagesRequest
+	Payload              = socialpb.Payload
+	SpecialFollowRequest = socialpb.SpecialFollowRequest
 
 	Social interface {
 		Publish(ctx context.Context, in *BlogInput, opts ...grpc.CallOption) (*Payload, error)
@@ -35,6 +37,13 @@ type (
 		List(ctx context.Context, in *BlogList, opts ...grpc.CallOption) (*Payload, error)
 		Hot(ctx context.Context, in *HotRequest, opts ...grpc.CallOption) (*Payload, error)
 		Feed(ctx context.Context, in *FeedRequest, opts ...grpc.CallOption) (*Payload, error)
+		FeedUpdates(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*Payload, error)
+		MarkFeedSeen(ctx context.Context, in *ID, opts ...grpc.CallOption) (*Payload, error)
+		Messages(ctx context.Context, in *MessagesRequest, opts ...grpc.CallOption) (*Payload, error)
+		UnreadMessages(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*Payload, error)
+		MarkMessageRead(ctx context.Context, in *ID, opts ...grpc.CallOption) (*Payload, error)
+		SetSpecialFollow(ctx context.Context, in *SpecialFollowRequest, opts ...grpc.CallOption) (*Payload, error)
+		// Compatibility timeline for the last 30 days, up to 100 posts.
 		Notifications(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*Payload, error)
 		Like(ctx context.Context, in *LikeRequest, opts ...grpc.CallOption) (*Payload, error)
 		RecentLikes(ctx context.Context, in *ID, opts ...grpc.CallOption) (*Payload, error)
@@ -82,6 +91,37 @@ func (m *defaultSocial) Feed(ctx context.Context, in *FeedRequest, opts ...grpc.
 	return client.Feed(ctx, in, opts...)
 }
 
+func (m *defaultSocial) FeedUpdates(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*Payload, error) {
+	client := socialpb.NewSocialClient(m.cli.Conn())
+	return client.FeedUpdates(ctx, in, opts...)
+}
+
+func (m *defaultSocial) MarkFeedSeen(ctx context.Context, in *ID, opts ...grpc.CallOption) (*Payload, error) {
+	client := socialpb.NewSocialClient(m.cli.Conn())
+	return client.MarkFeedSeen(ctx, in, opts...)
+}
+
+func (m *defaultSocial) Messages(ctx context.Context, in *MessagesRequest, opts ...grpc.CallOption) (*Payload, error) {
+	client := socialpb.NewSocialClient(m.cli.Conn())
+	return client.Messages(ctx, in, opts...)
+}
+
+func (m *defaultSocial) UnreadMessages(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*Payload, error) {
+	client := socialpb.NewSocialClient(m.cli.Conn())
+	return client.UnreadMessages(ctx, in, opts...)
+}
+
+func (m *defaultSocial) MarkMessageRead(ctx context.Context, in *ID, opts ...grpc.CallOption) (*Payload, error) {
+	client := socialpb.NewSocialClient(m.cli.Conn())
+	return client.MarkMessageRead(ctx, in, opts...)
+}
+
+func (m *defaultSocial) SetSpecialFollow(ctx context.Context, in *SpecialFollowRequest, opts ...grpc.CallOption) (*Payload, error) {
+	client := socialpb.NewSocialClient(m.cli.Conn())
+	return client.SetSpecialFollow(ctx, in, opts...)
+}
+
+// Compatibility timeline for the last 30 days, up to 100 posts.
 func (m *defaultSocial) Notifications(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*Payload, error) {
 	client := socialpb.NewSocialClient(m.cli.Conn())
 	return client.Notifications(ctx, in, opts...)

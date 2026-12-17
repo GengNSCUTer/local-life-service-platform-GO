@@ -149,6 +149,24 @@ service gateway-api {
     @handler Feed
     get /blog/of/follow
 
+    @handler FeedUpdates
+    get /blog/of/follow/updates
+
+    @handler MarkFeedSeen
+    put /blog/of/follow/seen/:id
+
+    @handler Messages
+    get /messages
+
+    @handler UnreadMessages
+    get /messages/unread
+
+    @handler MarkMessageRead
+    put /messages/:id/read
+
+    @handler SetSpecialFollow
+    put /follow/special/:id/:enabled
+
     @handler Notifications
     get /blog/notifications
 

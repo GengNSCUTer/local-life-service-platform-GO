@@ -32,7 +32,7 @@ func (s *Service) enqueueFanout(ctx context.Context, event publishedBlog) error 
 			WHERE id = ? AND user_id = ? AND notification_mode = 0
 			AND create_time >= TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP)
 			ON DUPLICATE KEY UPDATE blog_id = social_fanout_jobs.blog_id`,
-			event.BlogID, event.AuthorID, -int(notificationRetention/time.Second))
+			event.BlogID, event.AuthorID, -int(feedEventTTL/time.Second))
 		if result.Error != nil || result.RowsAffected == 0 {
 			return result.Error
 		}
@@ -111,7 +111,7 @@ func (s *Service) fanoutStep(ctx context.Context) (outcome string, err error) {
 		var event publishedBlog
 		batchErr = s.db.WithContext(operation).Table("social_fanout_jobs").Take(&event, "blog_id = ?", task.BlogID).Error
 		var followers []uint64
-		if batchErr == nil && event.CreatedAt.After(time.Now().Add(-notificationRetention)) {
+		if batchErr == nil && event.CreatedAt.After(time.Now().Add(-feedEventTTL)) {
 			followers, batchErr = s.notifyBatch(operation, event, task.LastFollower, task.EndFollower)
 			if batchErr == nil && len(followers) > 0 && s.metrics != nil {
 				s.metrics.fanoutAge.Observe(max(0, time.Since(event.CreatedAt).Seconds()))
@@ -171,7 +171,7 @@ func (s *Service) pruneFanout(ctx context.Context) {
 		operation, cancel := context.WithTimeout(ctx, 2*time.Second)
 		result := s.db.WithContext(operation).Exec(`DELETE FROM social_fanout_jobs
 			WHERE created_at < TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(3)) ORDER BY created_at, blog_id LIMIT 200`,
-			-int((notificationRetention+7*24*time.Hour)/time.Second))
+			-int((feedEventTTL+7*24*time.Hour)/time.Second))
 		cancel()
 		if result.Error != nil && ctx.Err() == nil {
 			s.logger.Warn("prune social fanout jobs", "error", result.Error)

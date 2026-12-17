@@ -18,12 +18,8 @@ import (
 
 func TestFeedServiceDefaults(t *testing.T) {
 	s := New(nil, nil, nil)
-	if s.fanoutWorkers < 1 || cap(s.notificationReads) != 8 || cap(s.notificationQueue) != 32 {
-		t.Fatalf("unexpected defaults: fanout=%d reads=%d queue=%d", s.fanoutWorkers, cap(s.notificationReads), cap(s.notificationQueue))
-	}
-	s.ConfigureNotificationRebuild(4)
-	if cap(s.notificationReads) != 1 || cap(s.notificationQueue) != 4 {
-		t.Fatal("notification rebuild limits did not follow connection budget")
+	if s.fanoutWorkers < 1 {
+		t.Fatalf("unexpected fanout workers: %d", s.fanoutWorkers)
 	}
 }
 

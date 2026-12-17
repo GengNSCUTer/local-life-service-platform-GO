@@ -79,22 +79,12 @@ func TestInboxClockAuthorBoundsMySQL(t *testing.T) {
 		if err != nil || ok != reusable {
 			t.Fatalf("%s feed: reusable=%t err=%v", name, ok, err)
 		}
-		ids, ok, err := current.changes(tx, viewer, &prev)
-		if err != nil || ok != reusable {
-			t.Fatalf("%s notifications: reusable=%t err=%v", name, ok, err)
-		}
 		if !reusable {
 			return
 		}
 		slices.SortFunc(got, func(a, b feedChange) int { return cmp.Compare(a.UserID, b.UserID) })
-		slices.Sort(ids)
-		if !slices.Equal(got, want) || len(ids) != len(want) {
-			t.Fatalf("%s: feed=%v notifications=%v want=%v", name, got, ids, want)
-		}
-		for i, change := range want {
-			if ids[i] != change.UserID {
-				t.Fatalf("%s: notifications=%v want=%v", name, ids, want)
-			}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: feed=%v want=%v", name, got, want)
 		}
 	}
 

@@ -1,20 +1,49 @@
-# 社交读写与通知排障
+# 社交读写与消息中心
 
-[Gateway](../app/gateway/api/gateway.api) 接收博客、关注、评论和图片上传。上传由 Gateway 处理，本地开发使用本地存储，集群使用对象存储。业务调用见 [Social RPC](../app/social/rpc/social.proto)。
+[Gateway](../app/gateway/api/gateway.api) 和单体 Gin API 提供相同的社交接口，微服务调用见 [Social RPC](../app/social/rpc/social.proto)。图片上传由 Gateway 处理，本地开发使用本地存储，集群使用对象存储。
+
+## 关注动态与互动消息
+
+以下接口均需登录，使用 `Authorization: Bearer <token>`。表中结果为成功响应的 `data`。当前用户由会话确定，客户端不指定收件人。
+
+| 请求 | 结果与用法 |
+| --- | --- |
+| `GET /blog/of/follow` | 关注动态，翻页传 `cursor`，读取不改变已看位置 |
+| `GET /blog/of/follow/updates` | `{latestId, hasUpdates}`，最新可见帖子 ID 超过已看位置时显示红点，无帖子时返回 0 和 false |
+| `PUT /blog/of/follow/seen/:id` | 传已看到的帖子 ID，返回 `true`。必须仍关注该帖作者，重复或较小的 ID 不回退位置 |
+| `PUT /follow/special/:id/:enabled` | 作者 ID 和小写 `true` 或 `false`，成功返回 `true` |
+| `GET /messages` | `{list, nextCursor}`，按收件人查询，每页最多 20 条，按 `created_at`、`id` 依次倒序。下一页原样传 `?cursor=<nextCursor>`，空串表示结束 |
+| `GET /messages/unread` | 当前用户的未读消息数，直接返回数字 |
+| `PUT /messages/:id/read` | 用消息 ID 标为已读，重复调用仍返回 `true`。不改变 Feed 红点 |
+| `GET /blog/notifications` | 兼容旧客户端和 RPC `Notifications`，返回近 30 天最多 100 条关注动态的数组，不读写消息或已看位置 |
+
+消息包含 `id`、`receiverId`、`senderId`、`targetId`、`type`、`isRead` 和 `createdAt`。读列表不会自动标为已读。未登录返回 401，非法游标、ID 或布尔值返回 400，不属于本人的消息和不可见的已看帖子返回 404。
+
+| `type` | 收件人 | `targetId` |
+| --- | --- | --- |
+| `like` | 帖子作者 | 帖子 ID |
+| `comment` | 帖子作者 | 新评论 ID |
+| `reply` | 被回复的评论作者 | 新回复 ID |
+| `follow` | 被关注人 | 被关注人 ID |
+| `mention_blog` | 正文提及的用户 | 帖子 ID |
+| `mention_comment` | 评论提及的用户 | 评论 ID |
+| `special_post` | 开启特别关注的粉丝 | 帖子 ID |
+
+发布博客正文或评论时用独立的 `@数字ID` 提及用户，例如 `一起去 @123 @456`。前后用空格或标点分隔。每次最多 10 个不同的正整数用户 ID，重复提及去重，超限或用户不存在返回 400。不会给自己投递消息。
+
+普通关注影响 Feed。先关注作者，再开启特别关注，不能订阅自己。只提醒开启后发布的新帖，重复开启保留原起点。关闭提醒不影响普通关注，取消普通关注会同时移除提醒。Worker 投递时重新核对订阅和起点，取消后重新开启不会补发之前的帖子。
 
 ## 升级与回退
 
-时钟收件箱和 Feed 推拉窗口默认启用，是当前唯一的读取路径，无需配置开关。旧版的收件箱读取、分片时钟、有界 Feed 和自适应 Feed 开关均不再生效，可从环境变量和 Helm 配置中移除。
+1. 暂停社交写入，排空旧发布 Outbox 和 Fanout，记录 Kafka 消费位点，停止旧 Worker 并备份数据库。确保 022 至 024 已应用，所有发帖端均在事务内推进分片及作者版本。按部署选择 [共享库 029](../migrations/029_social_messages.sql) 或 [Social 库 029](../migrations/social/029_social_messages.sql)，在对应库执行一次。迁移新增 `social_message_outbox`、`social_special_follows`、`social_notifications` 和 `social_feed_seen` 四张表，不回填历史互动。
+2. 确认 Kafka 可创建或已提供 `hmdp.social.messages.v1`，授予 Social Worker 发布及消费权限。先启动新版 Worker，再升级 Social RPC 和 Gateway，单体升级 API 和 Worker。核对消息投递、已读、Feed 红点和兼容入口后恢复写入。避免新旧写端并行，旧端不会生成互动消息。
+3. 回退前再次停写，等待两个 Outbox、Fanout 和 Kafka 消费积压清空，保存位点。无法排空时保留新 Worker 处理积压，暂缓降级。先撤下新入口，再回退服务和 Worker。保留 029 表、主题和位点，旧版运行期间发生的互动不会自动补发。重新使用旧通知路径前清理旧通知键和证明，核对 MySQL 后恢复流量。
 
-**切换前**，按顺序应用 [Social 迁移](../migrations/social/)，确认作者版本（022）、分片发布时钟（023）和最近帖子索引（024）已就绪。核对所有发帖进程的版本，确保每个写端都在发帖事务内推进分片时钟和作者版本，再切换 Social RPC（单体为 API）和 Social Worker。滚动升级期间，MySQL 可以补齐漏写的 Redis 事件，但写端未推进版本时，读端可能无法发现新帖。
-
-**回退版本时**，先暂停相关读写和投递，将读写服务和 Worker 一起回退到兼容版本。清理受影响的 Feed 窗口、推拉事件、收件箱证明和通知缓存，重启相关实例清空本地 L1，核对页面与 MySQL 一致后再恢复流量。不要清空共用 Redis 中的登录和订单数据。
-
-恢复 MySQL 备份或重用 ID 时，先暂停相关读写和投递，清理受影响的 Feed 窗口、事件、收件箱证明、通知和详情缓存，重启相关实例清空本地 L1，再恢复流量。旧版本号和 ID 可能再次匹配，单靠版本校验无法识别旧数据。
+恢复备份或重用 ID 时暂停相关读写和投递，清理受影响的 Feed 窗口、推拉事件、消息和详情缓存，重启相关实例清空本地 L1。不要清空共享 Redis 的会话或订单数据。
 
 ## 发布与 Redis 键
 
-发布时按粉丝数决定每篇帖子的投递方式。`SOCIAL_PULL_MIN_FOLLOWERS` 默认 10,000，达到阈值走拉取，设为 0 则全部推送。**只有推送（push）在保存帖子的同一 MySQL 事务内写入 Outbox。拉取（pull）不创建 Outbox 记录。**
+发布时按粉丝数决定每篇帖子的投递方式。`SOCIAL_PULL_MIN_FOLLOWERS` 默认 10,000，达到阈值走拉取，设为 0 则全部推送。只有推送帖子写入 `social_blog_outbox`，经 `hmdp.social.blog-published.v1` 分发 Feed 事件。推送和拉取帖子都可能因提及或特别关注写入独立的消息 Outbox。
 
 两种方式都在发帖事务内按作者 ID 对 32 取模，锁定并递增对应分片的发布版本。写端先为新作者插入版本记录，已有记录则递增 `revision`，避免多个新作者并发首发时锁住同一索引间隙。随后用 `SELECT ... FOR UPDATE` 当前读取得分片新版本和作者上次发布的版本，最后更新 `publication_revision`。即使事务先前读过旧快照，也能接上前一篇帖子。
 
@@ -31,15 +60,15 @@
 
 ## Feed 如何处理乱序和漏投
 
-Feed 和通知都在各自的 MySQL 可重复读快照中核对版本和页面数据。Redis 不可用时由 MySQL 兜底。两者共用以下增量判断规则。
+Feed 在同一 MySQL 可重复读快照中核对版本和页面数据。Redis 不可用时从 MySQL 回源。消息列表不检查发布时钟。
 
-- 窗口或通知证明缺失、损坏，关注版本变化，或任一分片版本倒退时，不能复用旧结果。所有分片版本均未变化时，无需查询变更作者。
+- 窗口缺失、损坏，关注版本变化，或任一分片版本倒退时，不能复用旧结果。所有分片版本均未变化时，无需查询变更作者。
 - 各分片累计推进不超过 512 次时，直接筛选读者关注的变更作者，最多查 17 人。超过 512 次时，先跨分片查最多 513 名不同的变更作者，再核对关注关系。同一作者多次发帖只占一个名额。
-- 变更作者总数超过 512 人，或其中读者关注的作者超过 16 人时，放弃增量。此时与窗口或证明失效时一样，Feed 首页和通知从 MySQL 重建，Feed 游标请求只查当前页。未超限且只有未关注的作者发帖时，沿用原列表并推进版本。
+- 变更作者总数超过 512 人，或其中读者关注的作者超过 16 人时，放弃增量。此时与窗口失效时一样，Feed 首页从 MySQL 重建，Feed 游标请求只查当前页。未超限且只有未关注的作者发帖时，沿用原列表并推进版本。
 
 Feed 窗口可复用时，按以下步骤处理增量。
 
-1. 只处理本次变更且读者仍关注的作者。通知按这些作者从 MySQL 补查，Feed 则核对 Redis 事件链。
+1. 只处理本次变更且读者仍关注的作者。
 2. 同时查读者推送集合和这些作者的拉取集合。以 MySQL 快照中的作者最新版本为起点，沿上次版本回溯，直到不高于旧窗口对应的分片版本。同一分片有多个作者，版本跳号正常。按链回溯可忽略到达顺序和快照之后的事件，也能跨越投递方式切换。
 3. 若链中缺项、版本冲突或帖子 ID 重复，只从 MySQL 补查这些作者。将补查结果、完整链和旧窗口按帖子 ID 降序去重，保留最新 51 条。事务结束后仅当 Redis 原值未变才写回窗口，防止并发旧读覆盖新窗口。
 
@@ -51,6 +80,14 @@ Feed 窗口按本页候选 ID 用同一条 SQL 批量读取标题、图片、正
 
 `SOCIAL_DETAIL_CACHE` 默认开启，仅控制独立博客详情接口的公共详情缓存。主 Redis 使用 `social:blog:{帖子ID}:detail`，当前读者的点赞状态单独查库。`SOCIAL_DETAIL_L1` 默认关闭，仅在详情缓存开启时生效。两个开关都不改变 Feed 的正文读取方式。新版本不再读写旧版正文副本 `:feed`，最后一次写入后 10 秒自行过期。
 
+## 消息投递与缓存
+
+互动写入和 `social_message_outbox` 事件在同一事务提交。Social Worker 将事件投递到 `hmdp.social.messages.v1`，由消费组 `hmdp-social-messages-v1` 写入 `social_notifications`。特别关注按订阅人分批投递。唯一键 `(receiver_id, event_id)` 防止重放重复插入或重置已读状态。写入成功到消息可见之间存在异步延迟。
+
+消息首页和未读数在通知 Redis 分别使用 `social:messages:{用户ID}:first` 和 `social:messages:{用户ID}:unread`，有效期 10 秒。游标页直接查 MySQL。新消息落库和标记已读后失效两个键，缓存不可用时查库，失效失败时可能短暂读到旧值。旧通知 ZSET 和证明键不参与消息读取。
+
+在 Social 环境执行 `go run ./app/social/worker warm-social-inbox 11` 预热用户 11 的消息首页与未读数。命令检查两个缓存键，失败时核对数据库、Redis 地址和访问权限。用该用户登录后比对列表及未读数和 MySQL 记录。
+
 ## 观察指标
 
 按实例分组，查看 `hmdp_social_notification_cache_total` 的 `outcome` 在同一时段的增量。页面结果和事件链结果分开统计。
@@ -60,29 +97,15 @@ Feed 窗口按本页候选 ID 用同一条 SQL 批量读取标题、图片、正
 
 结合 `hmdp_social_inbox_sql_seconds` 的 `phase` 查看版本校验（`version`）、增量补查（`merge`）、页面重建（`rebuild`）和详情读取（`details`）。事件补查增多时，检查 Redis 超时、键过期、Outbox 积压和 Fanout 延迟。升级或切换 Redis 实例时同时观察 MySQL 连接等待和接口延迟。
 
-## 通知与 Feed 独立
+## 消息延迟或返回 503 时
 
-通知保留最近 30 天的记录，最多 100 条。Feed 没有 30 天限制，超过缓存窗口仍可通过游标查询更早的帖子。
-
-通知列表使用 `social:notifications:<读者ID>`，时钟证明使用 `social:inbox-proof:notifications:<读者ID>:clock`。Feed 事件写入失败不会触发通知重试，通知排障单独看 `notifications_*`。
-
-通知完整回源在 MySQL 事务外排队。每个 Social 实例最多同时做 8 个完整回源，最多排队 32 个用户，等待上限 1.2 秒。同一用户在一个实例内只做一次完整回源，后续请求用自己的 MySQL 快照核对结果。队列满或超时返回 `503` 及 `Retry-After: 1`。
-
-最近帖子索引先返回 1,024 个候选，命中 32–99 条时扩大到 4,096。窗口仍不足时，每个关注作者先取四条。只有第四条进入首次合并的前 100 名时才继续查该作者，最后一次性加载详情，按发布时间和帖子 ID 排序。
-
-## 通知返回 503 时
-
-先按请求 ID 检查 Gateway 日志。出现 `notification rebuild temporarily overloaded` 时检查通知重建队列、MySQL 慢查询和连接等待，结合 `hmdp_social_notification_cache_total` 的 `notifications_overload` 增量定位实例。出现 `circuit breaker is open` 时回看熔断前的 RPC 错误。查看 Social Outbox 最老年龄及 Fanout 待处理、失败分片，确认消费进度。
-
-在 Social 环境用 `go run ./app/social/worker warm-social-inbox 11` 预热测试用户 11，核验两个 Gateway 返回的通知与 MySQL 一致。
-
-## 后续验证
-
-优先在独占环境重复冷启动与预热混压，分别记录漏发、重建过载和熔断。再按关注规模检查稀疏时间线查询、深层评论分页和热点计数锁等待。异步点赞、增量热榜和共同关注缓存保留为候选方案，先验证重复请求、乱序及缓存重建的正确性。见 [混压记录](performance.md)。
+- 先按请求 ID 查 Gateway 和 Social RPC 日志，区分会话 Redis、RPC 熔断、写入并发槽和 MySQL 错误。旧的 `notifications_overload` 等 `notifications_*` 结果已停用。`hmdp_social_notification_cache_total` 只统计 Feed，不能用来推断消息缓存命中率。
+- 对照 `social_message_outbox` 的待发记录、`due_at` 和租约，检查消息消费组各分区 Lag、Worker 的重试及无效事件日志，再按收件人和事件 ID 查 `social_notifications`。记录已落库时复查两个消息缓存键。不要把 `hmdp_social_outbox_oldest_seconds` 当成消息积压指标，它只采样 `social_blog_outbox`。
+- Feed 缺更新时，另查作者版本、`hmdp_social_fanout_pending_tasks` 和 `hmdp_social_fanout_failed_shards`。Redis 传输失败会触发分片重试，过期或缺失的事件由读取时的 MySQL 补查覆盖。历史压测见[混压记录](performance.md)。
 
 ## Feed 回归
 
-先将 `MYSQL_BIN_DIR`、`REDIS_BIN_DIR`、`KAFKA_BIN_DIR` 和 `ETCD_BIN_DIR` 分别导出为各组件的可执行文件目录。确保 `PATH` 中有 Go、C 编译器、Java 和 Python 3，然后在项目根目录用 Bash 运行。
+先运行 `go test ./app/gateway/api/... ./app/social/rpc/... ./tests/contract` 核对路由、登录、参数和转发。联调时将 `MYSQL_BIN_DIR`、`REDIS_BIN_DIR`、`KAFKA_BIN_DIR` 和 `ETCD_BIN_DIR` 分别导出为各组件的可执行文件目录。确保 `PATH` 中有 Go、C 编译器、Java 和 Python 3，然后在项目根目录用 Bash 运行。
 
 ```bash
 export GOMAXPROCS=8 MYSQL_MAX_OPEN_CONNS=32 SOCIAL_WRITE_CONCURRENCY=48
@@ -96,9 +119,8 @@ bash scripts/stage7-local.sh social-hot
 
 **通过条件**为脚本退出码 0，且终端输出中 `Local validation artifacts` 指向的本次目录满足以下检查。
 
-- `social-integration.log` 中 `TestFeedRecovery`、`TestFeedEventCurrentRead`、`TestFeedEventConcurrentFirstPublication`、`TestFeedEventRedis` 和 `TestNotificationRecovery` 均有 `PASS`，没有跳过，包级结果为 `ok`。
-- 同一份集成日志中，`TestInboxClockAuthorBoundsMySQL` 和 `TestFeedDetailWindow` 也必须显示 `PASS`，不能跳过。前者核对 Feed 和通知在 512/513 名变更作者、16/17 名已关注变更作者处的边界。后者核对详情缓存开启时的 MySQL 正文、关注权限、点赞状态和资料删除处理，并确认窗口详情不读写 Redis。
-- `social-smoke.log` 出现 `feed cursors and rank snapshots passed`，终端输出中详情 L1 和 Social RPC 契约检查均显示 `PASS`。
+- `social-integration.log` 中 `TestFeedRecovery`、`TestFeedDetailWindow`、`TestInboxClockAuthorBoundsMySQL`、`TestMessageFlow`、`TestMessageReadsIntegration` 和 `TestMessageWorkerDelivery` 均为 `PASS`，没有跳过，包级结果为 `ok`。
+- `social-smoke.log` 显示消息分页、读写隔离、特别关注和 Feed 更新校验通过。`social-message-lag.log` 中消息消费组追平，`social-message-audit.tsv` 依次为 27 条测试消息、1 条已读、7 种类型、0 条待发。终端显示 Kafka 消息投递和 Social RPC 契约检查通过。
 
 失败时先查终端输出的首个错误。端口占用时换一段空闲的 `STAGE7_BASE_PORT` 后重跑。启动失败时检查组件目录及对应的 `mysql.log`、`redis.log`、`kafka.log` 或 `etcd.log`。集成测试失败时查 `social-integration.log` 的 `FAIL` 和 `DATA RACE`，若出现 `SKIP`，核对脚本创建的测试库、迁移和 Redis DB 1。接口断言失败时结合终端输出中的报错，按请求 ID 对照 `api*.log` 和 `social-rpc*.log`，投递异常再查 `worker.log`。
 
@@ -106,7 +128,7 @@ bash scripts/stage7-local.sh social-hot
 
 `SOCIAL_HOT_NOTIFICATION_REDIS` 是本地 `social-hot` 实验参数。默认 `shared` 复用主 Redis。`always` 和 `cache` 仅能用于 `social-hot`，另起一个实例，监听本机 `STAGE7_BASE_PORT + 31`，运行前请确认端口空闲。`always` 开启 AOF 且每次写入刷盘，`cache` 关闭该实例的 AOF 和 RDB 快照。三组的主 Redis 均保持 `appendfsync always`，MySQL 的 `innodb_flush_log_at_trx_commit` 和 `sync_binlog` 均保持为 1。
 
-沿用上面 smoke 示例导出的变量，在项目根目录串行运行以下短测。每轮只预热通知，不预热 Feed。至少保留 8 名读者供脚本抽查，预热人数不超过读者总数。此处只对比发帖、Feed 和通知，不覆盖完整分库混压。
+沿用上面 smoke 示例导出的变量，在项目根目录串行运行以下短测。脚本预热请求只访问 `GET /messages`，不预热未读数或 Feed。至少保留 8 名读者供脚本抽查，预热人数不超过读者总数。此处只对比发帖、Feed 和消息列表，不覆盖完整分库混压。
 
 ```bash
 (
@@ -121,6 +143,6 @@ done
 )
 ```
 
-分别记录每轮 `Local validation artifacts` 目录。确认脚本退出码为 0、终端中 8 名读者的 Feed 和通知均与 MySQL 一致。查看 `social-warm.json` 和 `social-hot.json` 核对预热、漏发和请求状态。主 Redis 日志为 `redis.log`，快照为 `social-redis-{before,load-end,after}.txt`。隔离模式另查 `notification-redis.log` 和 `social-notification-redis-{before,load-end,after}.txt`。若 `social-redis-checks.log` 未显示 `PASS`，先核对端口、进程归属和持久化设置。
+分别记录每轮 `Local validation artifacts` 目录。确认脚本退出码为 0、终端中 8 名读者的 Feed、消息首页和未读数均与 MySQL 一致。查看 `social-warm.json` 和 `social-hot.json` 核对预热、漏发和请求状态。主 Redis 日志为 `redis.log`，快照为 `social-redis-{before,load-end,after}.txt`。隔离模式另查 `notification-redis.log` 和 `social-notification-redis-{before,load-end,after}.txt`。若 `social-redis-checks.log` 未显示 `PASS`，先核对端口、进程归属和持久化设置。
 
-**切换通知 Redis。** 独立缓存必须使用专用 Redis 实例，禁止关闭主 Redis 的持久化。Social RPC（单体为 API）和 Social Worker 必须配置相同的 `SOCIAL_NOTIFICATION_REDIS_ADDR` 和 `SOCIAL_NOTIFICATION_REDIS_PASSWORD`。无持久化实例重启后，Feed 在后续读取时从 MySQL 重建窗口或补查缺失事件涉及的作者。通知缓存丢失会触发完整重建，集中访问可能增加 MySQL 负载并触发过载保护。先分批预热活跃读者的通知，再逐步恢复流量，观察重建队列和 `notifications_overload`。若只需恢复共用主 Redis，在服务和 Worker 同步清空上述两项配置并重启，重新核对预热和页面结果。
+**切换通知 Redis。** 生产隔离缓存必须使用专用 Redis 实例，禁止关闭主 Redis 的持久化。Social RPC（单体为 API）和 Social Worker 必须配置相同的 `SOCIAL_NOTIFICATION_REDIS_ADDR` 和 `SOCIAL_NOTIFICATION_REDIS_PASSWORD`。无持久化实例重启后，Feed 在后续读取时从 MySQL 重建窗口或补查缺失事件涉及的作者。消息缓存丢失后，首次读取按收件人回查 MySQL。分批预热活跃用户的消息首页与未读数，观察 MySQL 连接等待和读请求延迟，再逐步恢复流量。若只需恢复共用主 Redis，在服务和 Worker 同步清空上述两项配置并重启，重新核对预热和页面结果。

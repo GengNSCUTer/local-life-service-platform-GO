@@ -158,13 +158,13 @@ func WarmSocialInbox(ctx context.Context, cfg config.Config, logger *slog.Logger
 		return 0, err
 	}
 	defer func() { warmErr = errors.Join(warmErr, deps.close()) }()
-	community := social.NewInboxWarmer(deps.mysql, deps.redis, deps.notificationRedis, logger, cfg.MySQLMaxOpenConns)
+	community := deps.socialService(cfg, logger)
 	for _, viewer := range viewers {
 		operation, cancel := context.WithTimeout(ctx, 3*time.Second)
-		err := community.WarmNotificationPage(operation, viewer)
+		err := community.WarmMessageInbox(operation, viewer)
 		cancel()
 		if err != nil {
-			return warmed, fmt.Errorf("warm notification page for user %d: %w", viewer, err)
+			return warmed, fmt.Errorf("warm message inbox for user %d: %w", viewer, err)
 		}
 		warmed++
 	}

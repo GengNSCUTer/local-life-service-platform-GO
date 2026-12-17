@@ -17,7 +17,6 @@ func (c *clients) socialService(cfg config.Config, logger *slog.Logger) *social.
 	s.ConfigureNotificationCache(c.notificationRedis)
 	s.ConfigureCapacity(cfg.SocialCounterBuckets, cfg.SocialDetailCache, cfg.SocialWriteLimit, cfg.SocialFanoutWorkers)
 	s.ConfigureCounterLayout(cfg.SocialCounterBucketCount, cfg.SocialCounterBucketHash)
-	s.ConfigureNotificationRebuild(cfg.MySQLMaxOpenConns)
 	s.ConfigureLocalDetailCache(cfg.SocialDetailL1)
 	s.ConfigureFanoutBalance(cfg.SocialBalanceFanout)
 	s.ConfigureOutboxBatch(cfg.SocialOutboxBatch)

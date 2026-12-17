@@ -9,6 +9,13 @@ service Social {
   rpc List(BlogList) returns (Payload);
   rpc Hot(HotRequest) returns (Payload);
   rpc Feed(FeedRequest) returns (Payload);
+  rpc FeedUpdates(Empty) returns (Payload);
+  rpc MarkFeedSeen(ID) returns (Payload);
+  rpc Messages(MessagesRequest) returns (Payload);
+  rpc UnreadMessages(Empty) returns (Payload);
+  rpc MarkMessageRead(ID) returns (Payload);
+  rpc SetSpecialFollow(SpecialFollowRequest) returns (Payload);
+  // Compatibility timeline for the last 30 days, up to 100 posts.
   rpc Notifications(Empty) returns (Payload);
   rpc Like(LikeRequest) returns (Payload);
   rpc RecentLikes(ID) returns (Payload);
@@ -33,6 +40,8 @@ message BlogInput {
 message BlogList { uint64 user_id = 1; uint32 page = 2; bool mine = 3; }
 message HotRequest { optional string current = 1; optional string cursor = 2; bool snapshot = 3; }
 message FeedRequest { uint64 before = 1; }
+message MessagesRequest { string cursor = 1; }
+message SpecialFollowRequest { uint64 author_id = 1; bool enabled = 2; }
 message LikeRequest { uint64 blog_id = 1; bool liked = 2; }
 message FollowRequest { uint64 user_id = 1; bool followed = 2; }
 message CommonRequest { uint64 other_id = 1; optional uint32 limit = 2; uint64 after_id = 3; }

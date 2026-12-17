@@ -112,16 +112,16 @@ func (s *Service) feedDeltaIDs(ctx context.Context, tx *gorm.DB, viewer uint64, 
 		sources |= used
 	}
 	if sources&feedFromPush != 0 {
-		s.inboxMetric(false, "events_push")
+		s.inboxMetric("events_push")
 	}
 	if sources&feedFromPull != 0 {
-		s.inboxMetric(false, "events_pull")
+		s.inboxMetric("events_pull")
 	}
 	if len(missing) == 0 {
-		s.inboxMetric(false, "events_complete")
+		s.inboxMetric("events_complete")
 		return mergeFeedIDs(feedWindowSize, ids), nil
 	}
-	s.inboxMetric(false, "events_fallback")
+	s.inboxMetric("events_fallback")
 	started := time.Now()
 	fallback, err := authorFeedIDsLimit(tx, missing, 0, feedWindowSize)
 	s.observeInboxSQL("merge", started)

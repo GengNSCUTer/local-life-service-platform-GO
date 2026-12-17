@@ -38,7 +38,7 @@ SQL
         for traffic in uniform hot; do
             for cache in cold warm; do
                 name="api${api_count}-${traffic}-${cache}"
-                # Do not touch sessions, notification keys, or Redis data from any other instance.
+                # Do not touch sessions, Feed keys, or Redis data from any other instance.
                 local keys="$work/catalog-cache-keys.txt"
                 "${redis[@]}" --scan --pattern 'cache:shop:*' > "$keys"
                 "${redis[@]}" --scan --pattern 'shop:geo:*' >> "$keys"
@@ -98,7 +98,18 @@ run_social_fanout() {
     "${redis[@]}" HSET login:token:catalog-100000 id 100000 > /dev/null
     "${redis[@]}" EXPIRE login:token:catalog-100000 1800 > /dev/null
     python3 scripts/catalog-fanout.py "$port" | tee "$work/catalog-fanout.json"
-    [[ $("${redis[@]}" --scan --pattern 'social:notifications:*' | wc -l) == 99999 ]]
+    local ids blog attempt complete
+    ids=$(python3 -c 'import json,sys; print(",".join(map(str,json.load(open(sys.argv[1]))["posts"])))' "$work/catalog-fanout.json")
+    for attempt in {1..180}; do
+        complete=$("${mysql[@]}" -BN "$MYSQL_DATABASE" -e "SELECT COUNT(DISTINCT blog_id)
+            FROM social_fanout_shards WHERE blog_id IN ($ids)
+            HAVING SUM(due_at IS NOT NULL OR failed_at IS NOT NULL)=0")
+        [[ "$complete" == 3 ]] && break
+        sleep 1
+    done
+    [[ "$complete" == 3 ]]
+    for blog in ${ids//,/ }; do assert_feed_push "$blog" 1 100000; done
+    [[ $("${redis[@]}" --scan --pattern 'social:feed:push:*' | sort -u | wc -l) == 99999 ]]
     [[ $("${mysql[@]}" -BN "$MYSQL_DATABASE" -e 'SELECT COUNT(*) FROM social_blog_outbox') == 0 ]]
 }
 

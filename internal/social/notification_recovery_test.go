@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -46,7 +45,6 @@ func TestNotificationRecovery(t *testing.T) {
 	defer cache.Close()
 	ctx := t.Context()
 	s := New(db, cache, slog.Default())
-	s.ConfigureNotificationRebuild(32)
 	exec := func(query string, args ...any) {
 		t.Helper()
 		if err := db.WithContext(ctx).Exec(query, args...).Error; err != nil {
@@ -76,14 +74,11 @@ func TestNotificationRecovery(t *testing.T) {
 	exec("UPDATE tb_blog SET create_time = CURRENT_TIMESTAMP - INTERVAL 40 DAY WHERE id IN (?, ?)", pastPost, expiredPost)
 	exec("DELETE FROM social_follows WHERE user_id = ? AND follow_user_id = ?", viewer, removed)
 	exec("INSERT INTO social_follows (user_id, follow_user_id) VALUES (?, ?)", viewer, popular)
-	key := notificationKey(viewer)
-	stale := make([]redis.Z, 100)
-	for i := range stale {
-		stale[i] = redis.Z{Score: float64(time.Now().UnixMilli()), Member: fmt.Sprint(8200 + i)}
-	}
-	if err := cache.ZAdd(ctx, key, stale...).Err(); err != nil {
-		t.Fatal(err)
-	}
+	// Import order differs from publication order. The newest post has the
+	// lowest ID, outside the first 100 IDs, and a high ID has expired.
+	exec("UPDATE tb_blog SET create_time = CURRENT_TIMESTAMP - INTERVAL 2 DAY WHERE id BETWEEN ? AND ? OR id = ?", firstPush, lastPush, pullPost)
+	exec("UPDATE tb_blog SET create_time = CURRENT_TIMESTAMP - INTERVAL 1 DAY, title = 'imported' WHERE id = ?", firstPush)
+	exec("INSERT INTO social_blog_likes (blog_id,user_id) VALUES (?, ?)", firstPush, viewer)
 	token := rand.Text()
 	if err := cache.HSet(ctx, "login:token:"+token, "id", viewer).Err(); err != nil {
 		t.Fatal(err)
@@ -102,54 +97,21 @@ func TestNotificationRecovery(t *testing.T) {
 		if res.Code != 200 || err != nil {
 			t.Fatalf("notification read: status=%d error=%v", res.Code, err)
 		}
-		want, err := s.notificationHeadForAuthors(db.WithContext(ctx), viewer, nil)
-		if err != nil || !slices.EqualFunc(payload.Data, want, func(a, b blogView) bool { return a.ID == b.ID }) {
-			t.Fatalf("notification page disagrees with SQL: status=%d len=%d expected=%d error=%v", res.Code, len(payload.Data), len(want), err)
-		}
 		return payload.Data
 	}
-	if items := read(); len(items) != 100 || items[0].ID != pullPost || items[1].ID != lastPush || items[99].ID != firstPush+1 {
-		t.Fatalf("unexpected initial notification page: %+v", items)
+	if items := read(); len(items) != 100 || items[0].ID != firstPush || items[0].Title != "imported" || !items[0].IsLike || items[1].ID != pullPost || items[2].ID != lastPush || items[99].ID != firstPush+2 {
+		t.Fatalf("unexpected compatibility feed order or details: %+v", items)
 	}
-	if proof, err := cache.Exists(ctx, inboxProofKey(viewer)).Result(); err != nil || proof != 1 {
-		t.Fatalf("notification proof missing after authority query: %d %v", proof, err)
+	if items, err := s.Notifications(ctx, removed); err != nil || items == nil || len(items) != 0 {
+		t.Fatalf("want an empty list for a user with no follows: %v %v", items, err)
 	}
-	read()
-	if err := cache.Del(ctx, key).Err(); err != nil {
-		t.Fatal(err)
-	}
-	read()
-	if n, err := cache.ZCard(ctx, key).Result(); err != nil || n != 99 {
-		t.Fatalf("rebuilt cache: %d, %v", n, err)
-	}
-	if err := cache.ZRem(ctx, key, fmt.Sprint(lastPush)).Err(); err != nil {
-		t.Fatal(err)
-	}
-	read()
-	if err := cache.ZScore(ctx, key, fmt.Sprint(lastPush)).Err(); err != nil {
-		t.Fatalf("read repair did not restore a missing member: %v", err)
-	}
-	s.notificationCache = nil
-	read()
 	closedCache := redis.NewClient(&redis.Options{Addr: addr})
 	closedCache.Close()
-	s.ConfigureNotificationCache(closedCache)
-	read()
-	s.ConfigureNotificationCache(cache)
 	assertFeed := func(expected uint64) {
 		t.Helper()
 		items, err := s.windowFeed(ctx, viewer, 0)
 		if err != nil || len(items) != pageSize+1 || items[0].ID != expected {
 			t.Fatalf("feed page: expected %d first: %+v %v", expected, items, err)
-		}
-	}
-	if err := cache.Del(ctx, key).Err(); err != nil {
-		t.Fatal(err)
-	}
-	assertNoNotificationRepair := func() {
-		t.Helper()
-		if n, err := cache.Exists(ctx, key).Result(); err != nil || n != 0 {
-			t.Fatalf("feed read restored notification cache: exists=%d err=%v", n, err)
 		}
 	}
 	windowKey := feedWindowKey(viewer)
@@ -167,9 +129,7 @@ func TestNotificationRecovery(t *testing.T) {
 	}
 	assertFeed(pastPost)
 	readWindow(pastPost)
-	assertNoNotificationRepair()
 	assertFeed(pastPost)
-	assertNoNotificationRepair()
 	if err := s.changeFollow(ctx, viewer, ordinary, false); err != nil {
 		t.Fatal(err)
 	}
@@ -178,6 +138,9 @@ func TestNotificationRecovery(t *testing.T) {
 		t.Fatalf("unfollowed authors still visible: %+v %v", empty, err)
 	}
 	readWindow(pullPost)
+	if items := read(); len(items) != 1 || items[0].ID != pullPost {
+		t.Fatalf("unfollowed post in compatibility list: %+v", items)
+	}
 	exec("INSERT INTO tb_user (id, phone) VALUES (?, '19900007002')", ordinary)
 	if err := s.changeFollow(ctx, viewer, ordinary, true); err != nil {
 		t.Fatal(err)
@@ -207,7 +170,7 @@ func TestNotificationRecovery(t *testing.T) {
 		t.Fatalf("unrelated publication did not advance the cached window: %+v", advanced.Clock)
 	}
 	// An older concurrent reader must not replace the new window.
-	if err := replaceInboxProof.Run(ctx, cache, []string{windowKey}, payload, payload, 60000).Err(); !errors.Is(err, redis.Nil) {
+	if err := replaceCacheIfUnchanged.Run(ctx, cache, []string{windowKey}, payload, payload, 60000).Err(); !errors.Is(err, redis.Nil) {
 		t.Fatalf("outdated window could replace a newer snapshot: %v", err)
 	}
 	newPost, err := s.publish(ctx, ordinary, input)
@@ -219,37 +182,22 @@ func TestNotificationRecovery(t *testing.T) {
 	}
 	assertFeed(newPost)
 	readWindow(newPost)
-	assertNoNotificationRepair()
-	if items := read(); items[0].ID != newPost {
+	if items := read(); len(items) == 0 || items[0].ID != newPost {
 		t.Fatal("notifications omitted a committed publication awaiting fanout")
 	}
 	assertFeed(newPost)
-	if err := cache.Del(ctx, key, windowKey, inboxProofKey(viewer)).Err(); err != nil {
+	if err := cache.Del(ctx, windowKey).Err(); err != nil {
 		t.Fatal(err)
-	}
-	for range cap(s.notificationReads) {
-		s.notificationReads <- struct{}{}
-	}
-	busyRequest := httptest.NewRequest(http.MethodGet, "/blog/notifications", nil)
-	busyRequest.Header.Set("Authorization", "Bearer "+token)
-	busyResponse := httptest.NewRecorder()
-	router.ServeHTTP(busyResponse, busyRequest)
-	if busyResponse.Code != http.StatusServiceUnavailable || busyResponse.Header().Get("Retry-After") != "1" {
-		t.Fatalf("notification rebuild overload: status=%d retry=%q", busyResponse.Code, busyResponse.Header().Get("Retry-After"))
 	}
 	assertFeed(newPost)
 	readWindow(newPost)
-	for range cap(s.notificationReads) {
-		<-s.notificationReads
-	}
-	if items := read(); items[0].ID != newPost {
-		t.Fatal("the repaired notification page omitted the latest publication")
-	}
 
 	// Seed 4,096 followers in ID order, then prove every shard can make independent progress.
 	exec(`INSERT INTO social_follows (user_id, follow_user_id)
 		WITH RECURSIVE n AS (SELECT 0 AS i UNION ALL SELECT i+1 FROM n WHERE i<63)
 		SELECT 10000 + a.i*64 + b.i, 7005 FROM n a CROSS JOIN n b`)
+	push := feedEvent{ID: fanoutPost, Author: 7005, Revision: 1}
+	s.cachePublication(ctx, push, false)
 	event := publishedBlog{BlogID: fanoutPost, AuthorID: 7005, CreatedAt: time.Now()}
 	for range 2 {
 		if err := s.enqueueFanout(ctx, event); err != nil {
@@ -298,16 +246,18 @@ func TestNotificationRecovery(t *testing.T) {
 	}
 	pipe := cache.Pipeline()
 	for id := 10000; id < 14096; id++ {
-		pipe.ZScore(ctx, notificationKey(uint64(id)), fmt.Sprint(fanoutPost))
+		pipe.ZScore(ctx, feedPushKey(uint64(id)), push.encode())
 	}
 	if _, err := pipe.Exec(ctx); err != nil {
-		t.Fatalf("missing notification in a fanout shard: %v", err)
+		t.Fatalf("missing Feed event in a fanout shard: %v", err)
 	}
 	const skewPost, skewAuthor = 8305, 7006
 	// Give one follower a distant ID so equal ID ranges create seven empty shards.
 	exec(`INSERT INTO social_follows (user_id, follow_user_id)
 		SELECT IF(user_id = 14095, 1000000000, user_id), 7006 FROM social_follows WHERE follow_user_id = 7005`)
 	exec("INSERT INTO tb_blog (id, shop_id, user_id, title, images, content) VALUES (?, 71, ?, '', '', '')", skewPost, skewAuthor)
+	skew := feedEvent{ID: skewPost, Author: skewAuthor, Revision: 1}
+	s.cachePublication(ctx, skew, false)
 	s.ConfigureFanoutBalance(true)
 	if err := s.enqueueFanout(ctx, publishedBlog{BlogID: skewPost, AuthorID: skewAuthor, CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
@@ -327,11 +277,11 @@ func TestNotificationRecovery(t *testing.T) {
 	}
 	pipe = cache.Pipeline()
 	for id := uint64(10000); id < 14095; id++ {
-		pipe.ZScore(ctx, notificationKey(id), fmt.Sprint(skewPost))
+		pipe.ZScore(ctx, feedPushKey(id), skew.encode())
 	}
-	pipe.ZScore(ctx, notificationKey(1000000000), fmt.Sprint(skewPost))
+	pipe.ZScore(ctx, feedPushKey(1000000000), skew.encode())
 	if _, err := pipe.Exec(ctx); err != nil {
-		t.Fatalf("missing notification after balanced fanout: %v", err)
+		t.Fatalf("missing Feed event after balanced fanout: %v", err)
 	}
 	// Exercise both the paged endpoint and the bounded legacy response.
 	exec(`INSERT INTO tb_user (id, phone, nick_name)

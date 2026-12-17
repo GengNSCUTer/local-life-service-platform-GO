@@ -2,7 +2,6 @@ package social
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/httpx"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/user"
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
 func (s *Service) Register(router *gin.Engine, login, optionalLogin gin.HandlerFunc) {
@@ -25,11 +23,18 @@ func (s *Service) Register(router *gin.Engine, login, optionalLogin gin.HandlerF
 	blogs.GET("/of/user", optionalLogin, s.list)
 	blogs.GET("/of/me", login, s.list)
 	blogs.GET("/of/follow", login, s.feed)
+	blogs.GET("/of/follow/updates", login, s.feedUpdates)
+	blogs.PUT("/of/follow/seen/:id", login, s.limitWrites, s.markFeedSeen)
 	blogs.GET("/notifications", login, s.notifications)
+	messages := router.Group("/messages", login)
+	messages.GET("", s.messages)
+	messages.GET("/unread", s.unreadMessages)
+	messages.PUT("/:id/read", s.limitWrites, s.markMessageRead)
 	blogs.GET("/likes/:id", s.likes)
 	blogs.PUT("/like/:id", s.limitWrites, login, s.like)
 	blogs.DELETE("/like/:id", s.limitWrites, login, s.like)
 	follows := router.Group("/follow", login)
+	follows.PUT("/special/:id/:enabled", s.limitWrites, s.setSpecialFollow)
 	follows.PUT("/:id/:state", s.limitWrites, s.follow)
 	follows.GET("/or/not/:id", s.isFollowing)
 	follows.GET("/common/:id", s.common)
@@ -63,17 +68,18 @@ func positiveID(c *gin.Context, value string) (uint64, bool) {
 }
 
 func (s *Service) respond(c *gin.Context, data any, err error) {
-	switch {
-	case err == nil:
+	if err == nil {
 		httpx.Respond(c, http.StatusOK, "", data)
-	case errors.Is(err, gorm.ErrRecordNotFound), errors.Is(err, errInvalidShop):
-		httpx.Respond(c, http.StatusNotFound, "blog or shop not found", nil)
-	case errors.Is(err, errInvalidFollow):
-		httpx.Respond(c, http.StatusBadRequest, err.Error(), nil)
-	default:
-		s.logger.Warn("social request failed", "route", c.FullPath(), "error", err)
-		httpx.Respond(c, http.StatusServiceUnavailable, "social service temporarily unavailable", nil)
+		return
 	}
+	issue, retry := Classify(err, false)
+	if retry > 0 {
+		c.Header("Retry-After", strconv.Itoa(retry))
+	}
+	if issue.Status >= 500 && retry == 0 {
+		s.logger.Warn("social request failed", "route", c.FullPath(), "error", err)
+	}
+	httpx.Respond(c, issue.Status, issue.Message, nil)
 }
 
 func (s *Service) create(c *gin.Context) {
@@ -255,9 +261,5 @@ func (s *Service) common(c *gin.Context) {
 		return
 	}
 	items, err := s.commonFollows(ctx, viewer, id)
-	if errors.Is(err, errCommonFollowsPageRequired) {
-		httpx.Respond(c, http.StatusBadRequest, err.Error(), nil)
-		return
-	}
 	s.respond(c, items, err)
 }

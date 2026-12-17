@@ -19,20 +19,26 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Social_Publish_FullMethodName       = "/hmdp.social.v1.Social/Publish"
-	Social_Detail_FullMethodName        = "/hmdp.social.v1.Social/Detail"
-	Social_List_FullMethodName          = "/hmdp.social.v1.Social/List"
-	Social_Hot_FullMethodName           = "/hmdp.social.v1.Social/Hot"
-	Social_Feed_FullMethodName          = "/hmdp.social.v1.Social/Feed"
-	Social_Notifications_FullMethodName = "/hmdp.social.v1.Social/Notifications"
-	Social_Like_FullMethodName          = "/hmdp.social.v1.Social/Like"
-	Social_RecentLikes_FullMethodName   = "/hmdp.social.v1.Social/RecentLikes"
-	Social_Follow_FullMethodName        = "/hmdp.social.v1.Social/Follow"
-	Social_IsFollowing_FullMethodName   = "/hmdp.social.v1.Social/IsFollowing"
-	Social_CommonFollows_FullMethodName = "/hmdp.social.v1.Social/CommonFollows"
-	Social_CreateComment_FullMethodName = "/hmdp.social.v1.Social/CreateComment"
-	Social_ListComments_FullMethodName  = "/hmdp.social.v1.Social/ListComments"
-	Social_DeleteComment_FullMethodName = "/hmdp.social.v1.Social/DeleteComment"
+	Social_Publish_FullMethodName          = "/hmdp.social.v1.Social/Publish"
+	Social_Detail_FullMethodName           = "/hmdp.social.v1.Social/Detail"
+	Social_List_FullMethodName             = "/hmdp.social.v1.Social/List"
+	Social_Hot_FullMethodName              = "/hmdp.social.v1.Social/Hot"
+	Social_Feed_FullMethodName             = "/hmdp.social.v1.Social/Feed"
+	Social_FeedUpdates_FullMethodName      = "/hmdp.social.v1.Social/FeedUpdates"
+	Social_MarkFeedSeen_FullMethodName     = "/hmdp.social.v1.Social/MarkFeedSeen"
+	Social_Messages_FullMethodName         = "/hmdp.social.v1.Social/Messages"
+	Social_UnreadMessages_FullMethodName   = "/hmdp.social.v1.Social/UnreadMessages"
+	Social_MarkMessageRead_FullMethodName  = "/hmdp.social.v1.Social/MarkMessageRead"
+	Social_SetSpecialFollow_FullMethodName = "/hmdp.social.v1.Social/SetSpecialFollow"
+	Social_Notifications_FullMethodName    = "/hmdp.social.v1.Social/Notifications"
+	Social_Like_FullMethodName             = "/hmdp.social.v1.Social/Like"
+	Social_RecentLikes_FullMethodName      = "/hmdp.social.v1.Social/RecentLikes"
+	Social_Follow_FullMethodName           = "/hmdp.social.v1.Social/Follow"
+	Social_IsFollowing_FullMethodName      = "/hmdp.social.v1.Social/IsFollowing"
+	Social_CommonFollows_FullMethodName    = "/hmdp.social.v1.Social/CommonFollows"
+	Social_CreateComment_FullMethodName    = "/hmdp.social.v1.Social/CreateComment"
+	Social_ListComments_FullMethodName     = "/hmdp.social.v1.Social/ListComments"
+	Social_DeleteComment_FullMethodName    = "/hmdp.social.v1.Social/DeleteComment"
 )
 
 // SocialClient is the client API for Social service.
@@ -44,6 +50,13 @@ type SocialClient interface {
 	List(ctx context.Context, in *BlogList, opts ...grpc.CallOption) (*Payload, error)
 	Hot(ctx context.Context, in *HotRequest, opts ...grpc.CallOption) (*Payload, error)
 	Feed(ctx context.Context, in *FeedRequest, opts ...grpc.CallOption) (*Payload, error)
+	FeedUpdates(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*Payload, error)
+	MarkFeedSeen(ctx context.Context, in *ID, opts ...grpc.CallOption) (*Payload, error)
+	Messages(ctx context.Context, in *MessagesRequest, opts ...grpc.CallOption) (*Payload, error)
+	UnreadMessages(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*Payload, error)
+	MarkMessageRead(ctx context.Context, in *ID, opts ...grpc.CallOption) (*Payload, error)
+	SetSpecialFollow(ctx context.Context, in *SpecialFollowRequest, opts ...grpc.CallOption) (*Payload, error)
+	// Compatibility timeline for the last 30 days, up to 100 posts.
 	Notifications(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*Payload, error)
 	Like(ctx context.Context, in *LikeRequest, opts ...grpc.CallOption) (*Payload, error)
 	RecentLikes(ctx context.Context, in *ID, opts ...grpc.CallOption) (*Payload, error)
@@ -107,6 +120,66 @@ func (c *socialClient) Feed(ctx context.Context, in *FeedRequest, opts ...grpc.C
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Payload)
 	err := c.cc.Invoke(ctx, Social_Feed_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *socialClient) FeedUpdates(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*Payload, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Payload)
+	err := c.cc.Invoke(ctx, Social_FeedUpdates_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *socialClient) MarkFeedSeen(ctx context.Context, in *ID, opts ...grpc.CallOption) (*Payload, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Payload)
+	err := c.cc.Invoke(ctx, Social_MarkFeedSeen_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *socialClient) Messages(ctx context.Context, in *MessagesRequest, opts ...grpc.CallOption) (*Payload, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Payload)
+	err := c.cc.Invoke(ctx, Social_Messages_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *socialClient) UnreadMessages(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*Payload, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Payload)
+	err := c.cc.Invoke(ctx, Social_UnreadMessages_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *socialClient) MarkMessageRead(ctx context.Context, in *ID, opts ...grpc.CallOption) (*Payload, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Payload)
+	err := c.cc.Invoke(ctx, Social_MarkMessageRead_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *socialClient) SetSpecialFollow(ctx context.Context, in *SpecialFollowRequest, opts ...grpc.CallOption) (*Payload, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Payload)
+	err := c.cc.Invoke(ctx, Social_SetSpecialFollow_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -212,6 +285,13 @@ type SocialServer interface {
 	List(context.Context, *BlogList) (*Payload, error)
 	Hot(context.Context, *HotRequest) (*Payload, error)
 	Feed(context.Context, *FeedRequest) (*Payload, error)
+	FeedUpdates(context.Context, *Empty) (*Payload, error)
+	MarkFeedSeen(context.Context, *ID) (*Payload, error)
+	Messages(context.Context, *MessagesRequest) (*Payload, error)
+	UnreadMessages(context.Context, *Empty) (*Payload, error)
+	MarkMessageRead(context.Context, *ID) (*Payload, error)
+	SetSpecialFollow(context.Context, *SpecialFollowRequest) (*Payload, error)
+	// Compatibility timeline for the last 30 days, up to 100 posts.
 	Notifications(context.Context, *Empty) (*Payload, error)
 	Like(context.Context, *LikeRequest) (*Payload, error)
 	RecentLikes(context.Context, *ID) (*Payload, error)
@@ -245,6 +325,24 @@ func (UnimplementedSocialServer) Hot(context.Context, *HotRequest) (*Payload, er
 }
 func (UnimplementedSocialServer) Feed(context.Context, *FeedRequest) (*Payload, error) {
 	return nil, status.Error(codes.Unimplemented, "method Feed not implemented")
+}
+func (UnimplementedSocialServer) FeedUpdates(context.Context, *Empty) (*Payload, error) {
+	return nil, status.Error(codes.Unimplemented, "method FeedUpdates not implemented")
+}
+func (UnimplementedSocialServer) MarkFeedSeen(context.Context, *ID) (*Payload, error) {
+	return nil, status.Error(codes.Unimplemented, "method MarkFeedSeen not implemented")
+}
+func (UnimplementedSocialServer) Messages(context.Context, *MessagesRequest) (*Payload, error) {
+	return nil, status.Error(codes.Unimplemented, "method Messages not implemented")
+}
+func (UnimplementedSocialServer) UnreadMessages(context.Context, *Empty) (*Payload, error) {
+	return nil, status.Error(codes.Unimplemented, "method UnreadMessages not implemented")
+}
+func (UnimplementedSocialServer) MarkMessageRead(context.Context, *ID) (*Payload, error) {
+	return nil, status.Error(codes.Unimplemented, "method MarkMessageRead not implemented")
+}
+func (UnimplementedSocialServer) SetSpecialFollow(context.Context, *SpecialFollowRequest) (*Payload, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetSpecialFollow not implemented")
 }
 func (UnimplementedSocialServer) Notifications(context.Context, *Empty) (*Payload, error) {
 	return nil, status.Error(codes.Unimplemented, "method Notifications not implemented")
@@ -380,6 +478,114 @@ func _Social_Feed_Handler(srv interface{}, ctx context.Context, dec func(interfa
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(SocialServer).Feed(ctx, req.(*FeedRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Social_FeedUpdates_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(Empty)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SocialServer).FeedUpdates(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Social_FeedUpdates_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SocialServer).FeedUpdates(ctx, req.(*Empty))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Social_MarkFeedSeen_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ID)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SocialServer).MarkFeedSeen(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Social_MarkFeedSeen_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SocialServer).MarkFeedSeen(ctx, req.(*ID))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Social_Messages_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MessagesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SocialServer).Messages(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Social_Messages_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SocialServer).Messages(ctx, req.(*MessagesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Social_UnreadMessages_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(Empty)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SocialServer).UnreadMessages(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Social_UnreadMessages_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SocialServer).UnreadMessages(ctx, req.(*Empty))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Social_MarkMessageRead_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ID)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SocialServer).MarkMessageRead(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Social_MarkMessageRead_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SocialServer).MarkMessageRead(ctx, req.(*ID))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Social_SetSpecialFollow_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SpecialFollowRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SocialServer).SetSpecialFollow(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Social_SetSpecialFollow_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SocialServer).SetSpecialFollow(ctx, req.(*SpecialFollowRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -572,6 +778,30 @@ var Social_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Feed",
 			Handler:    _Social_Feed_Handler,
+		},
+		{
+			MethodName: "FeedUpdates",
+			Handler:    _Social_FeedUpdates_Handler,
+		},
+		{
+			MethodName: "MarkFeedSeen",
+			Handler:    _Social_MarkFeedSeen_Handler,
+		},
+		{
+			MethodName: "Messages",
+			Handler:    _Social_Messages_Handler,
+		},
+		{
+			MethodName: "UnreadMessages",
+			Handler:    _Social_UnreadMessages_Handler,
+		},
+		{
+			MethodName: "MarkMessageRead",
+			Handler:    _Social_MarkMessageRead_Handler,
+		},
+		{
+			MethodName: "SetSpecialFollow",
+			Handler:    _Social_SetSpecialFollow_Handler,
 		},
 		{
 			MethodName: "Notifications",

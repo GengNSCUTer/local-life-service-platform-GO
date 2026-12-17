@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,10 +28,14 @@ func TestStage07WarmInbox(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	cfg := config.Load()
-	cache := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPassword})
+	addr, password := cfg.RedisAddr, cfg.RedisPassword
+	if cfg.SocialNotificationRedisAddr != "" {
+		addr, password = cfg.SocialNotificationRedisAddr, cfg.SocialNotificationRedisPassword
+	}
+	cache := redis.NewClient(&redis.Options{Addr: addr, Password: password})
 	defer cache.Close()
-	const key = "social:inbox-proof:notifications:11:clock"
-	if err := cache.Del(ctx, key).Err(); err != nil {
+	const viewer = 11
+	if err := cache.Del(ctx, messageCacheKey(viewer, "first"), messageCacheKey(viewer, "unread")).Err(); err != nil {
 		t.Fatal(err)
 	}
 	command := exec.CommandContext(ctx, "go", "run", "./app/social/worker", "warm-social-inbox", "11")
@@ -40,16 +43,14 @@ func TestStage07WarmInbox(t *testing.T) {
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("warm inbox with Social credentials: %v\n%s", err, output)
 	}
-	var proof inboxProof
-	payload, err := cache.Get(ctx, key).Bytes()
-	if err != nil {
-		t.Fatal(err)
+	s := New(nil, cache, nil)
+	var page MessagePage
+	if hit, _ := s.readMessageCache(ctx, viewer, "first", &page); !hit || !page.validFor(viewer) {
+		t.Fatal("message first page was not warmed")
 	}
-	if err := json.Unmarshal(payload, &proof); err != nil {
-		t.Fatal(err)
-	}
-	if proof.Clock == nil || (!slices.Contains(proof.Push, 12) && !slices.Contains(proof.Pull, 12)) {
-		t.Fatalf("missing proof for seeded blog: %s", payload)
+	var unread uint64
+	if hit, _ := s.readMessageCache(ctx, viewer, "unread", &unread); !hit {
+		t.Fatal("unread count was not warmed")
 	}
 }
 

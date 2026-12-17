@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"sync"
 	"time"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
@@ -29,9 +28,6 @@ type Service struct {
 	detailCache        bool
 	writeSlots         chan struct{}
 	detailReads        chan struct{}
-	notificationReads  chan struct{}
-	notificationQueue  chan struct{}
-	notificationBuilds sync.Map
 	detailL1           *detailLocalCache
 	fanoutWorkers      int
 	balanceFanout      bool
@@ -39,17 +35,14 @@ type Service struct {
 	metrics            *metrics
 	profiles           ProfileSource
 	profileProjection  bool
-	skipAuthorProfiles bool
 	shopExists         func(context.Context, uint64) (bool, error)
 }
 
 func New(db *gorm.DB, cache *redis.Client, logger *slog.Logger) *Service {
-	s := &Service{
+	return &Service{
 		db: db, cache: cache, notificationCache: cache, logger: logger,
 		outboxBatch: 32, fanoutWorkers: 1, detailReads: make(chan struct{}, 4),
 	}
-	s.ConfigureNotificationRebuild(32)
-	return s
 }
 
 func (s *Service) ConfigureCapacity(buckets, detailCache bool, writeLimit, fanoutWorkers int) {
@@ -77,11 +70,6 @@ func (s *Service) ConfigureCounterLayout(count int, hash bool) {
 		s.counterBucketCount = uint64(count)
 	}
 	s.counterBucketHash = hash
-}
-
-func (s *Service) ConfigureNotificationRebuild(maxConnections int) {
-	s.notificationReads = make(chan struct{}, min(8, max(1, maxConnections/4)))
-	s.notificationQueue = make(chan struct{}, 4*cap(s.notificationReads))
 }
 
 func (s *Service) ConfigureLocalDetailCache(local bool) {
@@ -137,9 +125,16 @@ func (s *Service) publish(ctx context.Context, author uint64, input BlogInput) (
 			return 0, errInvalidShop
 		}
 	}
+	mentions, err := mentionIDs(input.Content)
+	if err != nil {
+		return 0, err
+	}
+	if err := s.validateMentions(ctx, mentions); err != nil {
+		return 0, err
+	}
 	item := Blog{ShopID: input.ShopID, UserID: author, Title: input.Title, Images: input.Images, Content: input.Content}
 	var event feedEvent
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if s.shopExists == nil {
 			var shop struct{ ID uint64 }
 			if err := tx.Table("tb_shop").Select("id").Take(&shop, "id = ?", input.ShopID).Error; err != nil {
@@ -170,7 +165,13 @@ func (s *Service) publish(ctx context.Context, author uint64, input BlogInput) (
 			}
 		}
 		event = feedEvent{ID: item.ID, Author: author}
-		return advancePublication(tx, author, &event)
+		if err := queueMentions(tx, author, item.ID, "mention_blog", mentions); err != nil {
+			return err
+		}
+		if err := advancePublication(tx, author, &event); err != nil {
+			return err
+		}
+		return queueSpecialPost(tx, author, item.ID)
 	})
 	if err == nil {
 		s.cachePublication(ctx, event, item.NotificationMode == notificationPull)
@@ -204,7 +205,7 @@ func (s *Service) blogsQuery(db *gorm.DB, viewer uint64) *gorm.DB {
 }
 
 func (s *Service) joinsAuthorProfiles() bool {
-	return s.profiles == nil && !s.skipAuthorProfiles
+	return s.profiles == nil
 }
 
 func (s *Service) changeLike(ctx context.Context, blogID, viewer uint64, desired bool) error {
@@ -227,6 +228,9 @@ func (s *Service) changeLike(ctx context.Context, blogID, viewer uint64, desired
 		delta := 1
 		if desired {
 			if err := tx.Exec("INSERT INTO social_blog_likes (blog_id, user_id) VALUES (?, ?)", blogID, viewer).Error; err != nil {
+				return err
+			}
+			if err := queueBlogMessage(tx, viewer, blogID, blogID, "like"); err != nil {
 				return err
 			}
 		} else {

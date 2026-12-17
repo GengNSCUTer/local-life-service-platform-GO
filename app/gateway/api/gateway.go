@@ -165,7 +165,8 @@ func (r *compatRouter) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	requestPath := req.URL.Path
 	shopRoute := requestPath == "/shop" || strings.HasPrefix(requestPath, "/shop/") || requestPath == "/shop-type/list"
 	tradeRoute := requestPath == "/voucher" || strings.HasPrefix(requestPath, "/voucher/") || requestPath == "/voucher-order" || strings.HasPrefix(requestPath, "/voucher-order/")
-	socialRoute := requestPath == "/blog" || strings.HasPrefix(requestPath, "/blog/") || strings.HasPrefix(requestPath, "/follow/")
+	socialRoute := requestPath == "/blog" || strings.HasPrefix(requestPath, "/blog/") || strings.HasPrefix(requestPath, "/follow/") ||
+		requestPath == "/messages" || strings.HasPrefix(requestPath, "/messages/")
 	mediaRoute := requestPath == "/media/images"
 	if r.legacy != nil && (requestPath != path.Clean(requestPath) || (!r.shopEnabled && shopRoute) || (!r.tradeEnabled && tradeRoute) || (!r.socialEnabled && socialRoute) || (!r.mediaEnabled && mediaRoute)) {
 		r.legacy.ServeHTTP(w, req)

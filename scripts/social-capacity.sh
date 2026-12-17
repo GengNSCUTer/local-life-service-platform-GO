@@ -31,7 +31,7 @@ run_social_capacity() {
     wait "$benchmark_pid"
     benchmark_pid=
     after=$(social_zadds)
-    printf 'Redis ZADD delta during notification reads: %s\n' "$((after-before))" | tee "$work/social-redis.txt"
+    printf 'Redis ZADD delta during Feed reads: %s\n' "$((after-before))" | tee "$work/social-redis.txt"
     "$KAFKA_BIN_DIR/kafka-consumer-groups.sh" --bootstrap-server "$KAFKA_BROKERS" \
         --describe --group hmdp-social-notifications-v1 | tee "$work/social-lag-final.log"
     awk '$2 == "hmdp.social.blog-published.v1" && $5 ~ /^[0-9]+$/ && $5 > 0 {
@@ -58,12 +58,16 @@ run_social_capacity() {
         "$((after-before))" "$((SECONDS-started))" | tee "$work/social-drain.txt"
     "${mysql[@]}" -N "$MYSQL_DATABASE" -e 'SELECT blog_id, COUNT(*) AS shards FROM social_fanout_shards GROUP BY blog_id' \
         | tee "$work/social-shards.txt"
-    local hot_blog tail=$((followers+100))
-    if (( 10#$threshold == 0 || followers < 10#$threshold )); then
-        while IFS= read -r hot_blog; do
-            [[ -n $("${redis[@]}" ZSCORE "social:notifications:$tail" "$hot_blog") ]]
-        done < <("${mysql[@]}" -N "$MYSQL_DATABASE" -e 'SELECT id FROM tb_blog WHERE user_id = 2 ORDER BY id')
-    fi
+    local blog author viewer tail=$((followers+100))
+    while read -r blog author; do
+        viewer=$tail
+        if [[ "$author" == 7 ]]; then viewer=1; fi
+        # Viewer 101 unfollows author 2 at the end of the workload.
+        if [[ "$viewer" == 101 && "$author" == 2 ]]; then continue; fi
+        assert_feed_push "$blog" "$viewer"
+    done < <("${mysql[@]}" -N "$MYSQL_DATABASE" -e 'SELECT id,user_id FROM (
+        SELECT id,user_id,ROW_NUMBER() OVER (PARTITION BY user_id=7 ORDER BY id DESC) AS pos
+        FROM tb_blog WHERE notification_mode=0) recent WHERE pos<=64')
 }
 
 social_zadds() {

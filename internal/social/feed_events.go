@@ -2,6 +2,7 @@ package social
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"strconv"
@@ -69,26 +70,31 @@ func (s *Service) cachePublication(ctx context.Context, e feedEvent, pull bool) 
 	s.notificationCache.Set(ctx, feedEventKey(e.ID), e.encode(), feedEventTTL)
 }
 
-// Feed hints can be reconstructed from MySQL. Keep failures out of the
-// notification pipeline so they never cause fanout retries.
-func (s *Service) pushFeedEvent(ctx context.Context, blog publishedBlog, followers []uint64) {
-	if s.notificationCache == nil {
-		return
+// Missing or expired hints are covered by the SQL delta fallback. Redis
+// transport and pipeline failures must leave the shard cursor retryable.
+func (s *Service) pushFeedEvent(ctx context.Context, blog publishedBlog, followers []uint64) error {
+	if !blog.CreatedAt.IsZero() && time.Since(blog.CreatedAt) >= feedEventTTL {
+		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, feedEventTimeout)
-	defer cancel()
+	if s.notificationCache == nil {
+		return errors.New("feed cache unavailable")
+	}
 	raw, err := s.notificationCache.Get(ctx, feedEventKey(blog.BlogID)).Result()
+	if errors.Is(err, redis.Nil) {
+		return nil
+	}
 	if err != nil {
-		return
+		return err
 	}
 	e, ok := parseFeedEvent(raw)
 	if !ok || e.ID != blog.BlogID || e.Author != blog.AuthorID {
-		return
+		return nil
 	}
-	_, _ = s.notificationCache.Pipelined(ctx, func(pipe redis.Pipeliner) error {
+	_, err = s.notificationCache.Pipelined(ctx, func(pipe redis.Pipeliner) error {
 		for _, viewer := range followers {
 			storeFeedEvent.Eval(ctx, pipe, []string{feedPushKey(viewer)}, raw, int(feedEventTTL/time.Second))
 		}
 		return nil
 	})
+	return err
 }
