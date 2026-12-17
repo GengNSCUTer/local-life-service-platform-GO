@@ -8,6 +8,14 @@ redis_bin=${REDIS_BIN_DIR:-/usr/bin}
 mode=${1:-restore}
 case "$mode" in restore|soak|capacity|catalog|social|social-hot|orders|worker-scale|trade|microservices-db|payment) ;; *) echo 'usage: scripts/stage7-local.sh [restore|soak|capacity|catalog|social|social-hot|orders|worker-scale|trade|microservices-db|payment]' >&2; exit 2 ;; esac
 port=${STAGE7_BASE_PORT:-29840}
+notification_mode=${SOCIAL_HOT_NOTIFICATION_REDIS-shared}
+case "$notification_mode" in
+    shared) ;;
+    always|cache)
+        [[ "$mode" == social-hot ]] || { echo 'Isolated notification Redis requires social-hot' >&2; exit 2; }
+        ;;
+    *) echo 'SOCIAL_HOT_NOTIFICATION_REDIS must be shared, always or cache' >&2; exit 2 ;;
+esac
 social_rpc=${SOCIAL_HOT_RPC:-0}
 [[ "$social_rpc" =~ ^[01]$ ]]
 if [[ "$social_rpc" == 1 && "$mode" != social-hot && "$mode" != social ]]; then exit 2; fi
@@ -25,7 +33,7 @@ if [[ "$mode" == orders ]]; then
 fi
 cluster_replicas=${ORDER_TEST_CLUSTER_REPLICAS:-0}
 [[ "$cluster_replicas" =~ ^[01]$ ]]
-python3 - "$port" "$test_cluster" "$cluster_replicas" "$trade_rpc" "$social_rpc" <<'PY'
+python3 - "$port" "$test_cluster" "$cluster_replicas" "$trade_rpc" "$social_rpc" "$notification_mode" <<'PY'
 import socket
 import sys
 
@@ -48,6 +56,10 @@ if sys.argv[5] == '1':
         sys.exit('Choose a lower STAGE7_BASE_PORT for the Social fixture')
     ports.extend(range(port + 11, port + 14))
     ports.extend(range(port + 17, port + 30))
+if sys.argv[6] != 'shared':
+    if str(port) != sys.argv[1] or port + 31 > 65535:
+        sys.exit('Choose a decimal STAGE7_BASE_PORT between 1024 and 65504 for notification Redis')
+    ports.append(port + 31)
 for number in ports:
     with socket.socket() as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -75,6 +87,8 @@ export SOCIAL_NOTIFICATION_REDIS_ADDR= SOCIAL_NOTIFICATION_REDIS_PASSWORD=
 export SECKILL_USER_LIMIT=0 SECKILL_OUTBOX_LIMIT=0 SECKILL_PENDING_LIMIT=0 SECKILL_PENDING_TIMEOUT=15m KAFKA_CONSUMER_WORKERS=${KAFKA_CONSUMER_WORKERS:-3}
 mysql=("$MYSQL_BIN_DIR/mysql" --no-defaults -u root --socket="$work/mysql.sock")
 redis=("$redis_bin/redis-cli" --raw -p "$((port+2))")
+notification_redis=("${redis[@]}")
+notification_redis_pid=
 benchmark_pid= mysql_pid= redis_pid= kafka_pid= api_pid= worker_pid= second_pid= second_worker_pid=
 social_sampler_pid= trade_pid= shop_pid= etcd_pid= social_pid= second_social_pid= user_rpc_pid= dedicated_trade_worker_pid=
 scale_worker_pids=()
@@ -113,6 +127,7 @@ cleanup() {
     stop "$worker_pid" || true
     stop "$kafka_pid" || true
     for pid in "${cluster_pids[@]}"; do stop "$pid" || true; done
+    stop "$notification_redis_pid" || true
     stop "$redis_pid" || true
     if [[ "$mode" == orders || "$mode" == worker-scale ]]; then
         stop "$mysql_pid" 120 || true
@@ -218,17 +233,41 @@ run_mysql() {
 }
 start_redis() {
     mkdir -p "$1"
-    local fsync=always
-    if [[ "$mode" == orders || "$mode" == worker-scale ]]; then fsync=everysec; fi
-    if [[ "$mode" == social ]]; then fsync=${SOCIAL_TEST_REDIS_AOF_FSYNC:-always}; fi
-    "$redis_bin/redis-server" --bind 127.0.0.1 --port "$((port+2))" --requirepass "$REDIS_PASSWORD" --save '' \
-        --appendonly yes --appendfsync "$fsync" --dir "$1" >>"$work/redis.log" 2>&1 & redis_pid=$!
+    local fsync=always aof=yes listen_port=$((port+2)) log=redis attempt
+    local -n child_pid="${2:-redis}_pid" client="${2:-redis}"
+    if [[ ${2:-} == notification_redis ]]; then
+        listen_port=$((port+31))
+        log=notification-redis
+        if [[ "$notification_mode" == cache ]]; then aof=no; fi
+    elif [[ "$mode" == orders || "$mode" == worker-scale ]]; then
+        fsync=everysec
+    elif [[ "$mode" == social ]]; then
+        fsync=${SOCIAL_TEST_REDIS_AOF_FSYNC:-always}
+    fi
+    "$redis_bin/redis-server" --bind 127.0.0.1 --port "$listen_port" --requirepass "$REDIS_PASSWORD" --save '' \
+        --appendonly "$aof" --appendfsync "$fsync" --dir "$1" >>"$work/$log.log" 2>&1 & child_pid=$!
     for attempt in $(seq 1 120); do
-        if "${redis[@]}" ping 2>/dev/null | grep -qx PONG; then return; fi
+        kill -0 "$child_pid" 2>/dev/null || return 1
+        if "${client[@]}" ping 2>/dev/null | grep -qx PONG; then return; fi
         sleep .25
     done
     return 1
 }
+check_social_hot_redis() {
+    local -n client=$1
+    local expected_pid=$2 expected_aof=$3 actual_pid aof fsync save
+    actual_pid=$("${client[@]}" INFO server | awk -F '[:\r]' '$1 == "process_id" {print $2}')
+    aof=$("${client[@]}" CONFIG GET appendonly)
+    fsync=$("${client[@]}" CONFIG GET appendfsync)
+    save=$("${client[@]}" CONFIG GET save)
+    printf '%s pid=%s expected_pid=%s appendonly=%s appendfsync=%s save=%q\n' \
+        "$1" "$actual_pid" "$expected_pid" "${aof##*$'\n'}" "${fsync##*$'\n'}" "${save#save}"
+    # Raw output for an empty save schedule loses both trailing newlines.
+    [[ "$actual_pid" == "$expected_pid" && "$aof" == $'appendonly\n'"$expected_aof" &&
+       "$fsync" == $'appendfsync\nalways' && "$save" == save ]] || return 1
+    kill -0 "$expected_pid"
+}
+
 start_cluster() {
     local offset node addr attempt
     local -a nodes=()
@@ -338,6 +377,22 @@ if [[ "$mode" == orders && ${ORDER_TEST_MYSQL_INTEGRATION:-0} == 1 ]]; then
         go test -race -count=1 -v ./internal/seckill > "$work/orders-mysql-integration.log"
 fi
 start_redis "$work/source/redis"
+if [[ "$notification_mode" != shared ]]; then
+    notification_redis=("$redis_bin/redis-cli" --raw -h 127.0.0.1 -p "$((port+31))")
+    start_redis "$work/source/notification-redis" notification_redis
+    expected_aof=yes
+    if [[ "$notification_mode" == cache ]]; then expected_aof=no; fi
+    {
+        printf 'Notification Redis mode=%s address=127.0.0.1:%s\n' "$notification_mode" "$((port+31))"
+        check_social_hot_redis redis "$redis_pid" yes || exit 1
+        check_social_hot_redis notification_redis "$notification_redis_pid" "$expected_aof" || exit 1
+        durability=$("${mysql[@]}" -NB -e "SELECT @@GLOBAL.innodb_flush_log_at_trx_commit, @@GLOBAL.sync_binlog")
+        printf 'MySQL innodb_flush_log_at_trx_commit sync_binlog: %s\n' "$durability"
+        [[ "$durability" == $'1\t1' ]] || exit 1
+        echo 'PASS: local Redis ownership and persistence, MySQL durability'
+    } | tee "$work/social-redis-checks.log"
+    export SOCIAL_NOTIFICATION_REDIS_ADDR="127.0.0.1:$((port+31))" SOCIAL_NOTIFICATION_REDIS_PASSWORD="$REDIS_PASSWORD"
+fi
 if [[ "$test_cluster" == 1 ]]; then start_cluster; fi
 "$KAFKA_BIN_DIR/kafka-storage.sh" format -t "$("$KAFKA_BIN_DIR/kafka-storage.sh" random-uuid)" -c "$work/kafka.properties" >/dev/null
 start_kafka "$work/kafka.properties"

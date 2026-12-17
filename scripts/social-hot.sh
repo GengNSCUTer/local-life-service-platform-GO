@@ -306,7 +306,7 @@ social_hot_failures() {
         --data '{"shopId":1,"title":"Outage test","content":"fixture"}' "http://$HTTP_ADDR/blog" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"])')
     [[ $("${mysql[@]}" -N "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM social_blog_outbox WHERE blog_id=$blog") == 1 ]]
     start_kafka "$work/kafka.properties"
-    "${redis[@]}" CLIENT PAUSE 9000 WRITE >/dev/null
+    "${notification_redis[@]}" CLIENT PAUSE 9000 WRITE >/dev/null
     start_worker
     for attempt in {1..100}; do
         if [[ $("${mysql[@]}" -N "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM social_fanout_shards WHERE blog_id=$blog AND lease_token IS NOT NULL") -ge 1 ]]; then break; fi
@@ -324,7 +324,7 @@ social_hot_failures() {
     [[ $("${mysql[@]}" -N "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM social_fanout_shards WHERE blog_id=$blog AND failed_at IS NOT NULL") == 0 ]]
     [[ $("${mysql[@]}" -N "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM social_blog_outbox WHERE blog_id=$blog") == 0 ]]
     for id in 2 2048 4096; do
-        [[ -n $("${redis[@]}" ZSCORE "social:notifications:$id" "$blog") ]]
+        [[ -n $("${notification_redis[@]}" ZSCORE "social:notifications:$id" "$blog") ]]
     done
     printf 'Worker and Kafka stopped during publish, worker killed after claiming a fanout task, recovered with no missing samples\n' | tee "$work/social-faults.log"
 }
@@ -342,6 +342,9 @@ social_hot_snapshot() {
         SELECT d.DIGEST_TEXT, d.COUNT_STAR, d.SUM_ROWS_EXAMINED FROM performance_schema.events_statements_summary_by_digest d
         WHERE d.SCHEMA_NAME=DATABASE() AND (d.DIGEST_TEXT LIKE 'SELECT%' OR d.DIGEST_TEXT='COMMIT');" > "$work/social-mysql-$1.tsv"
     "${redis[@]}" INFO commandstats cpu memory > "$work/social-redis-$1.txt"
+    if [[ "$notification_mode" != shared ]]; then
+        "${notification_redis[@]}" INFO memory cpu commandstats persistence stats > "$work/social-notification-redis-$1.txt"
+    fi
     curl -fsS "http://127.0.0.1:$((port+6))/metrics" > "$work/social-api-$1.prom"
     if [[ -n "$second_pid" ]]; then
         curl -fsS "http://127.0.0.1:$((port+9))/metrics" > "$work/social-api-second-$1.prom"

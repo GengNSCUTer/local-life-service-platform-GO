@@ -103,3 +103,26 @@ bash scripts/stage7-local.sh social-hot
 - `social-smoke.log` 出现 `feed cursors and rank snapshots passed`，终端输出中详情 L1 和 Social RPC 契约检查均显示 `PASS`。
 
 失败时先查终端输出的首个错误。端口占用时换一段空闲的 `STAGE7_BASE_PORT` 后重跑。启动失败时检查组件目录及对应的 `mysql.log`、`redis.log`、`kafka.log` 或 `etcd.log`。集成测试失败时查 `social-integration.log` 的 `FAIL` 和 `DATA RACE`，若出现 `SKIP`，核对脚本创建的测试库、迁移和 Redis DB 1。接口断言失败时结合终端输出中的报错，按请求 ID 对照 `api*.log` 和 `social-rpc*.log`，投递异常再查 `worker.log`。
+
+### 通知 Redis 短测
+
+`SOCIAL_HOT_NOTIFICATION_REDIS` 是本地 `social-hot` 实验参数。默认 `shared` 复用主 Redis。`always` 和 `cache` 仅能用于 `social-hot`，另起一个实例，监听本机 `STAGE7_BASE_PORT + 31`，运行前请确认端口空闲。`always` 开启 AOF 且每次写入刷盘，`cache` 关闭该实例的 AOF 和 RDB 快照。三组的主 Redis 均保持 `appendfsync always`，MySQL 的 `innodb_flush_log_at_trx_commit` 和 `sync_binlog` 均保持为 1。
+
+沿用上面 smoke 示例导出的变量，在项目根目录串行运行以下短测。每轮只预热通知，不预热 Feed。至少保留 8 名读者供脚本抽查，预热人数不超过读者总数。此处只对比发帖、Feed 和通知，不覆盖完整分库混压。
+
+```bash
+(
+for mode in shared always cache; do
+  SOCIAL_HOT_NOTIFICATION_REDIS="$mode" SOCIAL_HOT_WORKLOAD=inbox_mix \
+  SOCIAL_HOT_INTEGRATION=0 SOCIAL_HOT_ORDER_RATE=0 \
+  SOCIAL_HOT_BLOGS=100000 SOCIAL_HOT_COMMENTS=10000 \
+  SOCIAL_HOT_INBOX_VIEWERS=96 SOCIAL_HOT_WARM_VIEWERS=96 \
+  SOCIAL_PULL_MIN_FOLLOWERS=10 SOCIAL_HOT_SECONDS=30 SOCIAL_HOT_RATE=40 \
+  bash scripts/stage7-local.sh social-hot || exit $?
+done
+)
+```
+
+分别记录每轮 `Local validation artifacts` 目录。确认脚本退出码为 0、终端中 8 名读者的 Feed 和通知均与 MySQL 一致。查看 `social-warm.json` 和 `social-hot.json` 核对预热、漏发和请求状态。主 Redis 日志为 `redis.log`，快照为 `social-redis-{before,load-end,after}.txt`。隔离模式另查 `notification-redis.log` 和 `social-notification-redis-{before,load-end,after}.txt`。若 `social-redis-checks.log` 未显示 `PASS`，先核对端口、进程归属和持久化设置。
+
+**生产切换与回退。** 独立缓存必须使用专用 Redis 实例，禁止关闭主 Redis 的持久化。Social RPC（单体为 API）和 Social Worker 必须配置相同的 `SOCIAL_NOTIFICATION_REDIS_ADDR` 和 `SOCIAL_NOTIFICATION_REDIS_PASSWORD`。无持久化实例重启后，Feed 在后续读取时从 MySQL 重建窗口或补查缺失事件涉及的作者。通知缓存丢失会触发完整重建，集中访问可能增加 MySQL 负载并触发过载保护。先分批预热活跃读者的通知，再逐步恢复流量，观察重建队列和 `notifications_overload`。回退时在服务和 Worker 同步清空上述两项配置并重启，恢复共用主 Redis，重新核对预热和页面结果。
