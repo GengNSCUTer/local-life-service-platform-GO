@@ -67,7 +67,7 @@ func loadInboxClock(tx *gorm.DB, viewer uint64) (*inboxClock, error) {
 // The clocks and author revisions come from the same snapshot as the page.
 // A shard advances in the publishing transaction, so no earlier revision can
 // become visible after a later one. Inspect only revisions newer than the proof.
-func (clock *inboxClock) changes(tx *gorm.DB, viewer uint64, prev *inboxClock) ([]uint64, bool, error) {
+func (clock *inboxClock) feedChanges(tx *gorm.DB, viewer uint64, prev *inboxClock) ([]feedChange, bool, error) {
 	if prev == nil || prev.Follow != clock.Follow {
 		return nil, false, nil
 	}
@@ -90,10 +90,19 @@ func (clock *inboxClock) changes(tx *gorm.DB, viewer uint64, prev *inboxClock) (
 		return nil, true, nil
 	}
 	args = append(args, viewer, inboxChangedAuthorLimit+1)
-	var authors []uint64
-	query := `SELECT a.user_id FROM social_author_revisions a FORCE INDEX (idx_author_publication)
+	var authors []feedChange
+	query := `SELECT a.user_id, a.publication_revision FROM social_author_revisions a FORCE INDEX (idx_author_publication)
 		STRAIGHT_JOIN social_follows f ON f.follow_user_id = a.user_id
 		WHERE (` + strings.Join(ranges, " OR ") + `) AND f.user_id = ? LIMIT ?`
 	err := tx.Raw(query, args...).Scan(&authors).Error
 	return authors, len(authors) <= inboxChangedAuthorLimit, err
+}
+
+func (clock *inboxClock) changes(tx *gorm.DB, viewer uint64, prev *inboxClock) ([]uint64, bool, error) {
+	changes, reusable, err := clock.feedChanges(tx, viewer, prev)
+	var authors []uint64
+	for _, change := range changes {
+		authors = append(authors, change.UserID)
+	}
+	return authors, reusable, err
 }

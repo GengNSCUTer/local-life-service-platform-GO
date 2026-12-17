@@ -155,6 +155,9 @@ func (s *Service) feed(c *gin.Context) {
 }
 
 func (s *Service) feedRows(ctx context.Context, viewer, before uint64) ([]blogView, error) {
+	if s.inboxReads && s.inboxClocks {
+		return s.windowFeed(ctx, viewer, before)
+	}
 	if s.inboxReads && before == 0 {
 		return s.inboxPage(ctx, viewer, false)
 	}
