@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"hash/crc32"
 	"strconv"
 	"time"
@@ -120,12 +119,11 @@ func (s *Service) windowFeed(ctx context.Context, viewer, before uint64) ([]blog
 				return err
 			}
 		}
-		started = time.Now()
 		items, err = s.windowRows(tx, viewer, ids)
-		if len(ids) > 0 {
-			s.observeInboxSQL("details", started)
+		if err != nil {
+			return err
 		}
-		if err != nil || len(items) != len(ids) {
+		if len(items) != len(ids) {
 			s.inboxMetric(false, "authority")
 			started = time.Now()
 			items, err = s.adaptiveFeedPage(tx, viewer, before)
@@ -147,14 +145,6 @@ func (s *Service) windowFeed(ctx context.Context, viewer, before uint64) ([]blog
 			ttl := clockInboxProofTTL + time.Duration(viewer%30)*time.Second
 			_ = replaceInboxProof.Run(cacheCtx, s.notificationCache, []string{key}, raw, payload, ttl.Milliseconds()).Err()
 		}
-	}
-	return items, nil
-}
-
-func (s *Service) windowRows(tx *gorm.DB, viewer uint64, ids []uint64) ([]blogView, error) {
-	items, ok := s.inboxProofRows(tx, inboxProof{Push: ids}, viewer, false, true)
-	if !ok {
-		return nil, errors.New("feed window details unavailable")
 	}
 	return items, nil
 }

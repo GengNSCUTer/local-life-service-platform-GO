@@ -107,7 +107,7 @@ func (s *Service) Common(ctx context.Context, viewer, other, after uint64, limit
 func (s *Service) Feed(ctx context.Context, viewer, before uint64) (feedPage, error) {
 	items, err := s.feedRows(ctx, viewer, before)
 	if err == nil {
-		err = s.hydrate(ctx, items)
+		err = s.finishFeed(ctx, items)
 	}
 	return makeFeedPage(items), err
 }
