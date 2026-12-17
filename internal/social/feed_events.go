@@ -11,6 +11,7 @@ import (
 )
 
 const (
+	feedEventLimit   = 64
 	feedEventTTL     = 24 * time.Hour
 	feedEventTimeout = 50 * time.Millisecond
 )
@@ -48,11 +49,12 @@ func parseFeedEvent(raw string) (feedEvent, bool) {
 	return e, true
 }
 
-var storeFeedEvent = redis.NewScript(`
+// The inclusive stop rank leaves the highest IDs, even on the first write to a larger legacy set.
+var storeFeedEvent = redis.NewScript(fmt.Sprintf(`
 redis.call('ZADD', KEYS[1], 0, ARGV[1])
-redis.call('ZREMRANGEBYRANK', KEYS[1], 0, -513)
+redis.call('ZREMRANGEBYRANK', KEYS[1], 0, -%d)
 return redis.call('EXPIRE', KEYS[1], ARGV[2])
-`)
+`, feedEventLimit+1))
 
 func (s *Service) cachePublication(ctx context.Context, e feedEvent, pull bool) {
 	if s.notificationCache == nil {

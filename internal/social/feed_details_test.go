@@ -50,18 +50,21 @@ func TestFeedDetailProfiles(t *testing.T) {
 	}
 }
 
-func TestFeedDetailL1(t *testing.T) {
-	s := Service{detailCache: true, detailL1: &detailLocalCache{}}
-	slot := &s.detailL1[1]
-	slot.item = blogView{Blog: Blog{ID: 1, UserID: 7, Title: "one", Images: "img", Content: "body", Liked: 42}, IsLike: true, Name: "stale"}
-	slot.expires = time.Now().Add(time.Minute)
-	ids := []uint64{1, 1 + uint64(len(s.detailL1))}
-	if got := s.feedBodies(t.Context(), ids); len(got) != 1 || got[1] != (feedBody{1, 7, "one", "img", "body"}) {
-		t.Fatal(got)
+type feedDetailRedisHook struct {
+	commands int
+}
+
+func (h *feedDetailRedisHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (h *feedDetailRedisHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		h.commands++
+		return next(ctx, cmd)
 	}
-	slot.expires = time.Time{}
-	if got := s.feedBodies(t.Context(), ids); len(got) != 0 {
-		t.Fatal(got)
+}
+func (h *feedDetailRedisHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		h.commands += len(cmds)
+		return next(ctx, cmds)
 	}
 }
 
@@ -92,7 +95,7 @@ func TestFeedDetailWindow(t *testing.T) {
 	for _, stmt := range []string{
 		"CREATE TEMPORARY TABLE tb_blog SELECT 837291 id, 1 shop_id, 7 user_id, 'db' title, 'img' images, 'text' content, 3 liked, 2 comments, NOW() create_time, 1 notification_mode",
 		"INSERT INTO tb_blog VALUES (837292,1,8,'db','img','text',3,2,NOW(),1),(837293,1,9,'db','img','text',3,2,NOW(),1),(837294,1,10,'db','img','text',3,2,NOW(),1)",
-		"CREATE TEMPORARY TABLE social_follows SELECT 5 user_id, 7 follow_user_id UNION ALL SELECT 5,8 UNION ALL SELECT 5,9",
+		"CREATE TEMPORARY TABLE social_follows SELECT 5 user_id, 7 follow_user_id UNION ALL SELECT 5,8 UNION ALL SELECT 5,9 UNION ALL SELECT 6,7",
 		"CREATE TEMPORARY TABLE social_blog_likes SELECT 5 user_id, 837291 blog_id",
 		"CREATE TEMPORARY TABLE social_user_profiles SELECT 8 id,'old' nick_name,'stale' icon,1 profile_deleted UNION ALL SELECT 9,'live','new',0",
 	} {
@@ -105,42 +108,70 @@ func TestFeedDetailWindow(t *testing.T) {
 	k1, _ := detailCacheKeys(837291)
 	k2, _ := detailCacheKeys(837292)
 	k3, _ := detailCacheKeys(837293)
-	keys := []string{k1, k2, k3, k2 + ":feed", k3 + ":feed"}
+	keys := []string{k1, k2, k3}
 	if n, err := cache.Exists(ctx, keys...).Result(); err != nil || n != 0 {
 		t.Fatalf("expected unused fixture keys, got %d, %v", n, err)
 	}
 	defer cache.Del(ctx, keys...)
-	if err := cache.MSet(ctx, k1, `{"id":837291,"userId":7,"title":"hit","images":"pic","content":"cached","liked":99}`, k2, `{"id":837292,"userId":7,"title":"wrong","images":"pic","content":"bad"}`, k3, "null").Err(); err != nil {
+	const cached = `{"id":837291,"userId":7,"title":"hit","images":"pic","content":"cached","liked":99}`
+	const wrongAuthor = `{"id":837292,"userId":7,"title":"wrong","images":"pic","content":"bad"}`
+	if err := cache.MSet(ctx, k1, cached, k2, wrongAuthor, k3, "null").Err(); err != nil {
 		t.Fatal(err)
 	}
+	hook := &feedDetailRedisHook{}
+	cache.AddHook(hook)
 	p := &feedDetailProfiles{}
 	s := Service{profiles: p, profileProjection: true, detailCache: true, cache: cache}
-	var rows []blogView
-	err = db.Transaction(func(tx *gorm.DB) error {
-		var queryErr error
-		rows, queryErr = s.windowRows(tx, 5, []uint64{837291, 837292, 837293, 837294})
-		return queryErr
-	})
-	if err != nil || len(rows) != 3 || len(p.calls) != 0 {
-		t.Fatal(err, rows, p.calls)
+	s.ConfigureLocalDetailCache(true)
+	slot := &s.detailL1[837292%len(s.detailL1)]
+	stale := blogView{Blog: Blog{ID: 837292, UserID: 8, Title: "old", Images: "old", Content: "old"}, Name: "stale", IsLike: true}
+	slot.item, slot.expires = stale, time.Now().Add(time.Minute)
+
+	read := func(viewer uint64) []blogView {
+		t.Helper()
+		calls := len(p.calls)
+		var rows []blogView
+		err := db.Transaction(func(tx *gorm.DB) error {
+			var err error
+			rows, err = s.windowRows(tx, viewer, []uint64{837291, 837292, 837293, 837294})
+			return err
+		})
+		if err != nil || len(p.calls) != calls {
+			t.Fatalf("viewer %d: transaction err=%v, profile calls=%v", viewer, err, p.calls)
+		}
+		if err := s.finishFeed(ctx, rows); err != nil {
+			t.Fatal(err)
+		}
+		if len(p.calls) != calls+1 || !slices.Equal(p.calls[calls], []uint64{7}) {
+			t.Fatalf("viewer %d: unexpected profile calls %v", viewer, p.calls)
+		}
+		for _, b := range rows {
+			if b.Title != "db" || b.Images != "img" || b.Content != "text" || b.Liked != 3 || b.Comments != 2 || b.NotificationMode != 1 || b.CreatedAt.IsZero() {
+				t.Fatalf("viewer %d: expected MySQL details, got %+v", viewer, b)
+			}
+			if b.IsLike != (viewer == 5 && b.ID == 837291) {
+				t.Fatalf("viewer %d: wrong like state %+v", viewer, b)
+			}
+		}
+		return rows
 	}
-	if rows[0].ID != 837293 || rows[0].Name != "live" || rows[0].Content != "text" || rows[1].Name != profileevent.DeletedName || rows[1].Icon != "" || rows[1].Title != "db" || rows[1].IsLike {
+	rows := read(5)
+	if len(rows) != 3 || rows[0].ID != 837293 || rows[0].Name != "live" || rows[0].Icon != "new" ||
+		rows[1].ID != 837292 || rows[1].Name != profileevent.DeletedName || rows[1].Icon != "" ||
+		rows[2].ID != 837291 || rows[2].Name != "remote" {
 		t.Fatal(rows)
 	}
-	b := rows[2]
-	if b.Title != "hit" || b.Content != "cached" || !b.IsLike || b.Liked != 3 || b.Comments != 2 || b.NotificationMode != 1 || b.CreatedAt.IsZero() {
-		t.Fatal(b)
+	if other := read(6); len(other) != 1 || other[0].ID != 837291 || other[0].Name != "remote" {
+		t.Fatal(other)
 	}
-	if err := s.finishFeed(ctx, rows); err != nil || rows[2].Name != "remote" || len(p.calls) != 1 || !slices.Equal(p.calls[0], []uint64{7}) {
-		t.Fatal(err, rows, p.calls)
+	if hook.commands != 0 {
+		t.Fatalf("Feed issued %d Redis commands during windowRows/finishFeed", hook.commands)
 	}
-	if cache.Get(ctx, k3).Val() != "null" || cache.TTL(ctx, k3+":feed").Val() <= 0 {
-		t.Fatal("unexpected cache fill")
+	if slot.item != stale {
+		t.Fatal("Feed changed public L1")
 	}
-	if err := cache.Del(ctx, k3).Err(); err != nil {
-		t.Fatal(err)
-	}
-	if got := s.feedBodies(ctx, []uint64{837293}); got[837293].Content != "text" {
-		t.Fatal(got)
+	got, err := cache.MGet(ctx, keys...).Result()
+	if err != nil || !slices.Equal(got, []any{cached, wrongAuthor, "null"}) {
+		t.Fatalf("public detail cache changed: %v, %v", got, err)
 	}
 }

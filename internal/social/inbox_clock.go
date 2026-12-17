@@ -83,26 +83,63 @@ func (clock *inboxClock) feedChanges(tx *gorm.DB, viewer uint64, prev *inboxCloc
 	var args []any
 	for shard, revision := range clock.Revision {
 		previous := prev.Revision[shard]
-		if revision < previous || revision-previous > inboxChangeLimit-changes {
+		if revision < previous {
 			return nil, false, nil
 		}
 		if revision == previous {
 			continue
 		}
-		changes += revision - previous
+		// Only the threshold matters. Summing at most 513 per shard avoids
+		// overflow even when multiple revisions approach MaxUint64.
+		changes += min(revision-previous, inboxChangeLimit+1)
 		ranges = append(ranges, "(a.publication_shard = ? AND a.publication_revision > ?)")
 		args = append(args, shard, previous)
 	}
 	if changes == 0 {
 		return nil, true, nil
 	}
+	predicate := strings.Join(ranges, " OR ")
+	if changes > inboxChangeLimit {
+		return boundedAuthorChanges(tx, viewer, predicate, args)
+	}
 	args = append(args, viewer, inboxChangedAuthorLimit+1)
 	var authors []feedChange
 	query := `SELECT a.user_id, a.publication_revision FROM social_author_revisions a FORCE INDEX (idx_author_publication)
 		STRAIGHT_JOIN social_follows f ON f.follow_user_id = a.user_id
-		WHERE (` + strings.Join(ranges, " OR ") + `) AND f.user_id = ? LIMIT ?`
+		WHERE (` + predicate + `) AND f.user_id = ? LIMIT ?`
 	err := tx.Raw(query, args...).Scan(&authors).Error
 	return authors, len(authors) <= inboxChangedAuthorLimit, err
+}
+
+// Each author has one revision row, even after many publications. Limit the
+// entire range union before filtering follows. The extra row proves overflow.
+func boundedAuthorChanges(tx *gorm.DB, viewer uint64, predicate string, args []any) ([]feedChange, bool, error) {
+	query := `SELECT candidate.user_id, candidate.publication_revision, f.follow_user_id IS NOT NULL AS followed
+		FROM (SELECT a.user_id, a.publication_revision
+			FROM social_author_revisions a FORCE INDEX (idx_author_publication)
+			WHERE ` + predicate + ` LIMIT ?) AS candidate
+		LEFT JOIN social_follows f ON f.user_id = ? AND f.follow_user_id = candidate.user_id`
+	var rows []struct {
+		UserID, PublicationRevision uint64
+		Followed                    bool
+	}
+	args = append(args, inboxChangeLimit+1, viewer)
+	if err := tx.Raw(query, args...).Scan(&rows).Error; err != nil {
+		return nil, false, err
+	}
+	if len(rows) > inboxChangeLimit {
+		return nil, false, nil
+	}
+	var authors []feedChange
+	for _, row := range rows {
+		if row.Followed {
+			if len(authors) == inboxChangedAuthorLimit {
+				return nil, false, nil
+			}
+			authors = append(authors, feedChange{UserID: row.UserID, PublicationRevision: row.PublicationRevision})
+		}
+	}
+	return authors, true, nil
 }
 
 func (clock *inboxClock) changes(tx *gorm.DB, viewer uint64, prev *inboxClock) ([]uint64, bool, error) {

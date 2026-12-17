@@ -78,7 +78,7 @@ func TestFeedRecovery(t *testing.T) {
 	keys := []string{feedWindowKey(viewer), feedPushKey(viewer), feedPullKey(author), notificationKey(viewer)}
 	for id := firstID; id < firstID+total; id++ {
 		key, lease := detailCacheKeys(id)
-		keys = append(keys, key, lease, key+":feed", feedEventKey(id))
+		keys = append(keys, key, lease, feedEventKey(id))
 	}
 	n, err := cache.Exists(ctx, keys...).Result()
 	must(err)

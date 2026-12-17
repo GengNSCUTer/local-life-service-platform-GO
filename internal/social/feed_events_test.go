@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -159,7 +160,7 @@ func TestFeedEventRedis(t *testing.T) {
 	e := feedEvent{513, 7, 90, 61}
 	blog := publishedBlog{BlogID: e.ID, AuthorID: e.Author}
 	viewers := []uint64{8, 9}
-	keys := []string{feedPullKey(7), feedPushKey(8), feedPushKey(9), feedEventKey(513)}
+	keys := []string{feedPullKey(7), feedPushKey(8), feedPushKey(9), feedEventKey(513), feedEventKey(1)}
 	defer cache.Del(ctx, keys...)
 	if err := cache.Del(ctx, keys...).Err(); err != nil {
 		t.Fatal(err)
@@ -183,20 +184,45 @@ func TestFeedEventRedis(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Before the first write, both readers must ignore the legacy tail.
+	chain := s.feedChains(ctx, viewers[0], []feedChange{{UserID: e.Author, PublicationRevision: 512}})[e.Author]
+	if len(chain) != 64 {
+		t.Fatalf("read %d historical revisions, want 64", len(chain))
+	}
+	for rev := uint64(449); rev <= 512; rev++ {
+		if link := chain[rev]; link.event.ID != rev || link.sources != feedFromPush|feedFromPull {
+			t.Fatalf("revision %d missing from push or pull: %+v", rev, link)
+		}
+	}
+
+	assertSets := func(want []redis.Z) {
+		t.Helper()
+		for _, key := range keys[:3] {
+			rows, err := cache.ZRangeWithScores(ctx, key, 0, -1).Result()
+			if err != nil || !slices.Equal(rows, want) {
+				t.Fatalf("%s expected highest 64 IDs, got %d rows, err %v", key, len(rows), err)
+			}
+		}
+	}
 	s.cachePublication(ctx, e, true)
 	s.cachePublication(ctx, e, false)
 	s.pushFeedEvent(ctx, blog, viewers)
+	want := append(slices.Clone(seed[449:]), redis.Z{Member: e.encode()})
+	assertSets(want)
+
+	// Replay both the head and an evicted low ID out of order.
+	s.cachePublication(ctx, e, true)
 	s.pushFeedEvent(ctx, blog, viewers)
-	for i, key := range keys {
-		if ttl, err := cache.TTL(ctx, key).Result(); err != nil || ttl <= feedEventTTL/2 || ttl > feedEventTTL {
+	low := feedEvent{1, e.Author, 1, 0}
+	s.cachePublication(ctx, low, false)
+	for range 2 {
+		s.cachePublication(ctx, low, true)
+		s.pushFeedEvent(ctx, publishedBlog{BlogID: low.ID, AuthorID: low.Author}, viewers)
+		assertSets(want)
+	}
+	for _, key := range keys {
+		if ttl, err := cache.TTL(ctx, key).Result(); err != nil || ttl < feedEventTTL-time.Minute || ttl > feedEventTTL {
 			t.Fatalf("%s ttl %v %v", key, ttl, err)
-		}
-		if i == 3 {
-			continue
-		}
-		rows, err := cache.ZRangeWithScores(ctx, key, 0, -1).Result()
-		if err != nil || len(rows) != 512 || rows[0] != seed[1] || rows[511].Member != e.encode() || rows[511].Score != 0 {
-			t.Fatalf("%s invalid range, length %d, err %v", key, len(rows), err)
 		}
 	}
 }

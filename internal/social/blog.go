@@ -123,7 +123,7 @@ type Blog struct {
 }
 
 type blogView struct {
-	windowRow, missingProfile, fillBody bool
+	windowRow, missingProfile bool
 	Blog
 	Name      string  `json:"name"`
 	Icon      string  `json:"icon"`

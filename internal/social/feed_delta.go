@@ -64,12 +64,12 @@ func (s *Service) feedChains(ctx context.Context, viewer uint64, changes []feedC
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
 	defer cancel()
 	pipe := s.notificationCache.Pipeline()
-	push := pipe.ZRevRange(ctx, feedPushKey(viewer), 0, 63)
+	push := pipe.ZRevRange(ctx, feedPushKey(viewer), 0, feedEventLimit-1)
 	pulls := make(map[uint64]*redis.StringSliceCmd, len(changes))
 	chains := make(map[uint64]feedChain, len(changes))
 	for _, change := range changes {
 		author := change.UserID
-		pulls[author] = pipe.ZRevRange(ctx, feedPullKey(author), 0, 63)
+		pulls[author] = pipe.ZRevRange(ctx, feedPullKey(author), 0, feedEventLimit-1)
 		chains[author] = make(feedChain)
 	}
 	// A failed command need not invalidate complete chains from other keys.
