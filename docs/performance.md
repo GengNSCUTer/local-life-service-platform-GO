@@ -1,6 +1,63 @@
 # 容量与验收记录
 
-最新公开资料混压保持零批量资料 RPC，两轮社交总失败率均超过 0.1% 预算。优先复测通知重建与熔断。失败率以计划操作为分母，计入漏发和已发错误。评论发布后立即删除合计一次操作。各接口 P99 仅统计成功请求，包含调度延迟。
+最新 Feed 混压未通过 `TEST-005`。社交失败率 1.249%，超过 0.1% 预算，发压漏发占失败的 97.8%。已发 Feed 请求全部成功，四档 P99 均高于上轮。失败率以计划操作为分母，计入漏发和已发错误。评论发布后立即删除合计一次操作。各接口 P99 仅统计成功请求，包含调度延迟。
+
+## 2026 年 12 月 17 日 Feed 完整 900 秒混压验收（`9f1f2c0`）
+
+运行副本由 `git archive 9f1f2c0` 导出并应用旧压测补丁 `with-updates.patch`。环境和负载沿用 12 月 10 日持续变更轮。两个 Gateway、两个 Social RPC、两个发压进程各 48 个客户端，共享 Redis 实例，AOF 使用 `appendfsync always`。每秒 360 次社交操作、5 笔秒杀、1 次资料更新。两轮均只为 1,200 名读者预热通知，未预热 Feed。共享主机上每版各跑一次，以下差异无法单独归因于 Feed 改动。
+
+| 900 秒内的操作 | 12 月 10 日持续变更 | 12 月 17 日 |
+| --- | ---: | ---: |
+| 社交成功 / 计划 | 322,686 / 324,000 | 319,953 / 324,000 |
+| 发压漏发 / 已发 HTTP 503 | 447 / 867 | 3,958 / 89 |
+| 社交失败率 | 0.406% | 1.249% |
+| Feed 成功 / 已发 | 88,987 / 88,987 | 88,056 / 88,056 |
+| Feed 漏发 | 120 | 1,051 |
+| 通知重建过载 / 熔断 | 375 / 492 | 89 / 0 |
+| 批量资料 RPC | 0 | 0 |
+
+本轮完整跑完 900 秒，全部 89 次 HTTP 503 来自通知重建过载。最终预算断言因 4,047 次失败而未通过。
+
+| 关注人数 | Feed P99 前 / 后（ms） | 通知 P99 前 / 后（ms） |
+| ---: | ---: | ---: |
+| 10 | 180.000 / 294.248 | 1,273.275 / 974.968 |
+| 100 | 181.058 / 296.651 | 1,347.546 / 1,011.089 |
+| 500 | 179.542 / 296.372 | 1,282.088 / 949.948 |
+| 2,000 | 179.709 / 294.329 | 1,292.294 / 1,013.882 |
+
+**候选与回源。** Social 计数器增量按两个实例分别取 `load-end − before` 后求和。本轮 88,056 次 Feed 中，5,091 次直接命中窗口，49,550 次靠完整事件链补齐候选，合计 54,641 次（62.05%），仍需查询详情和校验关注。70,187 次增量读取中，20,637 次事件链不完整（29.40%），仅回查缺失作者。全量回源从 11,298 次（12.70%）升至 12,778 次（14.51%）。
+
+**资源与对账。** 每轮每 30 秒采样一次，共 30 点。共享 Redis 的内存采样峰值从 8.89 增至 63.07 MiB，包含其他业务。按两个 Social 实例的增量合计，Redis 管线总调用数（`pipeline.ok + pipeline.error`）从 11,542 增至 113,927，其中 `pipeline.error` 从 2,470 增至 15,020。两轮调用量不同，不能仅凭错误次数增加判断 Redis 故障率升高，也不能把管线错误计为业务失败。900 次资料更新全部可见，12,000 份投影、点赞和评论计数均无差异。两个 Gateway 各抽查 8 名读者的 Feed 和通知，均与 MySQL 一致。社交 Outbox、待处理和失败的 Fanout 分片均为 0。秒杀 4,500 笔全部受理并确认，MySQL 和 Redis 剩余库存均为 0。
+
+**复测建议。** 保持 `SOCIAL_INBOX_READS` 和 `SOCIAL_INBOX_CLOCKS` 默认关闭。优先排查新增的事件链读取和正文批量回填。下轮固定负载，按通知是否使用独立 Redis、详情缓存是否开启做四组交叉对照。
+
+本地证据见 `../runtime/feed-upgrade/results/` 下的 `summary.txt`、`comparison.tsv`、`windows.txt`、`final-bench.log` 和 `social-hot.json`。对照数据见 `../runtime/user-profile-upgrade/with-updates/`，补丁位于同级 `fixtures/`。
+
+## 2026 年 12 月 17 日 Feed 查询与并发回归
+
+本地 MySQL 8.0.33、Redis 7.2.11，直接调用 Social 的 `Feed`。两版均启用收件箱、32 分片时钟、自适应读取和本地资料投影，关闭详情缓存。3 名读者关注同一作者，先发 25 篇，再发 1 篇仅投递给读者 1，最后新增 15 篇拉取模式博客。每版串行读 10 页，每页 10 条，全部通过 ID、顺序和游标校验。下表按每次调用中 GORM 记录的顶层 SELECT 计数，排除校验查询。样本只覆盖单作者，不能据此估算线上延迟或吞吐量。
+
+| 场景 | 页数 | `5cc7921` | `e17eaa1` |
+| --- | ---: | ---: | ---: |
+| 首次读取 | 3 | 5 | 4 |
+| 热首页 | 1 | 3 | 2 |
+| 新帖已投递 | 1 | 6 | 3 |
+| 未投递，保留或删除通知 ZSET | 各 1 | 6 | 4 |
+| 窗口内游标 | 1 | 4 | 2 |
+| 新增 15 篇拉取帖 | 1 | 6 | 3 |
+| 关闭收件箱和自适应读取 | 1 | 2 | 2 |
+
+主对照中 `pending` 和 `lost` 都未投递新帖，后者另删了读者 3 的通知键。实际丢推送由 `c177635` 的 `TestFeedRecovery` 验证。投递后删除 `feedPushKey(viewer)`，用 4 次 SELECT 恢复，其中 1 次按作者探查。该轮 24 次读页均通过，覆盖乱序重复、缺失补投、点赞变化、取关再关注、窗口损坏、跨窗口分页、缓存断开及旧写入方留下的缺口。
+
+另在 `e17eaa1` 开启 `ConfigureCapacity(false,true,false,0,1)` 补验 MGET 和 CASE。10 页的 SELECT 数与同版主对照一致，7 页各执行含 3 个 CASE 表达式的详情查询，100 条 ID、昵称、标题和正文全部匹配。
+
+**首次发帖并发。** 在 MySQL `REPEATABLE READ` 下，每批 24 个并发事务调用 `advancePublication`，作者 ID 连续且从未发帖，批内分片互异。每版各跑 40 批，不重试。`e17eaa1` 提交 43/960，另 917 次报死锁 1213，40 批均发生。InnoDB 记录显示作者表主键上的插入意向锁等待。`9f1f2c0` 持分片锁后先写作者行，再用 `FOR UPDATE` 当前读，避免先锁空隙。复跑提交 960/960，死锁为 0，作者数与时钟增量均为 960。两轮均无锁等待超时或其他错误。这里只测版本推进事务，未覆盖完整发布链路。
+
+**复跑。** 本地证据目录为 `E=../runtime/feed-upgrade/query-evidence`。从对应版本仓库根目录执行，每轮使用全新隔离库和空 Redis DB，DSN 启用 `parseTime=true`。遇到跳过、报错或计数偏差，保留输出并先核对版本、迁移和初始数据。
+
+- 查询对照用 `fixture` 库，按序应用 `migrations/social/*.sql`，设置 `HMDP_FEED_TEST_DSN`、`HMDP_SOCIAL_TEST_REDIS_ADDR`、`HMDP_SOCIAL_TEST_REDIS_DB` 和所需的 `HMDP_SOCIAL_TEST_REDIS_PASSWORD`。在 `5cc7921` 设 `casefile=overlay`，在 `e17eaa1` 分轮设为 `current`、`stage4case`，执行 `go test -overlay="$E/$casefile.json" -count=1 -v -run '^TestFeedReview$' ./internal/social`，核对同名日志。
+- 并发对照用 `feed_race_check` 前缀的新库，仅应用根迁移 022、023。设置 `FEED_RACE_DSN`，执行 `go test -overlay="$E/feed_race_check.json" -count=1 -v -run '^TestPublicationRaceCheck$' ./internal/social`。对照 `feed_race_check.log` 和 `feed_race_check_fixed.log`，旧版死锁数随调度变化，修复版应全部提交。
+- 恢复测试按 `scripts/social-hot.sh` 准备专库 `hmdp_stage7_feed_tests`，应用根目录 `migrations/*.sql`，更新上述 Feed DSN 和 Redis 配置，执行 `go test -race -count=1 -v -run '^TestFeedRecovery$' ./internal/social`，核对 `feed-recovery-extra.log`。
 
 ## 2026 年 12 月 10 日公开资料混压
 
