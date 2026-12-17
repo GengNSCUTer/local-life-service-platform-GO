@@ -39,12 +39,13 @@ run_social_hot() {
     if [[ ${SOCIAL_HOT_INTEGRATION:-0} == 1 ]]; then
         # The recovery suite writes its own fixtures and must use a separate database.
         local test_db migration
-        for test_db in hmdp_stage7_social_tests hmdp_stage7_outbox_tests; do
+        for test_db in hmdp_stage7_social_tests hmdp_stage7_outbox_tests hmdp_stage7_feed_tests; do
             "${mysql[@]}" -e "CREATE DATABASE $test_db; GRANT ALL ON $test_db.* TO '$MYSQL_USER'@'127.0.0.1';"
             for migration in migrations/*.sql; do "${mysql[@]}" "$test_db" < "$migration"; done
         done
         HMDP_SOCIAL_TEST_DSN="$MYSQL_USER:$MYSQL_PASSWORD@tcp($MYSQL_ADDR)/hmdp_stage7_social_tests?parseTime=true" \
             HMDP_SOCIAL_OUTBOX_TEST_DSN="$MYSQL_USER:$MYSQL_PASSWORD@tcp($MYSQL_ADDR)/hmdp_stage7_outbox_tests?parseTime=true" \
+            HMDP_FEED_TEST_DSN="$MYSQL_USER:$MYSQL_PASSWORD@tcp($MYSQL_ADDR)/hmdp_stage7_feed_tests?parseTime=true" \
             HMDP_SOCIAL_TEST_REDIS_ADDR="$REDIS_ADDR" HMDP_SOCIAL_TEST_REDIS_PASSWORD="$REDIS_PASSWORD" \
             HMDP_SOCIAL_TEST_REDIS_DB=1 go test -race -count=1 -v ./internal/social > "$work/social-integration.log"
     fi

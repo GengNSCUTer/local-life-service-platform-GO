@@ -2,17 +2,68 @@
 
 [Gateway](../app/gateway/api/gateway.api) 接收博客、关注、评论和图片上传。上传由 Gateway 处理，本地开发使用本地存储，集群使用对象存储。业务调用见 [Social RPC](../app/social/rpc/social.proto)。
 
-## 发布与读取
+## 启用与回退
 
-1. Social 在 MySQL 事务内保存帖子和 Outbox，按粉丝数确定投递方式。`SOCIAL_PULL_MIN_FOLLOWERS` 默认 10,000。发布事件进入 Kafka，Worker 通过 Fanout 分片为推送作者更新收件箱，读取时合并拉取作者的帖子。
-2. 开启 `SOCIAL_INBOX_READS` 后，Feed 和通知首页通过 Redis 收件箱加速。使用 `SOCIAL_INBOX_CLOCKS` 校验发布版本。旧页或失效的缓存需要用 MySQL 核实。
+`SOCIAL_INBOX_READS` 和 `SOCIAL_INBOX_CLOCKS` 默认均为 `false`。先完成迁移 023、024，确认所有发帖进程都会在事务内推进发布版本，再在 Social RPC（单体部署为 API）和 Social Worker 同时将两个开关设为 `true`。Helm 在 [values](../deploy/helm/hmdp/values.yaml) 的 `components.social-rpc.env` 和 `components.social-worker.env` 中分别追加这两项，值用字符串 `"true"`，保留原有配置和 Chart 默认值。
 
-   - 无关发帖验证通过后，以 Redis 原始证明为比较条件，推进当前页面的分片版本。条件更新挡住同时完成的旧读取。发帖和关注关系变更仍由 MySQL 事务验证。
-   - 通知完整回源在 MySQL 事务外等待。每个 Social 实例最多同时做 8 个完整回源，最多排队 32 个用户，等待上限 1.2 秒。同一用户在一个 Social 实例内只做一次完整回源，后续请求用自己的 MySQL 快照核对结果。队列满或超时仍返回 `503` 及 `Retry-After: 1`。
-   - 最近帖子索引先返回 1,024 个候选，命中 32–99 条时将窗口扩大到 4,096。窗口仍不足时，每个关注作者先取四条。只有第四条进入首次合并出的前 100 名时才需要继续查该作者，最后一次性加载帖子详情。稀疏时间线和热门作者混合时也按发布时间、帖子 ID 排序。
+滚动升级时，只要所有写端持续推进分片发布版本和作者版本，旧实例漏写的 Feed 事件就能从 MySQL 补齐。回退时先调整 Social RPC 或 API 和 Worker 的开关，再降级写端，并留意 MySQL 负载。
 
-3. [资料投影](data.md) 按作者 ID 批量填充昵称和头像。投影缺失时批量回源。已删除资料显示“已删除用户”，保留帖子和评论。
-4. 点赞与评论写入使用分桶计数，Worker 汇总计数。热点详情可打开 `SOCIAL_DETAIL_L1`。压测后分别核对评论数、点赞数、Feed 和通知页，避免把计数投影延迟误判为数据丢失。
+- 若旧写端不再推进分片发布版本，但仍更新作者版本 `social_author_revisions.revision`，关闭 `SOCIAL_INBOX_CLOCKS` 即可。保留 `SOCIAL_INBOX_READS` 时，Feed 首页使用旧版缓存，游标页走 MySQL。
+- 若任一写端不再推进作者版本，**必须在降级前关闭两个开关**。旧版首页缓存也依赖作者版本，否则读端可能漏掉新帖。
+
+恢复 MySQL 备份或重用 ID 时，先暂停相关读写和投递，清理受影响的 Feed 窗口、事件、收件箱证明、通知和详情缓存（含 `:feed` 副本），重启相关实例清空本地 L1，再恢复流量。旧版本号和 ID 可能再次匹配，单靠版本校验无法识别旧数据。
+
+## 发布与 Redis 键
+
+发布时按粉丝数决定每篇帖子的投递方式。`SOCIAL_PULL_MIN_FOLLOWERS` 默认 10,000，达到阈值走拉取，设为 0 则全部推送。**只有推送（push）在保存帖子的同一 MySQL 事务内写入 Outbox。拉取（pull）不创建 Outbox 记录。**
+
+两种方式都在发帖事务内按作者 ID 对 32 取模，锁定并递增对应分片的发布版本。双开关开启时，写端先为新作者插入版本记录，已有记录则递增 `revision`，避免多个新作者并发首发时锁住同一索引间隙。随后用 `SELECT ... FOR UPDATE` 当前读取得分片新版本和作者上次发布的版本，最后更新 `publication_revision`。即使事务先前读过旧快照，也能接上前一篇帖子。
+
+双开关开启后，发布端在事务提交后写入推送事件暂存键或作者拉取集合。Feed 事件和窗口使用通知 Redis，未单独配置时共用主 Redis。
+
+| 键 | 用途 | 有效期 |
+| --- | --- | --- |
+| `social:feed:event:<帖子ID>` | 暂存推送事件，Worker 消费 Kafka 消息后在 Fanout 时读取 | 24 小时 |
+| `social:feed:push:<读者ID>` | Worker 写入粉丝的推送事件集合 | 24 小时 |
+| `social:feed:pull:<作者ID>` | 发布端直接写入作者的拉取事件集合 | 24 小时 |
+| `social:feed:window:v1:<读者ID>` | 完整的头部 ID 列表、关注版本、分片版本及校验和 | 180 至 209 秒 |
+
+推送和拉取集合均为有序集合，按定宽帖子 ID 排序，各保留最新 512 条，增量读取每个键的前 64 条。事件含帖子 ID、作者 ID、本次版本、同一作者的上次版本和校验和。
+
+## Feed 如何处理乱序和漏投
+
+每次读取都在同一个 MySQL 可重复读快照中核对关注版本、分片版本和页面数据。
+
+1. 窗口缺失或损坏、关注版本变化、分片版本倒退、各分片累计推进超过 512 次，或变更的关注作者超过 16 人时，首页从 MySQL 重建。只有无关作者发帖时，沿用原列表并推进窗口版本。事务结束后仅当 Redis 原值未变才写回，防止并发旧读覆盖新窗口。
+2. 对变更的关注作者，同时查读者推送集合和作者拉取集合。以 MySQL 快照中的作者最新版本为起点，沿上次版本回溯，直到不高于旧窗口对应的分片版本。同一分片有多个作者，版本跳号正常。按链回溯可忽略到达顺序和快照之后的事件，也能跨越投递方式切换。
+3. 若链中缺项、版本冲突或帖子 ID 重复，只从 MySQL 补查这些作者。将补查结果、完整链和旧窗口按帖子 ID 降序去重，保留最新 51 条。
+
+**窗口最多覆盖连续 5 页。** 每页返回 10 条，多读 1 条判断是否还有下一页。51 条包含第 5 页所需的第 51 条。满窗口中小于游标的 ID 不足 11 条时，直接从 MySQL 查该页。翻页期间有新帖挤出旧帖，可能提前回源。窗口不足 51 条表示已覆盖全部结果。冷游标只查当前页，不用该页填充头部窗口。
+
+### 正文和动态字段
+
+开启 `SOCIAL_DETAIL_CACHE` 后，窗口读取优先复用可选的本地 L1 和主 Redis 公共详情 `social:blog:{帖子ID}:detail`。仅当公共键缺失时才尝试同键加 `:feed` 的 10 秒副本。公共键为负缓存或内容无效时直接查库。副本只保存帖子 ID、作者 ID、标题、图片和正文，不回写公共详情。
+
+MySQL 仍核对帖子是否存在、作者和关注关系，读取店铺、发布时间、投递方式、点赞数、评论数和当前用户点赞状态。作者不匹配时用库中正文，行数不符时整页重查。[资料投影](data.md) 缺失时批量回源，已删除资料显示“已删除用户”。点赞和评论由 Worker 汇总分桶计数，排障时注意投影延迟。
+
+## 观察指标
+
+按实例和开关配置分组，查看 `hmdp_social_notification_cache_total` 的 `outcome` 在同一时段的增量。双开关开启时分开统计以下两组。
+
+- 页面结果为 `feed_hit`（沿用窗口）、`feed_delta`（增量合并）、`feed_authority`（重建或整页重查）、`feed_cursor_fallback`（游标回源）。计算窗口直接命中率时，用 `feed_hit` 除以这四项之和。命中仍会查 MySQL。
+- 仅在尝试增量合并时记录 `feed_events_complete` 或 `feed_events_fallback`。事件链完整率为前者除以两者之和。补查部分作者后仍可能记为 `feed_delta`，也可能继续走游标回源或整页重查。事件结果不能再加到页面总数。`feed_events_push` 和 `feed_events_pull` 标记用到的来源，同一次读取可同时计入两项。
+
+结合 `hmdp_social_inbox_sql_seconds` 的 `phase` 查看版本校验（`version`）、增量补查（`merge`）、页面重建（`rebuild`）和详情读取（`details`）。事件补查增多时，检查 Redis 超时、键过期、Outbox 积压和 Fanout 延迟。切换开关时同时观察 MySQL 连接等待和接口延迟。
+
+## 通知与 Feed 独立
+
+通知保留最近 30 天的记录，最多 100 条。Feed 没有 30 天限制，超过缓存窗口仍可通过游标查询更早的帖子。
+
+通知沿用 `social:notifications:<读者ID>` 和 `social:inbox-proof:notifications:<读者ID>`，开启版本校验后证明键追加 `:clock`。旧版 Feed 首页使用 `social:inbox-proof:feed:<读者ID>`。Feed 事件写入失败不会触发通知重试，通知排障单独看 `notifications_*`。
+
+启用双开关后，通知完整回源在 MySQL 事务外排队。每个 Social 实例最多同时做 8 个完整回源，最多排队 32 个用户，等待上限 1.2 秒。同一用户在一个实例内只做一次完整回源，后续请求用自己的 MySQL 快照核对结果。队列满或超时返回 `503` 及 `Retry-After: 1`。
+
+最近帖子索引先返回 1,024 个候选，命中 32–99 条时扩大到 4,096。窗口仍不足时，每个关注作者先取四条。只有第四条进入首次合并的前 100 名时才继续查该作者，最后一次性加载详情，按发布时间和帖子 ID 排序。
 
 ## 通知返回 503 时
 
@@ -23,3 +74,25 @@
 ## 后续验证
 
 优先在独占环境重复冷启动与预热混压，分别记录漏发、重建过载和熔断。再按关注规模检查稀疏时间线查询、深层评论分页和热点计数锁等待。异步点赞、增量热榜和共同关注缓存保留为候选方案，先验证重复请求、乱序及缓存重建的正确性。见 [混压记录](performance.md)。
+
+## Feed 回归
+
+先将 `MYSQL_BIN_DIR`、`REDIS_BIN_DIR`、`KAFKA_BIN_DIR` 和 `ETCD_BIN_DIR` 分别导出为各组件的可执行文件目录。确保 `PATH` 中有 Go、C 编译器、Java 和 Python 3，然后在项目根目录用 Bash 运行。
+
+```bash
+export GOMAXPROCS=8 MYSQL_MAX_OPEN_CONNS=32 SOCIAL_WRITE_CONCURRENCY=48
+export SOCIAL_HOT_INTEGRATION=1 SOCIAL_HOT_RPC=1 SOCIAL_HOT_WORKLOAD=smoke
+export SOCIAL_HOT_BLOGS=5000 SOCIAL_HOT_COMMENTS=10000
+export SOCIAL_INBOX_READS=true SOCIAL_INBOX_CLOCKS=true
+export SOCIAL_ADAPTIVE_FEED=true SOCIAL_DETAIL_L1=true
+export SOCIAL_COUNTER_BUCKET_COUNT=64 SOCIAL_FANOUT_WORKERS=4 SOCIAL_BALANCED_FANOUT=true
+
+bash scripts/stage7-local.sh social-hot
+```
+
+**通过条件**为脚本退出码 0，且终端输出中 `Local validation artifacts` 指向的本次目录满足以下检查。
+
+- `social-integration.log` 中 `TestFeedRecovery`、`TestFeedEventCurrentRead`、`TestFeedEventConcurrentFirstPublication`、`TestFeedEventRedis` 和 `TestNotificationRecovery` 均有 `PASS`，没有跳过，包级结果为 `ok`。
+- `social-smoke.log` 出现 `feed cursors and rank snapshots passed`，终端输出中详情 L1 和 Social RPC 契约检查均显示 `PASS`。
+
+失败时先查终端输出的首个错误。端口占用时换一段空闲的 `STAGE7_BASE_PORT` 后重跑。启动失败时检查组件目录及对应的 `mysql.log`、`redis.log`、`kafka.log` 或 `etcd.log`。集成测试失败时查 `social-integration.log` 的 `FAIL` 和 `DATA RACE`，若出现 `SKIP`，核对脚本创建的测试库、迁移和 Redis DB 1。接口断言失败时结合终端输出中的报错，按请求 ID 对照 `api*.log` 和 `social-rpc*.log`，投递异常再查 `worker.log`。
