@@ -83,11 +83,7 @@ func (s *Service) RepairCompensation(ctx context.Context, id string, apply bool)
 		result.Status, result.Reason = "manual_review", "order_not_cancelled"
 		return result, nil
 	}
-	var resolution struct {
-		Reason      string
-		RedisSynced bool
-	}
-	err = s.db.WithContext(ctx).Table("seckill_order_resolutions").Take(&resolution, "order_id = ?", id).Error
+	resolution, err := s.loadResolution(ctx, id, apply)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		result.Status, result.Reason = "manual_review", "resolution_missing"
 		return result, nil
@@ -100,7 +96,7 @@ func (s *Service) RepairCompensation(ctx context.Context, id string, apply bool)
 		return result, nil
 	}
 	switch resolution.Reason {
-	case reasonUserCancelled, reasonPendingTimeout, reasonPaymentTimeout, reasonOrderConflict:
+	case reasonUserCancelled, reasonPendingTimeout, reasonPaymentTimeout, reasonRedemptionExpired, reasonOrderConflict:
 	default:
 		result.Status, result.Reason = "manual_review", "ambiguous_resolution"
 		return result, nil

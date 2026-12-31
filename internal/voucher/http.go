@@ -26,16 +26,17 @@ func ValidRequest(request WriteRequest) bool {
 }
 
 type WriteRequest struct {
-	ShopID         uint64    `json:"shopId" binding:"required"`
-	Title          string    `json:"title" binding:"required,max=255"`
-	SubTitle       *string   `json:"subTitle" binding:"omitempty,max=255"`
-	Rules          *string   `json:"rules" binding:"omitempty,max=1024"`
-	PayValue       uint64    `json:"payValue"`
-	ActualValue    int64     `json:"actualValue" binding:"gte=0"`
-	Stock          uint32    `json:"stock"`
-	RedisSubShards uint8     `json:"redisSubShards"`
-	BeginTime      time.Time `json:"beginTime"`
-	EndTime        time.Time `json:"endTime"`
+	ShopID         uint64            `json:"shopId" binding:"required"`
+	Title          string            `json:"title" binding:"required,max=255"`
+	SubTitle       *string           `json:"subTitle" binding:"omitempty,max=255"`
+	Rules          *string           `json:"rules" binding:"omitempty,max=1024"`
+	PayValue       uint64            `json:"payValue"`
+	ActualValue    int64             `json:"actualValue" binding:"gte=0"`
+	Stock          uint32            `json:"stock"`
+	RedisSubShards uint8             `json:"redisSubShards"`
+	BeginTime      time.Time         `json:"beginTime"`
+	EndTime        time.Time         `json:"endTime"`
+	Redemption     *RedemptionWindow `json:"redemption,omitempty"`
 }
 
 func (s *Service) Register(router *gin.Engine, requireLogin gin.HandlerFunc) {
@@ -118,7 +119,7 @@ func (s *Service) listByShop(c *gin.Context) {
 
 func (s *Service) respond(c *gin.Context, operation string, err error, data any) {
 	switch {
-	case errors.Is(err, ErrInvalidWindow), errors.Is(err, ErrInvalidActivity), errors.Is(err, seckill.ErrRedisSubShards):
+	case errors.Is(err, ErrInvalidWindow), errors.Is(err, ErrInvalidActivity), errors.Is(err, ErrInvalidRedemption), errors.Is(err, seckill.ErrRedisSubShards):
 		httpx.Respond(c, http.StatusBadRequest, err.Error(), data)
 	case errors.Is(err, ErrUnknownShop), errors.Is(err, gorm.ErrRecordNotFound):
 		httpx.Respond(c, http.StatusNotFound, "shop or voucher activity not found", nil)

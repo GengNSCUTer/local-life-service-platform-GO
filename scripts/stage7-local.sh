@@ -1,13 +1,69 @@
 #!/usr/bin/env bash
 # Run against disposable, loopback-only middleware using installed binaries.
 set -euo pipefail
+unset TRADE_EXPERIMENT_ENABLED HMDP_EXPERIMENT_TEST_DSN
+unset TRADE_CAMPAIGN_ENABLED TRADE_ASSISTANT_ENABLED HMDP_CAMPAIGN_TEST_DSN
+if [[ ${1:-} == payment ]]; then
+    # The fixture creates a private caller token. Keep inherited credentials
+    # and shell tracing out of setup commands and unrelated child processes.
+    set +x +a
+    unset HMDP_PAYMENT_RPC_CALLER_TOKEN simulation_token TRADE_RESTOCK_ENABLED TRADE_GROWTH_ENABLED HMDP_GROWTH_TEST_DSN
+fi
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+if [[ ${1:-} == nearby ]]; then
+    shift
+    exec bash scripts/nearby-local.sh "$@"
+fi
 : "${MYSQL_BIN_DIR:?set MYSQL_BIN_DIR to the MySQL bin directory}"
 : "${KAFKA_BIN_DIR:?set KAFKA_BIN_DIR to the Kafka bin directory}"
 redis_bin=${REDIS_BIN_DIR:-/usr/bin}
 mode=${1:-restore}
-case "$mode" in restore|soak|capacity|catalog|social|social-hot|orders|worker-scale|trade|microservices-db|payment) ;; *) echo 'usage: scripts/stage7-local.sh [restore|soak|capacity|catalog|social|social-hot|orders|worker-scale|trade|microservices-db|payment]' >&2; exit 2 ;; esac
+case "$mode" in restore|soak|capacity|catalog|social|social-hot|orders|worker-scale|trade|microservices-db|payment) ;; *) echo 'usage: scripts/stage7-local.sh [restore|soak|capacity|catalog|nearby|social|social-hot|orders|worker-scale|trade|microservices-db|payment]' >&2; exit 2 ;; esac
 port=${STAGE7_BASE_PORT:-29840}
+redemption_test=${HMDP_REDEMPTION_TEST:-0}
+[[ "$redemption_test" =~ ^[01]$ ]] || exit 2
+daily_demo=${HMDP_DAILY_DEMO:-0}
+[[ "$daily_demo" =~ ^[01]$ && ( "$daily_demo" == 0 || "$redemption_test" == 1 ) ]] || exit 2
+growth_test=${HMDP_GROWTH_TEST:-0}
+[[ "$growth_test" =~ ^[01]$ && ( "$growth_test" == 0 || "$daily_demo" == 1 ) ]] || {
+    echo 'Use HMDP_GROWTH_TEST=1 bash scripts/redemption-smoke.sh for TEST-008' >&2
+    exit 2
+}
+experiment_test=${HMDP_EXPERIMENT_TEST:-0}
+[[ "$experiment_test" =~ ^[01]$ && ( "$experiment_test" == 0 || "$growth_test" == 1 ) ]] || {
+    echo 'Use HMDP_GROWTH_TEST=1 HMDP_EXPERIMENT_TEST=1 bash scripts/redemption-smoke.sh for TEST-009' >&2
+    exit 2
+}
+experiment_ready=0
+campaign_test=${HMDP_CAMPAIGN_TEST:-0}
+[[ "$campaign_test" =~ ^[01]$ && ( "$campaign_test" == 0 || "$experiment_test" == 1 ) ]] || {
+    echo 'Use HMDP_GROWTH_TEST=1 HMDP_EXPERIMENT_TEST=1 HMDP_CAMPAIGN_TEST=1 bash scripts/redemption-smoke.sh for TEST-010' >&2
+    exit 2
+}
+campaign_ready=0 assistant_enabled=false campaign_pid=
+restock_test=${HMDP_RESTOCK_TEST:-0}
+[[ "$restock_test" =~ ^[01]$ ]] || exit 2
+if [[ "$restock_test" == 1 ]]; then
+    [[ "$daily_demo" == 0 ]] || { echo 'Run TEST-005 separately from the Trade 032 daily demo' >&2; exit 2; }
+    for flag in HMDP_REDEMPTION_TEST HMDP_PAYMENT_EXPIRY_TEST HMDP_PAYMENT_ATTEMPTS_TEST \
+        HMDP_PAYMENT_ACCOUNTING_TEST HMDP_PAYMENT_DELIVERY_TEST HMDP_PAYMENT_PROVIDER_TEST; do
+        [[ ${!flag:-} == 1 ]] || { echo "TEST-005 requires $flag=1" >&2; exit 2; }
+    done
+    STAGE7_RUNTIME_DIR=$(realpath -m -- "${STAGE7_RUNTIME_DIR:-$PWD/runtime}")
+fi
+if [[ "$redemption_test" == 1 ]]; then
+    [[ "$mode" == payment ]] || { echo 'HMDP_REDEMPTION_TEST requires payment' >&2; exit 2; }
+    source scripts/redemption-integration.sh
+    redemption_goflags=
+    if [[ "$restock_test" == 1 ]]; then redemption_goflags=-buildvcs=false; fi
+    check_redemption_fixture
+    if [[ "$daily_demo" == 1 ]]; then
+        source scripts/redemption-smoke.sh
+        check_daily_fixture
+        if [[ "$experiment_test" == 1 ]]; then source scripts/experiment-smoke.sh; fi
+        if [[ "$campaign_test" == 1 ]]; then source scripts/campaign-smoke.sh; fi
+    fi
+fi
 notification_mode=${SOCIAL_HOT_NOTIFICATION_REDIS-shared}
 case "$notification_mode" in
     shared) ;;
@@ -16,13 +72,43 @@ case "$notification_mode" in
         ;;
     *) echo 'SOCIAL_HOT_NOTIFICATION_REDIS must be shared, always or cache' >&2; exit 2 ;;
 esac
+message_probe=${SOCIAL_HOT_MESSAGE_PROBE:-off}
+message_fanout=${SOCIAL_HOT_MESSAGE_FANOUT:-off}
+fanout_restart=${HMDP_MESSAGE_FANOUT_RESTART_TEST:-0}
+fanout_enabled=false
+if [[ "$message_fanout" != off ]]; then
+    source scripts/social-message-split.sh
+    configure_message_split
+elif [[ "$fanout_restart" != 0 ]]; then
+    echo 'HMDP_MESSAGE_FANOUT_RESTART_TEST requires split smoke' >&2
+    exit 2
+fi
+# Scope the production switch to the Social workers of this run only.
+unset SOCIAL_MESSAGE_FANOUT_ENABLED HMDP_MESSAGE_FANOUT_TEST_DSN
+probe_workers=1
+if [[ "$message_probe" != off ]]; then
+    set +x
+    source scripts/social-message-probe.sh
+    message_probe_configure
+fi
 social_rpc=${SOCIAL_HOT_RPC:-0}
 [[ "$social_rpc" =~ ^[01]$ ]]
 if [[ "$social_rpc" == 1 && "$mode" != social-hot && "$mode" != social ]]; then exit 2; fi
+unset HMDP_BENCH_CONFIRM_DIR
 trade_rpc=${ORDER_TEST_TRADE_RPC:-0}
 if [[ "$mode" == trade || "$mode" == payment ]]; then trade_rpc=1; fi
 [[ "$trade_rpc" =~ ^[01]$ ]]
 if [[ "$trade_rpc" == 1 && "$mode" != trade && "$mode" != orders && "$mode" != payment ]]; then exit 2; fi
+bench_worker=
+if [[ ${ORDER_TEST_CONFIRMATIONS:-0} == 1 ]]; then
+    [[ "$mode" == orders && -n ${ORDER_TEST_SCHEDULE:-} && ${ORDER_TEST_BACKPRESSURE:-0} == 0 &&
+        ${ORDER_TEST_SUBSHARD_SCENARIO:-0} == 0 ]] || {
+        echo 'ORDER_TEST_CONFIRMATIONS requires a scheduled orders run' >&2
+        exit 2
+    }
+    bench_worker=worker
+    if [[ "$trade_rpc" == 1 ]]; then bench_worker=trade-worker; fi
+fi
 export SECKILL_REDIS_SHARDED=false SECKILL_REDIS_CLUSTER_ADDRS= SECKILL_STOCK_BUCKETS=1
 test_cluster=0
 if [[ "$mode" == orders ]]; then
@@ -33,7 +119,8 @@ if [[ "$mode" == orders ]]; then
 fi
 cluster_replicas=${ORDER_TEST_CLUSTER_REPLICAS:-0}
 [[ "$cluster_replicas" =~ ^[01]$ ]]
-python3 - "$port" "$test_cluster" "$cluster_replicas" "$trade_rpc" "$social_rpc" "$notification_mode" <<'PY'
+python3 - "$port" "$test_cluster" "$cluster_replicas" "$trade_rpc" "$social_rpc" "$notification_mode" "$redemption_test" "$probe_workers" <<'PY'
+import os
 import socket
 import sys
 
@@ -41,6 +128,12 @@ port = int(sys.argv[1])
 if not 1024 <= port <= 65525:
     sys.exit('Choose STAGE7_BASE_PORT between 1024 and 65525')
 ports = list(range(port, port + 11))
+if sys.argv[7] == '1':
+    if str(port) != sys.argv[1] or port + 10010 > 65535:
+        sys.exit('Choose a decimal STAGE7_BASE_PORT between 1024 and 55525 for redemption')
+    ports.extend([port + 11, port + 12, *range(port + 10008, port + 10011)])
+    if os.getenv("HMDP_DAILY_DEMO") == "1":
+        ports.append(port + 25)
 if sys.argv[2] == '1':
     nodes = 3 + 3 * int(sys.argv[3])
     if port + 10007 + nodes > 65535:
@@ -60,6 +153,10 @@ if sys.argv[6] != 'shared':
     if str(port) != sys.argv[1] or port + 31 > 65535:
         sys.exit('Choose a decimal STAGE7_BASE_PORT between 1024 and 65504 for notification Redis')
     ports.append(port + 31)
+if sys.argv[8] == '3':
+    if port + 35 > 65535:
+        sys.exit('Choose a lower STAGE7_BASE_PORT for additional Social workers')
+    ports.extend(range(port + 32, port + 36))
 for number in ports:
     with socket.socket() as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -76,19 +173,33 @@ mysql_logs=
 kafka_path="$work/source/kafka"
 external_dirs=()
 export TMPDIR="$work" GOTMPDIR="$work"
+if [[ "$daily_demo" == 1 ]]; then export CURL_HOME="$work"; fi
 export LOG_DIR="$work/kafka-logs"
 export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-} -XX:ActiveProcessorCount=4 -XX:-UsePerfData -Djava.io.tmpdir=$work"
 export KAFKA_HEAP_OPTS=${KAFKA_HEAP_OPTS:-'-Xms128m -Xmx384m'}
 export HTTP_ADDR="127.0.0.1:$port" MYSQL_ADDR="127.0.0.1:$((port+1))" REDIS_ADDR="127.0.0.1:$((port+2))"
 export KAFKA_BROKERS="127.0.0.1:$((port+3))" WORKER_HEALTH_ADDR="127.0.0.1:$((port+5))"
 export MYSQL_DATABASE=hmdp_stage7 MYSQL_USER=hmdp_stage7 MYSQL_PASSWORD=stage7_local_mysql
+social_db=$MYSQL_DATABASE
+social_password=$MYSQL_PASSWORD
+if [[ "$message_fanout" != off ]]; then
+    social_db=hmdp_stage7_social
+    social_password=$(openssl rand -hex 20)
+fi
 export REDIS_PASSWORD=stage7_local_redis REDISCLI_AUTH=stage7_local_redis REDIS_SENTINEL_ADDRS= GIN_MODE=release
 export SOCIAL_NOTIFICATION_REDIS_ADDR= SOCIAL_NOTIFICATION_REDIS_PASSWORD=
 export SECKILL_USER_LIMIT=0 SECKILL_OUTBOX_LIMIT=0 SECKILL_PENDING_LIMIT=0 SECKILL_PENDING_TIMEOUT=15m KAFKA_CONSUMER_WORKERS=${KAFKA_CONSUMER_WORKERS:-3}
+if [[ "$mode" == orders ]]; then
+    export SECKILL_PENDING_LIMIT=${ORDER_TEST_PENDING_LIMIT:-0} SECKILL_OUTBOX_LIMIT=${ORDER_TEST_OUTBOX_LIMIT:-0}
+    export SECKILL_MAX_PENDING_AGE=${ORDER_TEST_MAX_PENDING_AGE:-0s}
+    [[ "$SECKILL_PENDING_LIMIT" =~ ^(0|[1-9][0-9]{0,17})$ && "$SECKILL_OUTBOX_LIMIT" =~ ^(0|[1-9][0-9]{0,17})$ ]]
+    # durationEnv silently disables values below one second or outside Go's duration range.
+    [[ "$SECKILL_MAX_PENDING_AGE" =~ ^(0s?|[1-9][0-9]{0,8}([.][0-9]{1,9})?s|[1-9][0-9]{0,7}m|[1-9][0-9]{0,5}h|[1-9][0-9]{3,11}ms)$ ]]
+fi
 mysql=("$MYSQL_BIN_DIR/mysql" --no-defaults -u root --socket="$work/mysql.sock")
 redis=("$redis_bin/redis-cli" --raw -p "$((port+2))")
 notification_redis=("${redis[@]}")
-notification_redis_pid=
+notification_redis_pid= seckill_redis_pid= voucher_redis_pid=
 benchmark_pid= mysql_pid= redis_pid= kafka_pid= api_pid= worker_pid= second_pid= second_worker_pid=
 social_sampler_pid= trade_pid= shop_pid= etcd_pid= social_pid= second_social_pid= user_rpc_pid= dedicated_trade_worker_pid=
 scale_worker_pids=()
@@ -111,6 +222,22 @@ stop() {
 }
 cleanup() {
     trap '' INT TERM
+    if [[ "$redemption_test" == 1 ]]; then
+        trap '' HUP
+        # These files exist only inside this run's private mktemp directory.
+        if [[ "$daily_demo" == 1 ]]; then
+            if [[ -n $campaign_pid ]]; then
+                touch "$work/daily-backup/campaign-abort"
+                wait "$campaign_pid" || true
+            fi
+            rm -rf -- "$work"/{daily-backup,daily-tls,daily-state.json}
+        fi
+        rm -f -- "$work"/{trade,gateway,payment,shop}.yaml
+    fi
+    if [[ "$message_probe" != off ]]; then message_probe_cleanup || true; fi
+    if [[ "$message_fanout" != off && "$message_probe" == off ]]; then
+        rm -f -- "$work"/{gateway,gateway-second,user,social,social-second,trade,shop}.yaml
+    fi
     stop "$benchmark_pid" || true
     stop "$social_sampler_pid" || true
     stop "$trade_pid" || true
@@ -127,12 +254,18 @@ cleanup() {
     stop "$worker_pid" || true
     stop "$kafka_pid" || true
     for pid in "${cluster_pids[@]}"; do stop "$pid" || true; done
+    stop "$seckill_redis_pid" || true
+    stop "$voucher_redis_pid" || true
     stop "$notification_redis_pid" || true
     stop "$redis_pid" || true
     if [[ "$mode" == orders || "$mode" == worker-scale ]]; then
         stop "$mysql_pid" 120 || true
     else
         stop "$mysql_pid" || true
+    fi
+    if [[ "$redemption_test" == 1 ]]; then
+        # RPC logs may include request bodies. Keep filtered test reports and audits.
+        rm -f -- "$work"/{trade,api,shop,payment-rpc,worker,sessions}.log "$work"/{trade,payment}-worker-*.log
     fi
     if [[ "$mode" == orders && ( -n ${ORDER_TEST_SCHEDULE:-} || ${ORDER_TEST_BACKPRESSURE:-0} != 0 ) ]]; then
         local log
@@ -151,8 +284,11 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+if [[ "$redemption_test" == 1 ]]; then trap 'exit 129' HUP; fi
 printf 'Local validation artifacts: %s\n' "$work"
 if [[ "$mode" == orders ]]; then
+    source scripts/million-orders.sh
+    order_test_plan
     for location in ORDER_TEST_MYSQL_DATA_ROOT ORDER_TEST_MYSQL_LOG_ROOT ORDER_TEST_KAFKA_DATA_ROOT; do
         [[ -n ${!location:-} ]] || continue
         dir=$(mktemp -d "${!location}/hmdp-order-test.XXXXXX")
@@ -167,9 +303,15 @@ if [[ "$mode" == orders ]]; then
     for dir in "${external_dirs[@]}"; do findmnt -T "$dir" -no SOURCE,FSTYPE; done >> "$work/orders-storage.txt"
 fi
 
+build_worker() {
+    local -a flags=()
+    if [[ "$1" == "$bench_worker" ]]; then flags=(-tags orderbench); fi
+    go build "${flags[@]}" -o "$work/$1" "$2"
+}
+
 if [[ "$mode" != microservices-db ]]; then
     go build -o "$work/api" ./cmd/api
-    go build -o "$work/worker" ./cmd/worker
+    build_worker worker ./cmd/worker
 fi
 # Java .properties files decode Unicode escapes in otherwise ASCII text.
 kafka_data=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1])[1:-1])' "$kafka_path")
@@ -235,7 +377,10 @@ start_redis() {
     mkdir -p "$1"
     local fsync=always aof=yes listen_port=$((port+2)) log=redis attempt
     local -n child_pid="${2:-redis}_pid" client="${2:-redis}"
-    if [[ ${2:-} == notification_redis ]]; then
+    if [[ -n ${3:-} ]]; then
+        listen_port=$3
+        log=$2
+    elif [[ ${2:-} == notification_redis ]]; then
         listen_port=$((port+31))
         log=notification-redis
         if [[ "$notification_mode" == cache ]]; then aof=no; fi
@@ -248,7 +393,10 @@ start_redis() {
         --appendonly "$aof" --appendfsync "$fsync" --dir "$1" >>"$work/$log.log" 2>&1 & child_pid=$!
     for attempt in $(seq 1 120); do
         kill -0 "$child_pid" 2>/dev/null || return 1
-        if "${client[@]}" ping 2>/dev/null | grep -qx PONG; then return; fi
+        if "${client[@]}" ping 2>/dev/null | grep -qx PONG; then
+            if [[ "$redemption_test" == 1 ]]; then check_redemption_redis_pid "$child_pid" "$listen_port"; fi
+            return
+        fi
         sleep .25
     done
     return 1
@@ -285,6 +433,7 @@ start_cluster() {
             sleep .1
         done
         "$redis_bin/redis-cli" -p "$node" ping | grep -qx PONG
+        if [[ "$redemption_test" == 1 ]]; then check_redemption_redis_pid "${cluster_pids[-1]}" "$node"; fi
     done
     timeout 30 "$redis_bin/redis-cli" --cluster create "${nodes[@]}" --cluster-replicas "$cluster_replicas" --cluster-yes > "$work/redis-cluster-create.log"
     SECKILL_REDIS_CLUSTER_ADDRS=$(IFS=,; echo "${nodes[*]}")
@@ -317,8 +466,27 @@ start_api() {
 start_worker() {
     local binary=worker
     if [[ "$trade_rpc" == 1 ]]; then binary=trade-worker; fi
-    if [[ "$social_rpc" == 1 ]]; then binary=social-worker; fi
-    OBSERVABILITY_ADDR="127.0.0.1:$((port+7))" "$work/$binary" >>"$work/worker.log" 2>&1 & worker_pid=$!
+    if [[ "$social_rpc" == 1 ]]; then
+        binary=social-worker
+        if [[ "$message_fanout" != off ]]; then
+            local -x MYSQL_DATABASE=$social_db MYSQL_USER=$social_db MYSQL_PASSWORD=$social_password
+            local -x SOCIAL_MESSAGE_FANOUT_ENABLED=$fanout_enabled
+        fi
+    fi
+    local -a settings=()
+    if [[ "$binary" == "$bench_worker" ]]; then
+        settings=("HMDP_BENCH_CONFIRM_DIR=$work")
+        worker_started_ns=$(date +%s%N)
+    fi
+    if [[ "$binary" == trade-worker && "$growth_test" == 1 && ${TRADE_REDEMPTION_ENABLED:-} == true ]]; then
+        settings+=(TRADE_GROWTH_ENABLED=true)
+        if [[ "$experiment_ready" == 1 ]]; then settings+=(TRADE_EXPERIMENT_ENABLED=true); fi
+        if [[ "$campaign_ready" == 1 ]]; then
+            settings+=(TRADE_CAMPAIGN_ENABLED=true "TRADE_ASSISTANT_ENABLED=$assistant_enabled")
+        fi
+    fi
+    MYSQL_USER=$MYSQL_USER MYSQL_PASSWORD=$MYSQL_PASSWORD REDIS_PASSWORD=$REDIS_PASSWORD \
+        env "${settings[@]}" OBSERVABILITY_ADDR="127.0.0.1:$((port+7))" "$work/$binary" >>"$work/worker.log" 2>&1 & worker_pid=$!
     wait_ready "$WORKER_HEALTH_ADDR"
 }
 # Feed ZSET members are encoded events, all with score zero. SQL visibility
@@ -335,9 +503,16 @@ assert_feed_push() {
 }
 
 seed_sessions() {
-    python3 - "$1" <<'PY' | "${redis[@]}" --pipe
+    python3 - "$@" <<'PY' | REDISCLI_AUTH=$REDISCLI_AUTH "${redis[@]}" --pipe
 import sys
-for i in range(1, int(sys.argv[1]) + 1):
+if sys.argv[1] == '--probe-users':
+    with open(sys.argv[2]) as users:
+        ids = [int(line) for line in users]
+    if not ids or min(ids) <= 12000 or len(ids) != len(set(ids)):
+        sys.exit('invalid probe user IDs')
+else:
+    ids = range(1, int(sys.argv[1]) + 1)
+for i in ids:
     fields = ['HSET', f'login:token:stage7-{i}', 'id', str(i)]
     sys.stdout.write(f'*{len(fields)}\r\n' + ''.join(f'${len(value)}\r\n{value}\r\n' for value in fields))
 PY
@@ -381,7 +556,9 @@ assert_inventory() {
 mkdir -p "$work/source"
 start_mysql "$mysql_data"
 for sql in migrations/*.sql; do "${mysql[@]}" "$MYSQL_DATABASE" < "$sql"; done
-if [[ "$social_rpc" == 1 && ${SOCIAL_PROFILE_PROJECTION:-false} == true ]]; then
+if [[ "$message_fanout" != off ]]; then
+    create_message_schema "$social_db" "$social_password"
+elif [[ "$social_rpc" == 1 && ${SOCIAL_PROFILE_PROJECTION:-false} == true ]]; then
     "${mysql[@]}" "$MYSQL_DATABASE" < migrations/social/025_user_profile_projection.sql
     "${mysql[@]}" "$MYSQL_DATABASE" < migrations/social/027_profile_projection_lifecycle.sql
 fi
@@ -421,6 +598,7 @@ fi
 if [[ "$social_rpc" == 1 ]]; then
     source scripts/social-stage6.sh
     prepare_social_fixture
+    if [[ "$message_probe" != off ]]; then message_probe_build; fi
 fi
 if [[ "$mode" == payment ]]; then
     source scripts/payment-stage8.sh
@@ -443,12 +621,15 @@ if [[ "$mode" == worker-scale ]]; then
     exit 0
 fi
 if [[ "$mode" == orders ]]; then
-    source scripts/million-orders.sh
     run_million_orders
     exit 0
 fi
 start_api
-start_worker
+if [[ "$message_probe" != off ]]; then
+    HMDP_MESSAGE_BENCH_DIR="$work/message-traces" start_worker
+else
+    start_worker
+fi
 
 if [[ "$mode" == catalog ]]; then
     source scripts/catalog-scenarios.sh

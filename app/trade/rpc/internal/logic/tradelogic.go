@@ -31,6 +31,9 @@ func NewListVouchersLogic(ctx context.Context, svc *svc.ServiceContext) *TradeLo
 func NewCreateVoucherLogic(ctx context.Context, svc *svc.ServiceContext) *TradeLogic {
 	return &TradeLogic{ctx, svc}
 }
+func NewCreateRedemptionVoucherLogic(ctx context.Context, svc *svc.ServiceContext) *TradeLogic {
+	return &TradeLogic{ctx, svc}
+}
 func NewInitializeVoucherLogic(ctx context.Context, svc *svc.ServiceContext) *TradeLogic {
 	return &TradeLogic{ctx, svc}
 }
@@ -65,8 +68,22 @@ func (l *TradeLogic) ListVouchers(in *tradepb.VoucherListRequest) (*tradepb.Vouc
 }
 
 func (l *TradeLogic) CreateVoucher(in *tradepb.CreateVoucherRequest) (*tradepb.VoucherID, error) {
+	return l.createVoucher(in, false)
+}
+
+func (l *TradeLogic) CreateRedemptionVoucher(in *tradepb.CreateVoucherRequest) (*tradepb.VoucherID, error) {
+	return l.createVoucher(in, true)
+}
+
+func (l *TradeLogic) createVoucher(in *tradepb.CreateVoucherRequest, redemption bool) (*tradepb.VoucherID, error) {
 	if err := l.admin(); err != nil {
 		return nil, err
+	}
+	if (in.Redemption != nil) != redemption {
+		return nil, l.voucherError(voucher.ErrInvalidRedemption, 0)
+	}
+	if window := in.Redemption; window != nil && (window.From.CheckValid() != nil || window.Until.CheckValid() != nil) {
+		return nil, l.voucherError(voucher.ErrInvalidRedemption, 0)
 	}
 	request := codec.DecodeCreate(in)
 	if in.RedisSubShards > 255 || !voucher.ValidRequest(request) {
@@ -102,26 +119,37 @@ func (l *TradeLogic) InitializeVoucher(in *tradepb.VoucherID) (*tradepb.VoucherI
 	return in, nil
 }
 
-func (l *TradeLogic) Submit(in *tradepb.SubmitRequest) (*tradepb.Submission, error) {
+func (l *TradeLogic) seckillBuyer() (uint64, error) {
 	id := l.userID()
 	if id == 0 {
-		return nil, status.Error(codes.Unauthenticated, "valid session required")
+		return 0, status.Error(codes.Unauthenticated, "valid session required")
 	}
 	retry, err := l.services.Limits.TakeSeckill(l.ctx, id, l.services.UserLimit)
 	if err != nil {
-		return nil, failure(codes.Unavailable, "request quota temporarily unavailable", 0, 0)
+		return 0, failure(codes.Unavailable, "request quota temporarily unavailable", 0, 0)
 	}
 	if retry > 0 {
-		return nil, failure(codes.ResourceExhausted, "request quota exceeded", 0, uint32(retry))
+		return 0, failure(codes.ResourceExhausted, "request quota exceeded", 0, uint32(retry))
 	}
-	voucherID, err := strconv.ParseUint(in.VoucherId, 10, 64)
-	if err != nil || voucherID == 0 {
+	return id, nil
+}
+
+func (l *TradeLogic) Submit(in *tradepb.SubmitRequest) (*tradepb.Submission, error) {
+	id, err := l.seckillBuyer()
+	if err != nil {
+		return nil, err
+	}
+	voucherID, err := strconv.ParseUint(in.GetVoucherId(), 10, 64)
+	if err != nil || voucherID == 0 || len(in.ProtoReflect().GetUnknown()) != 0 {
 		return nil, status.Error(codes.InvalidArgument, "invalid voucher ID")
 	}
 	ctx, cancel := context.WithTimeout(l.ctx, 3*time.Second)
 	defer cancel()
-	result := l.services.Orders.Submit(ctx, voucherID, id)
-	return &tradepb.Submission{Outcome: result.Outcome, OrderId: result.OrderID, RetryAfter: uint32(result.RetryAfter)}, nil
+	return encodeSubmission(l.services.Orders.Submit(ctx, voucherID, id)), nil
+}
+
+func encodeSubmission(result seckill.Submission) *tradepb.Submission {
+	return &tradepb.Submission{Outcome: result.Outcome, OrderId: result.OrderID, RetryAfter: uint32(result.RetryAfter)}
 }
 
 func (l *TradeLogic) GetOrder(in *tradepb.OrderID) (*tradepb.Order, error) {
@@ -219,7 +247,10 @@ func (l *TradeLogic) userID() uint64 {
 	if len(ids) != 1 {
 		return 0
 	}
-	id, _ := strconv.ParseUint(ids[0], 10, 64)
+	id, err := strconv.ParseUint(ids[0], 10, 64)
+	if err != nil {
+		return 0
+	}
 	return id
 }
 
@@ -249,7 +280,7 @@ func (l *TradeLogic) orderError(err error) error {
 
 func (l *TradeLogic) voucherError(err error, id uint64) error {
 	switch {
-	case errors.Is(err, voucher.ErrInvalidActivity), errors.Is(err, voucher.ErrInvalidWindow), errors.Is(err, seckill.ErrRedisSubShards):
+	case errors.Is(err, voucher.ErrInvalidActivity), errors.Is(err, voucher.ErrInvalidWindow), errors.Is(err, voucher.ErrInvalidRedemption), errors.Is(err, seckill.ErrRedisSubShards):
 		return failure(codes.InvalidArgument, err.Error(), id, 0)
 	case errors.Is(err, voucher.ErrUnknownShop), errors.Is(err, gorm.ErrRecordNotFound):
 		return status.Error(codes.NotFound, "shop or voucher activity not found")

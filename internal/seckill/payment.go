@@ -45,6 +45,9 @@ func (s *Service) EnablePayment(ctx context.Context, expiry bool, timeout time.D
 	if len(channels) == 1 && channels[0] != "" {
 		name = channels[0]
 	}
+	if s.redemptionEnabled && name != "simulated" {
+		return errRedemptionPayment
+	}
 	if name != "simulated" && (name != "wechatpay" || !expiry || timeout < 2*time.Minute) {
 		return errors.New("WeChat Pay requires payment expiry of at least two minutes")
 	}
@@ -85,6 +88,11 @@ func (s *Service) StartPayment(ctx context.Context, orderID string, buyer uint64
 		}
 		if order.UserID != buyer {
 			return ErrOrderNotFound
+		}
+		if experimentMarker(order.ID) != 0 {
+			if _, err := storedChoice(tx, order); err != nil {
+				return err
+			}
 		}
 		if key != "" {
 			err = tx.Table("trade_payment_attempts AS p").Select("p.*").
@@ -129,6 +137,11 @@ func (s *Service) StartPayment(ctx context.Context, orderID string, buyer uint64
 				return ErrPaymentState
 			}
 			payment.AttemptNo++
+		} else if order.OriginalCents != nil || order.PayableCents != nil {
+			if order.OriginalCents == nil || order.PayableCents == nil || *order.PayableCents == 0 || *order.PayableCents > *order.OriginalCents {
+				return ErrPaymentState
+			}
+			payment = Payment{Amount: *order.PayableCents, AttemptNo: 1}
 		} else {
 			var voucher struct{ PayValue uint64 }
 			if err := tx.Table("tb_voucher").Select("pay_value").Take(&voucher, "id = ?", order.VoucherID).Error; err != nil {
@@ -151,6 +164,13 @@ func (s *Service) StartPayment(ctx context.Context, orderID string, buyer uint64
 		if payment.Channel != "simulated" && (due == nil || !due.After(now.Add(time.Minute)) || payment.Amount == 0) {
 			return ErrPaymentState
 		}
+		event := payment.event(paymentsaga.Request, order.ID)
+		if event.Channel != "" {
+			event.ExpiresAt = due.Unix()
+		}
+		if err := s.setRedemptionPolicy(tx, order.VoucherID, &event); err != nil {
+			return err
+		}
 		if err := tx.Exec(`INSERT INTO trade_payment_attempts (order_id, payment_id, amount, protocol_version, attempt_no, channel)
 			VALUES (?, ?, ?, ?, ?, ?)`, order.ID, payment.PaymentID, payment.Amount, payment.ProtocolVersion, payment.AttemptNo, payment.Channel).Error; err != nil {
 			return err
@@ -164,14 +184,10 @@ func (s *Service) StartPayment(ctx context.Context, orderID string, buyer uint64
 		if err := updatePaymentState(tx, order, paymentPending, due); err != nil {
 			return err
 		}
-		event := payment.event(paymentsaga.Request, order.ID)
-		if event.Channel != "" {
-			event.ExpiresAt = due.Unix()
-		}
 		return paymentsaga.Enqueue(tx, event)
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if errors.Is(err, ErrOrderNotFound) {
-		if order, findErr := s.FindOrder(ctx, orderID, buyer); findErr == nil && order.Status == statusPending {
+		if order, findErr := s.findBuyerOrder(ctx, orderID, buyer); findErr == nil && order.Status == statusPending {
 			return Payment{}, ErrPaymentState
 		}
 	}
@@ -196,6 +212,9 @@ func (payment Payment) event(kind, orderID string) paymentsaga.Event {
 }
 
 func (s *Service) ApplyPaymentResult(tx *gorm.DB, event paymentsaga.Event) error {
+	if event.RedemptionPolicy != "" {
+		return paymentsaga.ErrInvalid
+	}
 	if event.Kind == paymentsaga.Closed {
 		ctx := tx.Statement.Context
 		order, err := loadOrder(ctx, tx, event.OrderID)
@@ -210,7 +229,15 @@ func (s *Service) ApplyPaymentResult(tx *gorm.DB, event paymentsaga.Event) error
 			return paymentsaga.ErrInvalid
 		}
 		var cancelled Order
-		return cancelOrderTx(tx, activity, order.event(), reasonPaymentTimeout, &event, &cancelled)
+		return s.cancelOrderTx(tx, activity, order.event(), reasonPaymentTimeout, &event, &cancelled)
+	}
+	var redemption *captureRedemption
+	if s.redemptionSchema && event.Kind == paymentsaga.Capture {
+		var err error
+		redemption, err = prepareCaptureRedemption(tx, event.OrderID)
+		if err != nil {
+			return err
+		}
 	}
 	order, err := lockPaymentOrder(tx, event.OrderID)
 	if err != nil {
@@ -241,10 +268,7 @@ func (s *Service) ApplyPaymentResult(tx *gorm.DB, event paymentsaga.Event) error
 			return enqueueAttemptRefund(tx, order.ID, payment)
 		}
 		if order.Status == statusConfirmed {
-			if err := setAttemptStatus(tx, payment, "captured"); err != nil {
-				return err
-			}
-			return updatePaymentState(tx, order, paymentPaid, nil)
+			return completeCurrentCapture(tx, order, payment, redemption)
 		}
 	case paymentsaga.Refunded:
 		if payment.Status == paymentRefunded {
@@ -261,6 +285,28 @@ func (s *Service) ApplyPaymentResult(tx *gorm.DB, event paymentsaga.Event) error
 		}
 	}
 	return paymentsaga.ErrInvalid
+}
+
+func completeCurrentCapture(tx *gorm.DB, order Order, payment Payment, redemption *captureRedemption) error {
+	if redemption != nil {
+		if redemption.rule.VoucherID != order.VoucherID || !redemption.activity.accepts(order.event()) ||
+			payment.Channel != "simulated" || (order.PaymentStatus != paymentPending && order.PaymentStatus != paymentFailed) {
+			return paymentsaga.ErrInvalid
+		}
+		if redemption.rule.expired(time.Now()) {
+			if err := requestRefund(tx, order, payment); err != nil {
+				return err
+			}
+			return cancelLockedOrder(tx, redemption.activity, &order, reasonRedemptionExpired)
+		}
+		if err := redemption.rule.issue(tx, order, payment); err != nil {
+			return err
+		}
+	}
+	if err := setAttemptStatus(tx, payment, "captured"); err != nil {
+		return err
+	}
+	return updatePaymentState(tx, order, paymentPaid, nil)
 }
 
 func markAttemptFailed(tx *gorm.DB, order Order, payment Payment, current bool, state string) error {

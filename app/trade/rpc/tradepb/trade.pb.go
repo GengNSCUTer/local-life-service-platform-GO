@@ -316,6 +316,7 @@ type CreateVoucherRequest struct {
 	EndTime        *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=end_time,json=endTime,proto3" json:"end_time,omitempty"`
 	Seckill        bool                   `protobuf:"varint,11,opt,name=seckill,proto3" json:"seckill,omitempty"`
 	IdempotencyKey string                 `protobuf:"bytes,12,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	Redemption     *RedemptionWindow      `protobuf:"bytes,13,opt,name=redemption,proto3" json:"redemption,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -434,6 +435,637 @@ func (x *CreateVoucherRequest) GetIdempotencyKey() string {
 	return ""
 }
 
+func (x *CreateVoucherRequest) GetRedemption() *RedemptionWindow {
+	if x != nil {
+		return x.Redemption
+	}
+	return nil
+}
+
+type RedemptionWindow struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	From          *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
+	Until         *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=until,proto3" json:"until,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RedemptionWindow) Reset() {
+	*x = RedemptionWindow{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RedemptionWindow) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RedemptionWindow) ProtoMessage() {}
+
+func (x *RedemptionWindow) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RedemptionWindow.ProtoReflect.Descriptor instead.
+func (*RedemptionWindow) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *RedemptionWindow) GetFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.From
+	}
+	return nil
+}
+
+func (x *RedemptionWindow) GetUntil() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Until
+	}
+	return nil
+}
+
+type VoucherCode struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VoucherCode) Reset() {
+	*x = VoucherCode{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VoucherCode) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VoucherCode) ProtoMessage() {}
+
+func (x *VoucherCode) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VoucherCode.ProtoReflect.Descriptor instead.
+func (*VoucherCode) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *VoucherCode) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *VoucherCode) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+type VerifyVoucherRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShopId        uint64                 `protobuf:"varint,1,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	Code          string                 `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VerifyVoucherRequest) Reset() {
+	*x = VerifyVoucherRequest{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VerifyVoucherRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VerifyVoucherRequest) ProtoMessage() {}
+
+func (x *VerifyVoucherRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VerifyVoucherRequest.ProtoReflect.Descriptor instead.
+func (*VerifyVoucherRequest) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *VerifyVoucherRequest) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *VerifyVoucherRequest) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+type VoucherVerification struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShopId        uint64                 `protobuf:"varint,1,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	VoucherId     uint64                 `protobuf:"varint,2,opt,name=voucher_id,json=voucherId,proto3" json:"voucher_id,omitempty"`
+	ValidFrom     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=valid_from,json=validFrom,proto3" json:"valid_from,omitempty"`
+	ValidUntil    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=valid_until,json=validUntil,proto3" json:"valid_until,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VoucherVerification) Reset() {
+	*x = VoucherVerification{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VoucherVerification) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VoucherVerification) ProtoMessage() {}
+
+func (x *VoucherVerification) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VoucherVerification.ProtoReflect.Descriptor instead.
+func (*VoucherVerification) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *VoucherVerification) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *VoucherVerification) GetVoucherId() uint64 {
+	if x != nil {
+		return x.VoucherId
+	}
+	return 0
+}
+
+func (x *VoucherVerification) GetValidFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ValidFrom
+	}
+	return nil
+}
+
+func (x *VoucherVerification) GetValidUntil() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ValidUntil
+	}
+	return nil
+}
+
+type RedeemVoucherRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShopId        uint64                 `protobuf:"varint,1,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	Code          string                 `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	RequestId     string                 `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RedeemVoucherRequest) Reset() {
+	*x = RedeemVoucherRequest{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RedeemVoucherRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RedeemVoucherRequest) ProtoMessage() {}
+
+func (x *RedeemVoucherRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RedeemVoucherRequest.ProtoReflect.Descriptor instead.
+func (*RedeemVoucherRequest) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *RedeemVoucherRequest) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *RedeemVoucherRequest) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *RedeemVoucherRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+type RedemptionReceiptRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RedemptionReceiptRequest) Reset() {
+	*x = RedemptionReceiptRequest{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RedemptionReceiptRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RedemptionReceiptRequest) ProtoMessage() {}
+
+func (x *RedemptionReceiptRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RedemptionReceiptRequest.ProtoReflect.Descriptor instead.
+func (*RedemptionReceiptRequest) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *RedemptionReceiptRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+type RedemptionReceipt struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	ShopId        uint64                 `protobuf:"varint,2,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	VoucherId     uint64                 `protobuf:"varint,3,opt,name=voucher_id,json=voucherId,proto3" json:"voucher_id,omitempty"`
+	RequestId     string                 `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	RedeemedAt    *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=redeemed_at,json=redeemedAt,proto3" json:"redeemed_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RedemptionReceipt) Reset() {
+	*x = RedemptionReceipt{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RedemptionReceipt) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RedemptionReceipt) ProtoMessage() {}
+
+func (x *RedemptionReceipt) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RedemptionReceipt.ProtoReflect.Descriptor instead.
+func (*RedemptionReceipt) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *RedemptionReceipt) GetId() uint64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *RedemptionReceipt) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *RedemptionReceipt) GetVoucherId() uint64 {
+	if x != nil {
+		return x.VoucherId
+	}
+	return 0
+}
+
+func (x *RedemptionReceipt) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *RedemptionReceipt) GetRedeemedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.RedeemedAt
+	}
+	return nil
+}
+
+type ClaimOfferRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ExperimentId  uint64                 `protobuf:"varint,1,opt,name=experiment_id,json=experimentId,proto3" json:"experiment_id,omitempty"`
+	VoucherId     uint64                 `protobuf:"varint,2,opt,name=voucher_id,json=voucherId,proto3" json:"voucher_id,omitempty"`
+	RuleVersion   uint64                 `protobuf:"varint,3,opt,name=rule_version,json=ruleVersion,proto3" json:"rule_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClaimOfferRequest) Reset() {
+	*x = ClaimOfferRequest{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClaimOfferRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClaimOfferRequest) ProtoMessage() {}
+
+func (x *ClaimOfferRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClaimOfferRequest.ProtoReflect.Descriptor instead.
+func (*ClaimOfferRequest) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ClaimOfferRequest) GetExperimentId() uint64 {
+	if x != nil {
+		return x.ExperimentId
+	}
+	return 0
+}
+
+func (x *ClaimOfferRequest) GetVoucherId() uint64 {
+	if x != nil {
+		return x.VoucherId
+	}
+	return 0
+}
+
+func (x *ClaimOfferRequest) GetRuleVersion() uint64 {
+	if x != nil {
+		return x.RuleVersion
+	}
+	return 0
+}
+
+type Offer struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OfferId       string                 `protobuf:"bytes,1,opt,name=offer_id,json=offerId,proto3" json:"offer_id,omitempty"`
+	ExperimentId  uint64                 `protobuf:"varint,2,opt,name=experiment_id,json=experimentId,proto3" json:"experiment_id,omitempty"`
+	VoucherId     uint64                 `protobuf:"varint,3,opt,name=voucher_id,json=voucherId,proto3" json:"voucher_id,omitempty"`
+	RuleVersion   uint64                 `protobuf:"varint,4,opt,name=rule_version,json=ruleVersion,proto3" json:"rule_version,omitempty"`
+	OriginalCents uint64                 `protobuf:"varint,5,opt,name=original_cents,json=originalCents,proto3" json:"original_cents,omitempty"`
+	DiscountCents uint64                 `protobuf:"varint,6,opt,name=discount_cents,json=discountCents,proto3" json:"discount_cents,omitempty"`
+	PayableCents  uint64                 `protobuf:"varint,7,opt,name=payable_cents,json=payableCents,proto3" json:"payable_cents,omitempty"`
+	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Offer) Reset() {
+	*x = Offer{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Offer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Offer) ProtoMessage() {}
+
+func (x *Offer) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Offer.ProtoReflect.Descriptor instead.
+func (*Offer) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *Offer) GetOfferId() string {
+	if x != nil {
+		return x.OfferId
+	}
+	return ""
+}
+
+func (x *Offer) GetExperimentId() uint64 {
+	if x != nil {
+		return x.ExperimentId
+	}
+	return 0
+}
+
+func (x *Offer) GetVoucherId() uint64 {
+	if x != nil {
+		return x.VoucherId
+	}
+	return 0
+}
+
+func (x *Offer) GetRuleVersion() uint64 {
+	if x != nil {
+		return x.RuleVersion
+	}
+	return 0
+}
+
+func (x *Offer) GetOriginalCents() uint64 {
+	if x != nil {
+		return x.OriginalCents
+	}
+	return 0
+}
+
+func (x *Offer) GetDiscountCents() uint64 {
+	if x != nil {
+		return x.DiscountCents
+	}
+	return 0
+}
+
+func (x *Offer) GetPayableCents() uint64 {
+	if x != nil {
+		return x.PayableCents
+	}
+	return 0
+}
+
+func (x *Offer) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+type SubmitWithOfferRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	VoucherId     uint64                 `protobuf:"varint,1,opt,name=voucher_id,json=voucherId,proto3" json:"voucher_id,omitempty"`
+	OfferId       string                 `protobuf:"bytes,2,opt,name=offer_id,json=offerId,proto3" json:"offer_id,omitempty"`
+	RuleVersion   uint64                 `protobuf:"varint,3,opt,name=rule_version,json=ruleVersion,proto3" json:"rule_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SubmitWithOfferRequest) Reset() {
+	*x = SubmitWithOfferRequest{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SubmitWithOfferRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SubmitWithOfferRequest) ProtoMessage() {}
+
+func (x *SubmitWithOfferRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SubmitWithOfferRequest.ProtoReflect.Descriptor instead.
+func (*SubmitWithOfferRequest) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *SubmitWithOfferRequest) GetVoucherId() uint64 {
+	if x != nil {
+		return x.VoucherId
+	}
+	return 0
+}
+
+func (x *SubmitWithOfferRequest) GetOfferId() string {
+	if x != nil {
+		return x.OfferId
+	}
+	return ""
+}
+
+func (x *SubmitWithOfferRequest) GetRuleVersion() uint64 {
+	if x != nil {
+		return x.RuleVersion
+	}
+	return 0
+}
+
 type SubmitRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	VoucherId     string                 `protobuf:"bytes,1,opt,name=voucher_id,json=voucherId,proto3" json:"voucher_id,omitempty"`
@@ -443,7 +1075,7 @@ type SubmitRequest struct {
 
 func (x *SubmitRequest) Reset() {
 	*x = SubmitRequest{}
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[5]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -455,7 +1087,7 @@ func (x *SubmitRequest) String() string {
 func (*SubmitRequest) ProtoMessage() {}
 
 func (x *SubmitRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[5]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -468,7 +1100,7 @@ func (x *SubmitRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitRequest.ProtoReflect.Descriptor instead.
 func (*SubmitRequest) Descriptor() ([]byte, []int) {
-	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{5}
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *SubmitRequest) GetVoucherId() string {
@@ -489,7 +1121,7 @@ type Submission struct {
 
 func (x *Submission) Reset() {
 	*x = Submission{}
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[6]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -501,7 +1133,7 @@ func (x *Submission) String() string {
 func (*Submission) ProtoMessage() {}
 
 func (x *Submission) ProtoReflect() protoreflect.Message {
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[6]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -514,7 +1146,7 @@ func (x *Submission) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Submission.ProtoReflect.Descriptor instead.
 func (*Submission) Descriptor() ([]byte, []int) {
-	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{6}
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Submission) GetOutcome() string {
@@ -547,7 +1179,7 @@ type OrderID struct {
 
 func (x *OrderID) Reset() {
 	*x = OrderID{}
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[7]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -559,7 +1191,7 @@ func (x *OrderID) String() string {
 func (*OrderID) ProtoMessage() {}
 
 func (x *OrderID) ProtoReflect() protoreflect.Message {
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[7]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -572,7 +1204,7 @@ func (x *OrderID) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrderID.ProtoReflect.Descriptor instead.
 func (*OrderID) Descriptor() ([]byte, []int) {
-	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{7}
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *OrderID) GetId() string {
@@ -591,7 +1223,7 @@ type OrderListRequest struct {
 
 func (x *OrderListRequest) Reset() {
 	*x = OrderListRequest{}
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[8]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -603,7 +1235,7 @@ func (x *OrderListRequest) String() string {
 func (*OrderListRequest) ProtoMessage() {}
 
 func (x *OrderListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[8]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -616,7 +1248,7 @@ func (x *OrderListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrderListRequest.ProtoReflect.Descriptor instead.
 func (*OrderListRequest) Descriptor() ([]byte, []int) {
-	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{8}
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *OrderListRequest) GetPage() uint32 {
@@ -635,7 +1267,7 @@ type OrderList struct {
 
 func (x *OrderList) Reset() {
 	*x = OrderList{}
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[9]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -647,7 +1279,7 @@ func (x *OrderList) String() string {
 func (*OrderList) ProtoMessage() {}
 
 func (x *OrderList) ProtoReflect() protoreflect.Message {
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[9]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -660,7 +1292,7 @@ func (x *OrderList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrderList.ProtoReflect.Descriptor instead.
 func (*OrderList) Descriptor() ([]byte, []int) {
-	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{9}
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *OrderList) GetItems() []*Order {
@@ -671,20 +1303,21 @@ func (x *OrderList) GetItems() []*Order {
 }
 
 type Order struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	OrderId       string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
-	VoucherId     uint64                 `protobuf:"varint,2,opt,name=voucher_id,json=voucherId,proto3" json:"voucher_id,omitempty"`
-	Status        string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	CancelledAt   *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=cancelled_at,json=cancelledAt,proto3" json:"cancelled_at,omitempty"`
-	PaymentStatus string                 `protobuf:"bytes,6,opt,name=payment_status,json=paymentStatus,proto3" json:"payment_status,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	OrderId          string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	VoucherId        uint64                 `protobuf:"varint,2,opt,name=voucher_id,json=voucherId,proto3" json:"voucher_id,omitempty"`
+	Status           string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	CreatedAt        *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	CancelledAt      *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=cancelled_at,json=cancelledAt,proto3" json:"cancelled_at,omitempty"`
+	PaymentStatus    string                 `protobuf:"bytes,6,opt,name=payment_status,json=paymentStatus,proto3" json:"payment_status,omitempty"`
+	RedemptionStatus *string                `protobuf:"bytes,7,opt,name=redemption_status,json=redemptionStatus,proto3,oneof" json:"redemption_status,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Order) Reset() {
 	*x = Order{}
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[10]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -696,7 +1329,7 @@ func (x *Order) String() string {
 func (*Order) ProtoMessage() {}
 
 func (x *Order) ProtoReflect() protoreflect.Message {
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[10]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -709,7 +1342,7 @@ func (x *Order) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Order.ProtoReflect.Descriptor instead.
 func (*Order) Descriptor() ([]byte, []int) {
-	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{10}
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Order) GetOrderId() string {
@@ -754,6 +1387,13 @@ func (x *Order) GetPaymentStatus() string {
 	return ""
 }
 
+func (x *Order) GetRedemptionStatus() string {
+	if x != nil && x.RedemptionStatus != nil {
+		return *x.RedemptionStatus
+	}
+	return ""
+}
+
 type StartPaymentRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Id             string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -764,7 +1404,7 @@ type StartPaymentRequest struct {
 
 func (x *StartPaymentRequest) Reset() {
 	*x = StartPaymentRequest{}
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[11]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -776,7 +1416,7 @@ func (x *StartPaymentRequest) String() string {
 func (*StartPaymentRequest) ProtoMessage() {}
 
 func (x *StartPaymentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[11]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -789,7 +1429,7 @@ func (x *StartPaymentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartPaymentRequest.ProtoReflect.Descriptor instead.
 func (*StartPaymentRequest) Descriptor() ([]byte, []int) {
-	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{11}
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *StartPaymentRequest) GetId() string {
@@ -818,7 +1458,7 @@ type OrderPayment struct {
 
 func (x *OrderPayment) Reset() {
 	*x = OrderPayment{}
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[12]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -830,7 +1470,7 @@ func (x *OrderPayment) String() string {
 func (*OrderPayment) ProtoMessage() {}
 
 func (x *OrderPayment) ProtoReflect() protoreflect.Message {
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[12]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -843,7 +1483,7 @@ func (x *OrderPayment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrderPayment.ProtoReflect.Descriptor instead.
 func (*OrderPayment) Descriptor() ([]byte, []int) {
-	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{12}
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *OrderPayment) GetPaymentId() string {
@@ -884,7 +1524,7 @@ type Cancellation struct {
 
 func (x *Cancellation) Reset() {
 	*x = Cancellation{}
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[13]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -896,7 +1536,7 @@ func (x *Cancellation) String() string {
 func (*Cancellation) ProtoMessage() {}
 
 func (x *Cancellation) ProtoReflect() protoreflect.Message {
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[13]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -909,7 +1549,7 @@ func (x *Cancellation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Cancellation.ProtoReflect.Descriptor instead.
 func (*Cancellation) Descriptor() ([]byte, []int) {
-	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{13}
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Cancellation) GetOrder() *Order {
@@ -937,7 +1577,7 @@ type Failure struct {
 
 func (x *Failure) Reset() {
 	*x = Failure{}
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[14]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -949,7 +1589,7 @@ func (x *Failure) String() string {
 func (*Failure) ProtoMessage() {}
 
 func (x *Failure) ProtoReflect() protoreflect.Message {
-	mi := &file_app_trade_rpc_trade_proto_msgTypes[14]
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -962,7 +1602,7 @@ func (x *Failure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Failure.ProtoReflect.Descriptor instead.
 func (*Failure) Descriptor() ([]byte, []int) {
-	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{14}
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Failure) GetVoucherId() uint64 {
@@ -984,6 +1624,3395 @@ func (x *Failure) GetPublicMessage() string {
 		return x.PublicMessage
 	}
 	return ""
+}
+
+type MerchantStaffRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShopId        uint64                 `protobuf:"varint,1,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	UserId        uint64                 `protobuf:"varint,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	RequestId     string                 `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MerchantStaffRequest) Reset() {
+	*x = MerchantStaffRequest{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MerchantStaffRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MerchantStaffRequest) ProtoMessage() {}
+
+func (x *MerchantStaffRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MerchantStaffRequest.ProtoReflect.Descriptor instead.
+func (*MerchantStaffRequest) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *MerchantStaffRequest) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *MerchantStaffRequest) GetUserId() uint64 {
+	if x != nil {
+		return x.UserId
+	}
+	return 0
+}
+
+func (x *MerchantStaffRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+type StaffAuthorization struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShopId        uint64                 `protobuf:"varint,1,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	UserId        uint64                 `protobuf:"varint,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	RequestId     string                 `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Active        bool                   `protobuf:"varint,4,opt,name=active,proto3" json:"active,omitempty"`
+	Version       uint64                 `protobuf:"varint,5,opt,name=version,proto3" json:"version,omitempty"`
+	Result        string                 `protobuf:"bytes,6,opt,name=result,proto3" json:"result,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StaffAuthorization) Reset() {
+	*x = StaffAuthorization{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StaffAuthorization) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StaffAuthorization) ProtoMessage() {}
+
+func (x *StaffAuthorization) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StaffAuthorization.ProtoReflect.Descriptor instead.
+func (*StaffAuthorization) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *StaffAuthorization) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *StaffAuthorization) GetUserId() uint64 {
+	if x != nil {
+		return x.UserId
+	}
+	return 0
+}
+
+func (x *StaffAuthorization) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *StaffAuthorization) GetActive() bool {
+	if x != nil {
+		return x.Active
+	}
+	return false
+}
+
+func (x *StaffAuthorization) GetVersion() uint64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *StaffAuthorization) GetResult() string {
+	if x != nil {
+		return x.Result
+	}
+	return ""
+}
+
+type MerchantDailyRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShopId        uint64                 `protobuf:"varint,1,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	Date          string                 `protobuf:"bytes,2,opt,name=date,proto3" json:"date,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MerchantDailyRequest) Reset() {
+	*x = MerchantDailyRequest{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MerchantDailyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MerchantDailyRequest) ProtoMessage() {}
+
+func (x *MerchantDailyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MerchantDailyRequest.ProtoReflect.Descriptor instead.
+func (*MerchantDailyRequest) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *MerchantDailyRequest) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *MerchantDailyRequest) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+type DailyReport struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShopId        uint64                 `protobuf:"varint,1,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	Date          string                 `protobuf:"bytes,2,opt,name=date,proto3" json:"date,omitempty"`
+	Complete      bool                   `protobuf:"varint,3,opt,name=complete,proto3" json:"complete,omitempty"`
+	JournalStatus string                 `protobuf:"bytes,4,opt,name=journal_status,json=journalStatus,proto3" json:"journal_status,omitempty"`
+	Captured      *DailyTotal            `protobuf:"bytes,5,opt,name=captured,proto3" json:"captured,omitempty"`
+	Refunded      *DailyTotal            `protobuf:"bytes,6,opt,name=refunded,proto3" json:"refunded,omitempty"`
+	NetCents      *int64                 `protobuf:"varint,7,opt,name=net_cents,json=netCents,proto3,oneof" json:"net_cents,omitempty"`
+	Redeemed      *DailyTotal            `protobuf:"bytes,8,opt,name=redeemed,proto3" json:"redeemed,omitempty"`
+	PaidUnused    *DailyTotal            `protobuf:"bytes,9,opt,name=paid_unused,json=paidUnused,proto3" json:"paid_unused,omitempty"`
+	RefundPending *DailyTotal            `protobuf:"bytes,10,opt,name=refund_pending,json=refundPending,proto3" json:"refund_pending,omitempty"`
+	Entries       []*DailyEntry          `protobuf:"bytes,11,rep,name=entries,proto3" json:"entries,omitempty"`
+	Differences   []*DailyDifference     `protobuf:"bytes,12,rep,name=differences,proto3" json:"differences,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DailyReport) Reset() {
+	*x = DailyReport{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DailyReport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DailyReport) ProtoMessage() {}
+
+func (x *DailyReport) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DailyReport.ProtoReflect.Descriptor instead.
+func (*DailyReport) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *DailyReport) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *DailyReport) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+func (x *DailyReport) GetComplete() bool {
+	if x != nil {
+		return x.Complete
+	}
+	return false
+}
+
+func (x *DailyReport) GetJournalStatus() string {
+	if x != nil {
+		return x.JournalStatus
+	}
+	return ""
+}
+
+func (x *DailyReport) GetCaptured() *DailyTotal {
+	if x != nil {
+		return x.Captured
+	}
+	return nil
+}
+
+func (x *DailyReport) GetRefunded() *DailyTotal {
+	if x != nil {
+		return x.Refunded
+	}
+	return nil
+}
+
+func (x *DailyReport) GetNetCents() int64 {
+	if x != nil && x.NetCents != nil {
+		return *x.NetCents
+	}
+	return 0
+}
+
+func (x *DailyReport) GetRedeemed() *DailyTotal {
+	if x != nil {
+		return x.Redeemed
+	}
+	return nil
+}
+
+func (x *DailyReport) GetPaidUnused() *DailyTotal {
+	if x != nil {
+		return x.PaidUnused
+	}
+	return nil
+}
+
+func (x *DailyReport) GetRefundPending() *DailyTotal {
+	if x != nil {
+		return x.RefundPending
+	}
+	return nil
+}
+
+func (x *DailyReport) GetEntries() []*DailyEntry {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+func (x *DailyReport) GetDifferences() []*DailyDifference {
+	if x != nil {
+		return x.Differences
+	}
+	return nil
+}
+
+type DailyTotal struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Count         uint64                 `protobuf:"varint,1,opt,name=count,proto3" json:"count,omitempty"`
+	AmountCents   int64                  `protobuf:"varint,2,opt,name=amount_cents,json=amountCents,proto3" json:"amount_cents,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DailyTotal) Reset() {
+	*x = DailyTotal{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DailyTotal) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DailyTotal) ProtoMessage() {}
+
+func (x *DailyTotal) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DailyTotal.ProtoReflect.Descriptor instead.
+func (*DailyTotal) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *DailyTotal) GetCount() uint64 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *DailyTotal) GetAmountCents() int64 {
+	if x != nil {
+		return x.AmountCents
+	}
+	return 0
+}
+
+type DailyEntry struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OrderId       string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	PaymentId     string                 `protobuf:"bytes,2,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
+	Kind          string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
+	JournalId     uint64                 `protobuf:"varint,4,opt,name=journal_id,json=journalId,proto3" json:"journal_id,omitempty"`
+	ReversalOf    uint64                 `protobuf:"varint,5,opt,name=reversal_of,json=reversalOf,proto3" json:"reversal_of,omitempty"`
+	ReceiptId     uint64                 `protobuf:"varint,6,opt,name=receipt_id,json=receiptId,proto3" json:"receipt_id,omitempty"`
+	AmountCents   int64                  `protobuf:"varint,7,opt,name=amount_cents,json=amountCents,proto3" json:"amount_cents,omitempty"`
+	AmountKnown   bool                   `protobuf:"varint,8,opt,name=amount_known,json=amountKnown,proto3" json:"amount_known,omitempty"`
+	OccurredAt    *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=occurred_at,json=occurredAt,proto3" json:"occurred_at,omitempty"`
+	RecordedAt    *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=recorded_at,json=recordedAt,proto3" json:"recorded_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DailyEntry) Reset() {
+	*x = DailyEntry{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DailyEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DailyEntry) ProtoMessage() {}
+
+func (x *DailyEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DailyEntry.ProtoReflect.Descriptor instead.
+func (*DailyEntry) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *DailyEntry) GetOrderId() string {
+	if x != nil {
+		return x.OrderId
+	}
+	return ""
+}
+
+func (x *DailyEntry) GetPaymentId() string {
+	if x != nil {
+		return x.PaymentId
+	}
+	return ""
+}
+
+func (x *DailyEntry) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *DailyEntry) GetJournalId() uint64 {
+	if x != nil {
+		return x.JournalId
+	}
+	return 0
+}
+
+func (x *DailyEntry) GetReversalOf() uint64 {
+	if x != nil {
+		return x.ReversalOf
+	}
+	return 0
+}
+
+func (x *DailyEntry) GetReceiptId() uint64 {
+	if x != nil {
+		return x.ReceiptId
+	}
+	return 0
+}
+
+func (x *DailyEntry) GetAmountCents() int64 {
+	if x != nil {
+		return x.AmountCents
+	}
+	return 0
+}
+
+func (x *DailyEntry) GetAmountKnown() bool {
+	if x != nil {
+		return x.AmountKnown
+	}
+	return false
+}
+
+func (x *DailyEntry) GetOccurredAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.OccurredAt
+	}
+	return nil
+}
+
+func (x *DailyEntry) GetRecordedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.RecordedAt
+	}
+	return nil
+}
+
+type DailyDifference struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OrderId       string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	PaymentId     string                 `protobuf:"bytes,2,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
+	Kind          string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
+	JournalId     uint64                 `protobuf:"varint,4,opt,name=journal_id,json=journalId,proto3" json:"journal_id,omitempty"`
+	ExpectedCents *int64                 `protobuf:"varint,5,opt,name=expected_cents,json=expectedCents,proto3,oneof" json:"expected_cents,omitempty"`
+	ActualCents   *int64                 `protobuf:"varint,6,opt,name=actual_cents,json=actualCents,proto3,oneof" json:"actual_cents,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DailyDifference) Reset() {
+	*x = DailyDifference{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DailyDifference) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DailyDifference) ProtoMessage() {}
+
+func (x *DailyDifference) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DailyDifference.ProtoReflect.Descriptor instead.
+func (*DailyDifference) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *DailyDifference) GetOrderId() string {
+	if x != nil {
+		return x.OrderId
+	}
+	return ""
+}
+
+func (x *DailyDifference) GetPaymentId() string {
+	if x != nil {
+		return x.PaymentId
+	}
+	return ""
+}
+
+func (x *DailyDifference) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *DailyDifference) GetJournalId() uint64 {
+	if x != nil {
+		return x.JournalId
+	}
+	return 0
+}
+
+func (x *DailyDifference) GetExpectedCents() int64 {
+	if x != nil && x.ExpectedCents != nil {
+		return *x.ExpectedCents
+	}
+	return 0
+}
+
+func (x *DailyDifference) GetActualCents() int64 {
+	if x != nil && x.ActualCents != nil {
+		return *x.ActualCents
+	}
+	return 0
+}
+
+type RestockSubscription struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	VoucherId     uint64                 `protobuf:"varint,1,opt,name=voucher_id,json=voucherId,proto3" json:"voucher_id,omitempty"`
+	Active        bool                   `protobuf:"varint,2,opt,name=active,proto3" json:"active,omitempty"`
+	Version       uint64                 `protobuf:"varint,3,opt,name=version,proto3" json:"version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RestockSubscription) Reset() {
+	*x = RestockSubscription{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RestockSubscription) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestockSubscription) ProtoMessage() {}
+
+func (x *RestockSubscription) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RestockSubscription.ProtoReflect.Descriptor instead.
+func (*RestockSubscription) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *RestockSubscription) GetVoucherId() uint64 {
+	if x != nil {
+		return x.VoucherId
+	}
+	return 0
+}
+
+func (x *RestockSubscription) GetActive() bool {
+	if x != nil {
+		return x.Active
+	}
+	return false
+}
+
+func (x *RestockSubscription) GetVersion() uint64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+type RestockAlertListRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Zero opens the first page. Otherwise only IDs below before_id are returned.
+	BeforeId      uint64 `protobuf:"varint,1,opt,name=before_id,json=beforeId,proto3" json:"before_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RestockAlertListRequest) Reset() {
+	*x = RestockAlertListRequest{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RestockAlertListRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestockAlertListRequest) ProtoMessage() {}
+
+func (x *RestockAlertListRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RestockAlertListRequest.ProtoReflect.Descriptor instead.
+func (*RestockAlertListRequest) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *RestockAlertListRequest) GetBeforeId() uint64 {
+	if x != nil {
+		return x.BeforeId
+	}
+	return 0
+}
+
+type RestockAlertPage struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Alerts        []*RestockAlert        `protobuf:"bytes,1,rep,name=alerts,proto3" json:"alerts,omitempty"`
+	NextBeforeId  uint64                 `protobuf:"varint,2,opt,name=next_before_id,json=nextBeforeId,proto3" json:"next_before_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RestockAlertPage) Reset() {
+	*x = RestockAlertPage{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RestockAlertPage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestockAlertPage) ProtoMessage() {}
+
+func (x *RestockAlertPage) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RestockAlertPage.ProtoReflect.Descriptor instead.
+func (*RestockAlertPage) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *RestockAlertPage) GetAlerts() []*RestockAlert {
+	if x != nil {
+		return x.Alerts
+	}
+	return nil
+}
+
+func (x *RestockAlertPage) GetNextBeforeId() uint64 {
+	if x != nil {
+		return x.NextBeforeId
+	}
+	return 0
+}
+
+type RestockAlertID struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RestockAlertID) Reset() {
+	*x = RestockAlertID{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RestockAlertID) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestockAlertID) ProtoMessage() {}
+
+func (x *RestockAlertID) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RestockAlertID.ProtoReflect.Descriptor instead.
+func (*RestockAlertID) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *RestockAlertID) GetId() uint64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+type RestockAlert struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Id             uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	VoucherId      uint64                 `protobuf:"varint,2,opt,name=voucher_id,json=voucherId,proto3" json:"voucher_id,omitempty"`
+	SentAt         *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=sent_at,json=sentAt,proto3" json:"sent_at,omitempty"`
+	ClickedAt      *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=clicked_at,json=clickedAt,proto3" json:"clicked_at,omitempty"`
+	SoldOutAtClick *bool                  `protobuf:"varint,5,opt,name=sold_out_at_click,json=soldOutAtClick,proto3,oneof" json:"sold_out_at_click,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *RestockAlert) Reset() {
+	*x = RestockAlert{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RestockAlert) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestockAlert) ProtoMessage() {}
+
+func (x *RestockAlert) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RestockAlert.ProtoReflect.Descriptor instead.
+func (*RestockAlert) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *RestockAlert) GetId() uint64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *RestockAlert) GetVoucherId() uint64 {
+	if x != nil {
+		return x.VoucherId
+	}
+	return 0
+}
+
+func (x *RestockAlert) GetSentAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.SentAt
+	}
+	return nil
+}
+
+func (x *RestockAlert) GetClickedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ClickedAt
+	}
+	return nil
+}
+
+func (x *RestockAlert) GetSoldOutAtClick() bool {
+	if x != nil && x.SoldOutAtClick != nil {
+		return *x.SoldOutAtClick
+	}
+	return false
+}
+
+type BatchAvailableVouchersRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	ShopIds  []uint64               `protobuf:"varint,1,rep,packed,name=shop_ids,json=shopIds,proto3" json:"shop_ids,omitempty"` // 1 to 50 distinct IDs
+	UseFrom  *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=use_from,json=useFrom,proto3" json:"use_from,omitempty"`
+	UseUntil *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=use_until,json=useUntil,proto3" json:"use_until,omitempty"` // exclusive
+	// Zero returns all matches. For 1..10, return all vouchers of the first
+	// max_shops nonempty shops in shop_ids order, skipping sold-out shops.
+	MaxShops      uint32 `protobuf:"varint,4,opt,name=max_shops,json=maxShops,proto3" json:"max_shops,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BatchAvailableVouchersRequest) Reset() {
+	*x = BatchAvailableVouchersRequest{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BatchAvailableVouchersRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BatchAvailableVouchersRequest) ProtoMessage() {}
+
+func (x *BatchAvailableVouchersRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BatchAvailableVouchersRequest.ProtoReflect.Descriptor instead.
+func (*BatchAvailableVouchersRequest) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *BatchAvailableVouchersRequest) GetShopIds() []uint64 {
+	if x != nil {
+		return x.ShopIds
+	}
+	return nil
+}
+
+func (x *BatchAvailableVouchersRequest) GetUseFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UseFrom
+	}
+	return nil
+}
+
+func (x *BatchAvailableVouchersRequest) GetUseUntil() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UseUntil
+	}
+	return nil
+}
+
+func (x *BatchAvailableVouchersRequest) GetMaxShops() uint32 {
+	if x != nil {
+		return x.MaxShops
+	}
+	return 0
+}
+
+type BatchAvailableVouchersResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*AvailableVoucher    `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BatchAvailableVouchersResponse) Reset() {
+	*x = BatchAvailableVouchersResponse{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BatchAvailableVouchersResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BatchAvailableVouchersResponse) ProtoMessage() {}
+
+func (x *BatchAvailableVouchersResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BatchAvailableVouchersResponse.ProtoReflect.Descriptor instead.
+func (*BatchAvailableVouchersResponse) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *BatchAvailableVouchersResponse) GetItems() []*AvailableVoucher {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+type AvailableVoucher struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	ShopId        uint64                 `protobuf:"varint,2,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	Title         string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	PayValue      uint64                 `protobuf:"varint,4,opt,name=pay_value,json=payValue,proto3" json:"pay_value,omitempty"`
+	ActualValue   int64                  `protobuf:"varint,5,opt,name=actual_value,json=actualValue,proto3" json:"actual_value,omitempty"`
+	StockHint     uint32                 `protobuf:"varint,6,opt,name=stock_hint,json=stockHint,proto3" json:"stock_hint,omitempty"` // aggregate estimate, not a reservation
+	BeginTime     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=begin_time,json=beginTime,proto3" json:"begin_time,omitempty"`
+	EndTime       *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=end_time,json=endTime,proto3" json:"end_time,omitempty"`
+	ValidFrom     *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=valid_from,json=validFrom,proto3" json:"valid_from,omitempty"`
+	ValidUntil    *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=valid_until,json=validUntil,proto3" json:"valid_until,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AvailableVoucher) Reset() {
+	*x = AvailableVoucher{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AvailableVoucher) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AvailableVoucher) ProtoMessage() {}
+
+func (x *AvailableVoucher) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AvailableVoucher.ProtoReflect.Descriptor instead.
+func (*AvailableVoucher) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *AvailableVoucher) GetId() uint64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *AvailableVoucher) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *AvailableVoucher) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *AvailableVoucher) GetPayValue() uint64 {
+	if x != nil {
+		return x.PayValue
+	}
+	return 0
+}
+
+func (x *AvailableVoucher) GetActualValue() int64 {
+	if x != nil {
+		return x.ActualValue
+	}
+	return 0
+}
+
+func (x *AvailableVoucher) GetStockHint() uint32 {
+	if x != nil {
+		return x.StockHint
+	}
+	return 0
+}
+
+func (x *AvailableVoucher) GetBeginTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.BeginTime
+	}
+	return nil
+}
+
+func (x *AvailableVoucher) GetEndTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.EndTime
+	}
+	return nil
+}
+
+func (x *AvailableVoucher) GetValidFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ValidFrom
+	}
+	return nil
+}
+
+func (x *AvailableVoucher) GetValidUntil() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ValidUntil
+	}
+	return nil
+}
+
+type CreateReviewRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OrderId       string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	Stars         int32                  `protobuf:"varint,2,opt,name=stars,proto3" json:"stars,omitempty"`
+	Comment       string                 `protobuf:"bytes,3,opt,name=comment,proto3" json:"comment,omitempty"`
+	RequestId     string                 `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateReviewRequest) Reset() {
+	*x = CreateReviewRequest{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateReviewRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateReviewRequest) ProtoMessage() {}
+
+func (x *CreateReviewRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateReviewRequest.ProtoReflect.Descriptor instead.
+func (*CreateReviewRequest) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *CreateReviewRequest) GetOrderId() string {
+	if x != nil {
+		return x.OrderId
+	}
+	return ""
+}
+
+func (x *CreateReviewRequest) GetStars() int32 {
+	if x != nil {
+		return x.Stars
+	}
+	return 0
+}
+
+func (x *CreateReviewRequest) GetComment() string {
+	if x != nil {
+		return x.Comment
+	}
+	return ""
+}
+
+func (x *CreateReviewRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+type Review struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OrderId       string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	Stars         int32                  `protobuf:"varint,2,opt,name=stars,proto3" json:"stars,omitempty"`
+	Comment       string                 `protobuf:"bytes,3,opt,name=comment,proto3" json:"comment,omitempty"`
+	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Review) Reset() {
+	*x = Review{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Review) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Review) ProtoMessage() {}
+
+func (x *Review) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Review.ProtoReflect.Descriptor instead.
+func (*Review) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *Review) GetOrderId() string {
+	if x != nil {
+		return x.OrderId
+	}
+	return ""
+}
+
+func (x *Review) GetStars() int32 {
+	if x != nil {
+		return x.Stars
+	}
+	return 0
+}
+
+func (x *Review) GetComment() string {
+	if x != nil {
+		return x.Comment
+	}
+	return ""
+}
+
+func (x *Review) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+type RecordExposureRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	VoucherId     uint64                 `protobuf:"varint,1,opt,name=voucher_id,json=voucherId,proto3" json:"voucher_id,omitempty"`
+	RequestId     string                 `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RecordExposureRequest) Reset() {
+	*x = RecordExposureRequest{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecordExposureRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecordExposureRequest) ProtoMessage() {}
+
+func (x *RecordExposureRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecordExposureRequest.ProtoReflect.Descriptor instead.
+func (*RecordExposureRequest) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *RecordExposureRequest) GetVoucherId() uint64 {
+	if x != nil {
+		return x.VoucherId
+	}
+	return 0
+}
+
+func (x *RecordExposureRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+type Exposure struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	VoucherId     uint64                 `protobuf:"varint,1,opt,name=voucher_id,json=voucherId,proto3" json:"voucher_id,omitempty"`
+	OccurredAt    *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=occurred_at,json=occurredAt,proto3" json:"occurred_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Exposure) Reset() {
+	*x = Exposure{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Exposure) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Exposure) ProtoMessage() {}
+
+func (x *Exposure) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Exposure.ProtoReflect.Descriptor instead.
+func (*Exposure) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *Exposure) GetVoucherId() uint64 {
+	if x != nil {
+		return x.VoucherId
+	}
+	return 0
+}
+
+func (x *Exposure) GetOccurredAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.OccurredAt
+	}
+	return nil
+}
+
+type ShopDashboard struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	ShopId           uint64                 `protobuf:"varint,1,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	Date             string                 `protobuf:"bytes,2,opt,name=date,proto3" json:"date,omitempty"`
+	Cutoff           *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=cutoff,proto3" json:"cutoff,omitempty"`
+	Simulated        bool                   `protobuf:"varint,4,opt,name=simulated,proto3" json:"simulated,omitempty"`
+	PosAvailable     bool                   `protobuf:"varint,5,opt,name=pos_available,json=posAvailable,proto3" json:"pos_available,omitempty"`
+	Interviewed      bool                   `protobuf:"varint,6,opt,name=interviewed,proto3" json:"interviewed,omitempty"`
+	ObservedExposure *GrowthMetric          `protobuf:"bytes,7,opt,name=observed_exposure,json=observedExposure,proto3" json:"observed_exposure,omitempty"`
+	Occurred         *GrowthFunnel          `protobuf:"bytes,8,opt,name=occurred,proto3" json:"occurred,omitempty"`
+	Cohort           *GrowthFunnel          `protobuf:"bytes,9,opt,name=cohort,proto3" json:"cohort,omitempty"`
+	Reviews          *ReviewSummary         `protobuf:"bytes,10,opt,name=reviews,proto3" json:"reviews,omitempty"`
+	Differences      []*GrowthDifference    `protobuf:"bytes,11,rep,name=differences,proto3" json:"differences,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *ShopDashboard) Reset() {
+	*x = ShopDashboard{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShopDashboard) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShopDashboard) ProtoMessage() {}
+
+func (x *ShopDashboard) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ShopDashboard.ProtoReflect.Descriptor instead.
+func (*ShopDashboard) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *ShopDashboard) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *ShopDashboard) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+func (x *ShopDashboard) GetCutoff() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Cutoff
+	}
+	return nil
+}
+
+func (x *ShopDashboard) GetSimulated() bool {
+	if x != nil {
+		return x.Simulated
+	}
+	return false
+}
+
+func (x *ShopDashboard) GetPosAvailable() bool {
+	if x != nil {
+		return x.PosAvailable
+	}
+	return false
+}
+
+func (x *ShopDashboard) GetInterviewed() bool {
+	if x != nil {
+		return x.Interviewed
+	}
+	return false
+}
+
+func (x *ShopDashboard) GetObservedExposure() *GrowthMetric {
+	if x != nil {
+		return x.ObservedExposure
+	}
+	return nil
+}
+
+func (x *ShopDashboard) GetOccurred() *GrowthFunnel {
+	if x != nil {
+		return x.Occurred
+	}
+	return nil
+}
+
+func (x *ShopDashboard) GetCohort() *GrowthFunnel {
+	if x != nil {
+		return x.Cohort
+	}
+	return nil
+}
+
+func (x *ShopDashboard) GetReviews() *ReviewSummary {
+	if x != nil {
+		return x.Reviews
+	}
+	return nil
+}
+
+func (x *ShopDashboard) GetDifferences() []*GrowthDifference {
+	if x != nil {
+		return x.Differences
+	}
+	return nil
+}
+
+type GrowthMetric struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Users         uint64                 `protobuf:"varint,1,opt,name=users,proto3" json:"users,omitempty"`
+	Count         uint64                 `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	AmountCents   *int64                 `protobuf:"varint,3,opt,name=amount_cents,json=amountCents,proto3,oneof" json:"amount_cents,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GrowthMetric) Reset() {
+	*x = GrowthMetric{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GrowthMetric) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GrowthMetric) ProtoMessage() {}
+
+func (x *GrowthMetric) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GrowthMetric.ProtoReflect.Descriptor instead.
+func (*GrowthMetric) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *GrowthMetric) GetUsers() uint64 {
+	if x != nil {
+		return x.Users
+	}
+	return 0
+}
+
+func (x *GrowthMetric) GetCount() uint64 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *GrowthMetric) GetAmountCents() int64 {
+	if x != nil && x.AmountCents != nil {
+		return *x.AmountCents
+	}
+	return 0
+}
+
+// Absent stages and totals mean unknown coverage. A known zero is explicit.
+type GrowthFunnel struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Exposure          *GrowthMetric          `protobuf:"bytes,1,opt,name=exposure,proto3" json:"exposure,omitempty"`
+	Claimed           *GrowthMetric          `protobuf:"bytes,2,opt,name=claimed,proto3" json:"claimed,omitempty"`
+	Captured          *GrowthMetric          `protobuf:"bytes,3,opt,name=captured,proto3" json:"captured,omitempty"`
+	Redeemed          *GrowthMetric          `protobuf:"bytes,4,opt,name=redeemed,proto3" json:"redeemed,omitempty"`
+	Refunded          *GrowthMetric          `protobuf:"bytes,5,opt,name=refunded,proto3" json:"refunded,omitempty"`
+	Reversed          *GrowthMetric          `protobuf:"bytes,6,opt,name=reversed,proto3" json:"reversed,omitempty"`
+	FinancialReversal *GrowthMetric          `protobuf:"bytes,7,opt,name=financial_reversal,json=financialReversal,proto3" json:"financial_reversal,omitempty"`
+	DenominatorUsers  *uint64                `protobuf:"varint,8,opt,name=denominator_users,json=denominatorUsers,proto3,oneof" json:"denominator_users,omitempty"`
+	NetCents          *int64                 `protobuf:"varint,9,opt,name=net_cents,json=netCents,proto3,oneof" json:"net_cents,omitempty"`
+	NetRedemptions    *int64                 `protobuf:"varint,10,opt,name=net_redemptions,json=netRedemptions,proto3,oneof" json:"net_redemptions,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *GrowthFunnel) Reset() {
+	*x = GrowthFunnel{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GrowthFunnel) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GrowthFunnel) ProtoMessage() {}
+
+func (x *GrowthFunnel) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GrowthFunnel.ProtoReflect.Descriptor instead.
+func (*GrowthFunnel) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *GrowthFunnel) GetExposure() *GrowthMetric {
+	if x != nil {
+		return x.Exposure
+	}
+	return nil
+}
+
+func (x *GrowthFunnel) GetClaimed() *GrowthMetric {
+	if x != nil {
+		return x.Claimed
+	}
+	return nil
+}
+
+func (x *GrowthFunnel) GetCaptured() *GrowthMetric {
+	if x != nil {
+		return x.Captured
+	}
+	return nil
+}
+
+func (x *GrowthFunnel) GetRedeemed() *GrowthMetric {
+	if x != nil {
+		return x.Redeemed
+	}
+	return nil
+}
+
+func (x *GrowthFunnel) GetRefunded() *GrowthMetric {
+	if x != nil {
+		return x.Refunded
+	}
+	return nil
+}
+
+func (x *GrowthFunnel) GetReversed() *GrowthMetric {
+	if x != nil {
+		return x.Reversed
+	}
+	return nil
+}
+
+func (x *GrowthFunnel) GetFinancialReversal() *GrowthMetric {
+	if x != nil {
+		return x.FinancialReversal
+	}
+	return nil
+}
+
+func (x *GrowthFunnel) GetDenominatorUsers() uint64 {
+	if x != nil && x.DenominatorUsers != nil {
+		return *x.DenominatorUsers
+	}
+	return 0
+}
+
+func (x *GrowthFunnel) GetNetCents() int64 {
+	if x != nil && x.NetCents != nil {
+		return *x.NetCents
+	}
+	return 0
+}
+
+func (x *GrowthFunnel) GetNetRedemptions() int64 {
+	if x != nil && x.NetRedemptions != nil {
+		return *x.NetRedemptions
+	}
+	return 0
+}
+
+type ReviewSummary struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Total         uint64                 `protobuf:"varint,1,opt,name=total,proto3" json:"total,omitempty"`
+	Stars         []uint64               `protobuf:"varint,2,rep,packed,name=stars,proto3" json:"stars,omitempty"` // Five counts, from one to five stars.
+	AfterSale     uint64                 `protobuf:"varint,3,opt,name=after_sale,json=afterSale,proto3" json:"after_sale,omitempty"`
+	Reversed      uint64                 `protobuf:"varint,4,opt,name=reversed,proto3" json:"reversed,omitempty"`
+	Valid         uint64                 `protobuf:"varint,5,opt,name=valid,proto3" json:"valid,omitempty"`
+	Average       *float64               `protobuf:"fixed64,6,opt,name=average,proto3,oneof" json:"average,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReviewSummary) Reset() {
+	*x = ReviewSummary{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReviewSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReviewSummary) ProtoMessage() {}
+
+func (x *ReviewSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReviewSummary.ProtoReflect.Descriptor instead.
+func (*ReviewSummary) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *ReviewSummary) GetTotal() uint64 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+func (x *ReviewSummary) GetStars() []uint64 {
+	if x != nil {
+		return x.Stars
+	}
+	return nil
+}
+
+func (x *ReviewSummary) GetAfterSale() uint64 {
+	if x != nil {
+		return x.AfterSale
+	}
+	return 0
+}
+
+func (x *ReviewSummary) GetReversed() uint64 {
+	if x != nil {
+		return x.Reversed
+	}
+	return 0
+}
+
+func (x *ReviewSummary) GetValid() uint64 {
+	if x != nil {
+		return x.Valid
+	}
+	return 0
+}
+
+func (x *ReviewSummary) GetAverage() float64 {
+	if x != nil && x.Average != nil {
+		return *x.Average
+	}
+	return 0
+}
+
+// Keep this distinct from DailyDifference, which contains raw identifiers.
+type GrowthDifference struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OrderRef      string                 `protobuf:"bytes,1,opt,name=order_ref,json=orderRef,proto3" json:"order_ref,omitempty"`
+	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	ExpectedCents *int64                 `protobuf:"varint,3,opt,name=expected_cents,json=expectedCents,proto3,oneof" json:"expected_cents,omitempty"`
+	ActualCents   *int64                 `protobuf:"varint,4,opt,name=actual_cents,json=actualCents,proto3,oneof" json:"actual_cents,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GrowthDifference) Reset() {
+	*x = GrowthDifference{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GrowthDifference) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GrowthDifference) ProtoMessage() {}
+
+func (x *GrowthDifference) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GrowthDifference.ProtoReflect.Descriptor instead.
+func (*GrowthDifference) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *GrowthDifference) GetOrderRef() string {
+	if x != nil {
+		return x.OrderRef
+	}
+	return ""
+}
+
+func (x *GrowthDifference) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *GrowthDifference) GetExpectedCents() int64 {
+	if x != nil && x.ExpectedCents != nil {
+		return *x.ExpectedCents
+	}
+	return 0
+}
+
+func (x *GrowthDifference) GetActualCents() int64 {
+	if x != nil && x.ActualCents != nil {
+		return *x.ActualCents
+	}
+	return 0
+}
+
+type ExperimentReportRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShopId        uint64                 `protobuf:"varint,1,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	ExperimentId  uint64                 `protobuf:"varint,2,opt,name=experiment_id,json=experimentId,proto3" json:"experiment_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExperimentReportRequest) Reset() {
+	*x = ExperimentReportRequest{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExperimentReportRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExperimentReportRequest) ProtoMessage() {}
+
+func (x *ExperimentReportRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExperimentReportRequest.ProtoReflect.Descriptor instead.
+func (*ExperimentReportRequest) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *ExperimentReportRequest) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *ExperimentReportRequest) GetExperimentId() uint64 {
+	if x != nil {
+		return x.ExperimentId
+	}
+	return 0
+}
+
+type ExperimentReport struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShopId        uint64                 `protobuf:"varint,1,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	ExperimentId  uint64                 `protobuf:"varint,2,opt,name=experiment_id,json=experimentId,proto3" json:"experiment_id,omitempty"`
+	VoucherId     uint64                 `protobuf:"varint,3,opt,name=voucher_id,json=voucherId,proto3" json:"voucher_id,omitempty"`
+	RuleVersion   uint64                 `protobuf:"varint,4,opt,name=rule_version,json=ruleVersion,proto3" json:"rule_version,omitempty"`
+	StartsAt      *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=starts_at,json=startsAt,proto3" json:"starts_at,omitempty"`
+	ObserveUntil  *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=observe_until,json=observeUntil,proto3" json:"observe_until,omitempty"`
+	DataCutoff    *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=data_cutoff,json=dataCutoff,proto3" json:"data_cutoff,omitempty"`
+	MinPerArm     uint64                 `protobuf:"varint,8,opt,name=min_per_arm,json=minPerArm,proto3" json:"min_per_arm,omitempty"`
+	Scope         string                 `protobuf:"bytes,9,opt,name=scope,proto3" json:"scope,omitempty"`
+	TimeZone      string                 `protobuf:"bytes,10,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`
+	Simulated     bool                   `protobuf:"varint,11,opt,name=simulated,proto3" json:"simulated,omitempty"`
+	Inventory     string                 `protobuf:"bytes,12,opt,name=inventory,proto3" json:"inventory,omitempty"`
+	Control       *ExperimentArmFacts    `protobuf:"bytes,13,opt,name=control,proto3" json:"control,omitempty"`
+	Treatment     *ExperimentArmFacts    `protobuf:"bytes,14,opt,name=treatment,proto3" json:"treatment,omitempty"`
+	Reasons       []string               `protobuf:"bytes,15,rep,name=reasons,proto3" json:"reasons,omitempty"`
+	Bootstrap     *ExperimentBootstrap   `protobuf:"bytes,16,opt,name=bootstrap,proto3" json:"bootstrap,omitempty"`
+	Estimate      *ExperimentIncrement   `protobuf:"bytes,17,opt,name=estimate,proto3" json:"estimate,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExperimentReport) Reset() {
+	*x = ExperimentReport{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExperimentReport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExperimentReport) ProtoMessage() {}
+
+func (x *ExperimentReport) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExperimentReport.ProtoReflect.Descriptor instead.
+func (*ExperimentReport) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *ExperimentReport) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *ExperimentReport) GetExperimentId() uint64 {
+	if x != nil {
+		return x.ExperimentId
+	}
+	return 0
+}
+
+func (x *ExperimentReport) GetVoucherId() uint64 {
+	if x != nil {
+		return x.VoucherId
+	}
+	return 0
+}
+
+func (x *ExperimentReport) GetRuleVersion() uint64 {
+	if x != nil {
+		return x.RuleVersion
+	}
+	return 0
+}
+
+func (x *ExperimentReport) GetStartsAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.StartsAt
+	}
+	return nil
+}
+
+func (x *ExperimentReport) GetObserveUntil() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ObserveUntil
+	}
+	return nil
+}
+
+func (x *ExperimentReport) GetDataCutoff() *timestamppb.Timestamp {
+	if x != nil {
+		return x.DataCutoff
+	}
+	return nil
+}
+
+func (x *ExperimentReport) GetMinPerArm() uint64 {
+	if x != nil {
+		return x.MinPerArm
+	}
+	return 0
+}
+
+func (x *ExperimentReport) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
+}
+
+func (x *ExperimentReport) GetTimeZone() string {
+	if x != nil {
+		return x.TimeZone
+	}
+	return ""
+}
+
+func (x *ExperimentReport) GetSimulated() bool {
+	if x != nil {
+		return x.Simulated
+	}
+	return false
+}
+
+func (x *ExperimentReport) GetInventory() string {
+	if x != nil {
+		return x.Inventory
+	}
+	return ""
+}
+
+func (x *ExperimentReport) GetControl() *ExperimentArmFacts {
+	if x != nil {
+		return x.Control
+	}
+	return nil
+}
+
+func (x *ExperimentReport) GetTreatment() *ExperimentArmFacts {
+	if x != nil {
+		return x.Treatment
+	}
+	return nil
+}
+
+func (x *ExperimentReport) GetReasons() []string {
+	if x != nil {
+		return x.Reasons
+	}
+	return nil
+}
+
+func (x *ExperimentReport) GetBootstrap() *ExperimentBootstrap {
+	if x != nil {
+		return x.Bootstrap
+	}
+	return nil
+}
+
+func (x *ExperimentReport) GetEstimate() *ExperimentIncrement {
+	if x != nil {
+		return x.Estimate
+	}
+	return nil
+}
+
+type ExperimentArmFacts struct {
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	Users                uint64                 `protobuf:"varint,1,opt,name=users,proto3" json:"users,omitempty"` // All assigned users, including people with no events.
+	ObservedExposedUsers uint64                 `protobuf:"varint,2,opt,name=observed_exposed_users,json=observedExposedUsers,proto3" json:"observed_exposed_users,omitempty"`
+	ExposedUsers         *uint64                `protobuf:"varint,3,opt,name=exposed_users,json=exposedUsers,proto3,oneof" json:"exposed_users,omitempty"` // Absent until exposure coverage is sealed.
+	OfferUsers           uint64                 `protobuf:"varint,4,opt,name=offer_users,json=offerUsers,proto3" json:"offer_users,omitempty"`
+	ClaimedUsers         uint64                 `protobuf:"varint,5,opt,name=claimed_users,json=claimedUsers,proto3" json:"claimed_users,omitempty"`
+	RedeemedUsers        uint64                 `protobuf:"varint,6,opt,name=redeemed_users,json=redeemedUsers,proto3" json:"redeemed_users,omitempty"`
+	Midday               uint64                 `protobuf:"varint,7,opt,name=midday,proto3" json:"midday,omitempty"`
+	OffPeak              uint64                 `protobuf:"varint,8,opt,name=off_peak,json=offPeak,proto3" json:"off_peak,omitempty"`
+	Evening              uint64                 `protobuf:"varint,9,opt,name=evening,proto3" json:"evening,omitempty"`
+	AllDay               uint64                 `protobuf:"varint,10,opt,name=all_day,json=allDay,proto3" json:"all_day,omitempty"`
+	SubsidyCents         uint64                 `protobuf:"varint,11,opt,name=subsidy_cents,json=subsidyCents,proto3" json:"subsidy_cents,omitempty"`
+	PaidCents            uint64                 `protobuf:"varint,12,opt,name=paid_cents,json=paidCents,proto3" json:"paid_cents,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *ExperimentArmFacts) Reset() {
+	*x = ExperimentArmFacts{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[51]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExperimentArmFacts) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExperimentArmFacts) ProtoMessage() {}
+
+func (x *ExperimentArmFacts) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[51]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExperimentArmFacts.ProtoReflect.Descriptor instead.
+func (*ExperimentArmFacts) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{51}
+}
+
+func (x *ExperimentArmFacts) GetUsers() uint64 {
+	if x != nil {
+		return x.Users
+	}
+	return 0
+}
+
+func (x *ExperimentArmFacts) GetObservedExposedUsers() uint64 {
+	if x != nil {
+		return x.ObservedExposedUsers
+	}
+	return 0
+}
+
+func (x *ExperimentArmFacts) GetExposedUsers() uint64 {
+	if x != nil && x.ExposedUsers != nil {
+		return *x.ExposedUsers
+	}
+	return 0
+}
+
+func (x *ExperimentArmFacts) GetOfferUsers() uint64 {
+	if x != nil {
+		return x.OfferUsers
+	}
+	return 0
+}
+
+func (x *ExperimentArmFacts) GetClaimedUsers() uint64 {
+	if x != nil {
+		return x.ClaimedUsers
+	}
+	return 0
+}
+
+func (x *ExperimentArmFacts) GetRedeemedUsers() uint64 {
+	if x != nil {
+		return x.RedeemedUsers
+	}
+	return 0
+}
+
+func (x *ExperimentArmFacts) GetMidday() uint64 {
+	if x != nil {
+		return x.Midday
+	}
+	return 0
+}
+
+func (x *ExperimentArmFacts) GetOffPeak() uint64 {
+	if x != nil {
+		return x.OffPeak
+	}
+	return 0
+}
+
+func (x *ExperimentArmFacts) GetEvening() uint64 {
+	if x != nil {
+		return x.Evening
+	}
+	return 0
+}
+
+func (x *ExperimentArmFacts) GetAllDay() uint64 {
+	if x != nil {
+		return x.AllDay
+	}
+	return 0
+}
+
+func (x *ExperimentArmFacts) GetSubsidyCents() uint64 {
+	if x != nil {
+		return x.SubsidyCents
+	}
+	return 0
+}
+
+func (x *ExperimentArmFacts) GetPaidCents() uint64 {
+	if x != nil {
+		return x.PaidCents
+	}
+	return 0
+}
+
+type ExperimentBootstrap struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Seed   uint64                 `protobuf:"varint,1,opt,name=seed,proto3" json:"seed,omitempty"`
+	Stream uint64                 `protobuf:"varint,2,opt,name=stream,proto3" json:"stream,omitempty"`
+	Draws  uint32                 `protobuf:"varint,3,opt,name=draws,proto3" json:"draws,omitempty"`
+	// Each 95% interval contains two endpoints, lower then upper.
+	OffPeakInterval []float64 `protobuf:"fixed64,4,rep,packed,name=off_peak_interval,json=offPeakInterval,proto3" json:"off_peak_interval,omitempty"`
+	AllDayInterval  []float64 `protobuf:"fixed64,5,rep,packed,name=all_day_interval,json=allDayInterval,proto3" json:"all_day_interval,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *ExperimentBootstrap) Reset() {
+	*x = ExperimentBootstrap{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExperimentBootstrap) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExperimentBootstrap) ProtoMessage() {}
+
+func (x *ExperimentBootstrap) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExperimentBootstrap.ProtoReflect.Descriptor instead.
+func (*ExperimentBootstrap) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *ExperimentBootstrap) GetSeed() uint64 {
+	if x != nil {
+		return x.Seed
+	}
+	return 0
+}
+
+func (x *ExperimentBootstrap) GetStream() uint64 {
+	if x != nil {
+		return x.Stream
+	}
+	return 0
+}
+
+func (x *ExperimentBootstrap) GetDraws() uint32 {
+	if x != nil {
+		return x.Draws
+	}
+	return 0
+}
+
+func (x *ExperimentBootstrap) GetOffPeakInterval() []float64 {
+	if x != nil {
+		return x.OffPeakInterval
+	}
+	return nil
+}
+
+func (x *ExperimentBootstrap) GetAllDayInterval() []float64 {
+	if x != nil {
+		return x.AllDayInterval
+	}
+	return nil
+}
+
+type ExperimentIncrement struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	OffPeak         float64                `protobuf:"fixed64,1,opt,name=off_peak,json=offPeak,proto3" json:"off_peak,omitempty"`
+	CentsPerOffPeak float64                `protobuf:"fixed64,2,opt,name=cents_per_off_peak,json=centsPerOffPeak,proto3" json:"cents_per_off_peak,omitempty"`
+	AllDay          *float64               `protobuf:"fixed64,3,opt,name=all_day,json=allDay,proto3,oneof" json:"all_day,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *ExperimentIncrement) Reset() {
+	*x = ExperimentIncrement{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExperimentIncrement) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExperimentIncrement) ProtoMessage() {}
+
+func (x *ExperimentIncrement) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExperimentIncrement.ProtoReflect.Descriptor instead.
+func (*ExperimentIncrement) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{53}
+}
+
+func (x *ExperimentIncrement) GetOffPeak() float64 {
+	if x != nil {
+		return x.OffPeak
+	}
+	return 0
+}
+
+func (x *ExperimentIncrement) GetCentsPerOffPeak() float64 {
+	if x != nil {
+		return x.CentsPerOffPeak
+	}
+	return 0
+}
+
+func (x *ExperimentIncrement) GetAllDay() float64 {
+	if x != nil && x.AllDay != nil {
+		return *x.AllDay
+	}
+	return 0
+}
+
+// Only the Gateway supplies the authenticated owner through RPC metadata.
+type CampaignRulesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShopId        uint64                 `protobuf:"varint,1,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	ExperimentId  uint64                 `protobuf:"varint,2,opt,name=experiment_id,json=experimentId,proto3" json:"experiment_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CampaignRulesRequest) Reset() {
+	*x = CampaignRulesRequest{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CampaignRulesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CampaignRulesRequest) ProtoMessage() {}
+
+func (x *CampaignRulesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CampaignRulesRequest.ProtoReflect.Descriptor instead.
+func (*CampaignRulesRequest) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *CampaignRulesRequest) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *CampaignRulesRequest) GetExperimentId() uint64 {
+	if x != nil {
+		return x.ExperimentId
+	}
+	return 0
+}
+
+type DraftCampaignRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShopId        uint64                 `protobuf:"varint,1,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	ExperimentId  uint64                 `protobuf:"varint,2,opt,name=experiment_id,json=experimentId,proto3" json:"experiment_id,omitempty"`
+	Date          string                 `protobuf:"bytes,3,opt,name=date,proto3" json:"date,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DraftCampaignRequest) Reset() {
+	*x = DraftCampaignRequest{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DraftCampaignRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DraftCampaignRequest) ProtoMessage() {}
+
+func (x *DraftCampaignRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DraftCampaignRequest.ProtoReflect.Descriptor instead.
+func (*DraftCampaignRequest) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{55}
+}
+
+func (x *DraftCampaignRequest) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *DraftCampaignRequest) GetExperimentId() uint64 {
+	if x != nil {
+		return x.ExperimentId
+	}
+	return 0
+}
+
+func (x *DraftCampaignRequest) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+type CampaignForm struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShopId        uint64                 `protobuf:"varint,1,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	ExperimentId  uint64                 `protobuf:"varint,2,opt,name=experiment_id,json=experimentId,proto3" json:"experiment_id,omitempty"`
+	VoucherId     uint64                 `protobuf:"varint,3,opt,name=voucher_id,json=voucherId,proto3" json:"voucher_id,omitempty"`
+	RuleVersion   uint64                 `protobuf:"varint,4,opt,name=rule_version,json=ruleVersion,proto3" json:"rule_version,omitempty"`
+	Segment       string                 `protobuf:"bytes,5,opt,name=segment,proto3" json:"segment,omitempty"`
+	StartsAt      *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=starts_at,json=startsAt,proto3" json:"starts_at,omitempty"`
+	ClaimUntil    *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=claim_until,json=claimUntil,proto3" json:"claim_until,omitempty"`
+	ObserveUntil  *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=observe_until,json=observeUntil,proto3" json:"observe_until,omitempty"`
+	BudgetCents   uint64                 `protobuf:"varint,9,opt,name=budget_cents,json=budgetCents,proto3" json:"budget_cents,omitempty"`
+	DiscountCents uint64                 `protobuf:"varint,10,opt,name=discount_cents,json=discountCents,proto3" json:"discount_cents,omitempty"`
+	QuotaCount    uint64                 `protobuf:"varint,11,opt,name=quota_count,json=quotaCount,proto3" json:"quota_count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CampaignForm) Reset() {
+	*x = CampaignForm{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[56]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CampaignForm) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CampaignForm) ProtoMessage() {}
+
+func (x *CampaignForm) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[56]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CampaignForm.ProtoReflect.Descriptor instead.
+func (*CampaignForm) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{56}
+}
+
+func (x *CampaignForm) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *CampaignForm) GetExperimentId() uint64 {
+	if x != nil {
+		return x.ExperimentId
+	}
+	return 0
+}
+
+func (x *CampaignForm) GetVoucherId() uint64 {
+	if x != nil {
+		return x.VoucherId
+	}
+	return 0
+}
+
+func (x *CampaignForm) GetRuleVersion() uint64 {
+	if x != nil {
+		return x.RuleVersion
+	}
+	return 0
+}
+
+func (x *CampaignForm) GetSegment() string {
+	if x != nil {
+		return x.Segment
+	}
+	return ""
+}
+
+func (x *CampaignForm) GetStartsAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.StartsAt
+	}
+	return nil
+}
+
+func (x *CampaignForm) GetClaimUntil() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ClaimUntil
+	}
+	return nil
+}
+
+func (x *CampaignForm) GetObserveUntil() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ObserveUntil
+	}
+	return nil
+}
+
+func (x *CampaignForm) GetBudgetCents() uint64 {
+	if x != nil {
+		return x.BudgetCents
+	}
+	return 0
+}
+
+func (x *CampaignForm) GetDiscountCents() uint64 {
+	if x != nil {
+		return x.DiscountCents
+	}
+	return 0
+}
+
+func (x *CampaignForm) GetQuotaCount() uint64 {
+	if x != nil {
+		return x.QuotaCount
+	}
+	return 0
+}
+
+type CampaignRules struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	Form                  *CampaignForm          `protobuf:"bytes,1,opt,name=form,proto3" json:"form,omitempty"`
+	ExpiresAt             *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	Date                  string                 `protobuf:"bytes,3,opt,name=date,proto3" json:"date,omitempty"`
+	ReferenceExperimentId uint64                 `protobuf:"varint,4,opt,name=reference_experiment_id,json=referenceExperimentId,proto3" json:"reference_experiment_id,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *CampaignRules) Reset() {
+	*x = CampaignRules{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[57]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CampaignRules) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CampaignRules) ProtoMessage() {}
+
+func (x *CampaignRules) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[57]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CampaignRules.ProtoReflect.Descriptor instead.
+func (*CampaignRules) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{57}
+}
+
+func (x *CampaignRules) GetForm() *CampaignForm {
+	if x != nil {
+		return x.Form
+	}
+	return nil
+}
+
+func (x *CampaignRules) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+func (x *CampaignRules) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+func (x *CampaignRules) GetReferenceExperimentId() uint64 {
+	if x != nil {
+		return x.ReferenceExperimentId
+	}
+	return 0
+}
+
+type PreviewCampaignRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShopId        uint64                 `protobuf:"varint,1,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	ExperimentId  uint64                 `protobuf:"varint,2,opt,name=experiment_id,json=experimentId,proto3" json:"experiment_id,omitempty"`
+	RequestId     string                 `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Form          *CampaignForm          `protobuf:"bytes,4,opt,name=form,proto3" json:"form,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreviewCampaignRequest) Reset() {
+	*x = PreviewCampaignRequest{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewCampaignRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewCampaignRequest) ProtoMessage() {}
+
+func (x *PreviewCampaignRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewCampaignRequest.ProtoReflect.Descriptor instead.
+func (*PreviewCampaignRequest) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{58}
+}
+
+func (x *PreviewCampaignRequest) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *PreviewCampaignRequest) GetExperimentId() uint64 {
+	if x != nil {
+		return x.ExperimentId
+	}
+	return 0
+}
+
+func (x *PreviewCampaignRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *PreviewCampaignRequest) GetForm() *CampaignForm {
+	if x != nil {
+		return x.Form
+	}
+	return nil
+}
+
+type CampaignPreview struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Form          *CampaignForm          `protobuf:"bytes,2,opt,name=form,proto3" json:"form,omitempty"`
+	ApprovalId    string                 `protobuf:"bytes,3,opt,name=approval_id,json=approvalId,proto3" json:"approval_id,omitempty"`
+	Digest        string                 `protobuf:"bytes,4,opt,name=digest,proto3" json:"digest,omitempty"`
+	OriginalCents uint64                 `protobuf:"varint,5,opt,name=original_cents,json=originalCents,proto3" json:"original_cents,omitempty"`
+	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CampaignPreview) Reset() {
+	*x = CampaignPreview{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CampaignPreview) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CampaignPreview) ProtoMessage() {}
+
+func (x *CampaignPreview) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CampaignPreview.ProtoReflect.Descriptor instead.
+func (*CampaignPreview) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *CampaignPreview) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *CampaignPreview) GetForm() *CampaignForm {
+	if x != nil {
+		return x.Form
+	}
+	return nil
+}
+
+func (x *CampaignPreview) GetApprovalId() string {
+	if x != nil {
+		return x.ApprovalId
+	}
+	return ""
+}
+
+func (x *CampaignPreview) GetDigest() string {
+	if x != nil {
+		return x.Digest
+	}
+	return ""
+}
+
+func (x *CampaignPreview) GetOriginalCents() uint64 {
+	if x != nil {
+		return x.OriginalCents
+	}
+	return 0
+}
+
+func (x *CampaignPreview) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+type PublishCampaignRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShopId        uint64                 `protobuf:"varint,1,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	ExperimentId  uint64                 `protobuf:"varint,2,opt,name=experiment_id,json=experimentId,proto3" json:"experiment_id,omitempty"`
+	RequestId     string                 `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Form          *CampaignForm          `protobuf:"bytes,4,opt,name=form,proto3" json:"form,omitempty"`
+	ApprovalId    string                 `protobuf:"bytes,5,opt,name=approval_id,json=approvalId,proto3" json:"approval_id,omitempty"`
+	Digest        string                 `protobuf:"bytes,6,opt,name=digest,proto3" json:"digest,omitempty"`
+	Confirmed     bool                   `protobuf:"varint,7,opt,name=confirmed,proto3" json:"confirmed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PublishCampaignRequest) Reset() {
+	*x = PublishCampaignRequest{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PublishCampaignRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PublishCampaignRequest) ProtoMessage() {}
+
+func (x *PublishCampaignRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PublishCampaignRequest.ProtoReflect.Descriptor instead.
+func (*PublishCampaignRequest) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *PublishCampaignRequest) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *PublishCampaignRequest) GetExperimentId() uint64 {
+	if x != nil {
+		return x.ExperimentId
+	}
+	return 0
+}
+
+func (x *PublishCampaignRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *PublishCampaignRequest) GetForm() *CampaignForm {
+	if x != nil {
+		return x.Form
+	}
+	return nil
+}
+
+func (x *PublishCampaignRequest) GetApprovalId() string {
+	if x != nil {
+		return x.ApprovalId
+	}
+	return ""
+}
+
+func (x *PublishCampaignRequest) GetDigest() string {
+	if x != nil {
+		return x.Digest
+	}
+	return ""
+}
+
+func (x *PublishCampaignRequest) GetConfirmed() bool {
+	if x != nil {
+		return x.Confirmed
+	}
+	return false
+}
+
+type CampaignReceipt struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	ShopId        uint64                 `protobuf:"varint,2,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	ExperimentId  uint64                 `protobuf:"varint,3,opt,name=experiment_id,json=experimentId,proto3" json:"experiment_id,omitempty"`
+	RuleVersion   uint64                 `protobuf:"varint,4,opt,name=rule_version,json=ruleVersion,proto3" json:"rule_version,omitempty"`
+	PublishedAt   *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=published_at,json=publishedAt,proto3" json:"published_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CampaignReceipt) Reset() {
+	*x = CampaignReceipt{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CampaignReceipt) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CampaignReceipt) ProtoMessage() {}
+
+func (x *CampaignReceipt) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CampaignReceipt.ProtoReflect.Descriptor instead.
+func (*CampaignReceipt) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *CampaignReceipt) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *CampaignReceipt) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *CampaignReceipt) GetExperimentId() uint64 {
+	if x != nil {
+		return x.ExperimentId
+	}
+	return 0
+}
+
+func (x *CampaignReceipt) GetRuleVersion() uint64 {
+	if x != nil {
+		return x.RuleVersion
+	}
+	return 0
+}
+
+func (x *CampaignReceipt) GetPublishedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.PublishedAt
+	}
+	return nil
+}
+
+type CampaignDraft struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Diagnosis     *CampaignDiagnosis     `protobuf:"bytes,1,opt,name=diagnosis,proto3" json:"diagnosis,omitempty"`
+	Form          *CampaignForm          `protobuf:"bytes,2,opt,name=form,proto3" json:"form,omitempty"`
+	Fallback      string                 `protobuf:"bytes,3,opt,name=fallback,proto3" json:"fallback,omitempty"`
+	Tools         []string               `protobuf:"bytes,4,rep,name=tools,proto3" json:"tools,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CampaignDraft) Reset() {
+	*x = CampaignDraft{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CampaignDraft) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CampaignDraft) ProtoMessage() {}
+
+func (x *CampaignDraft) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CampaignDraft.ProtoReflect.Descriptor instead.
+func (*CampaignDraft) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *CampaignDraft) GetDiagnosis() *CampaignDiagnosis {
+	if x != nil {
+		return x.Diagnosis
+	}
+	return nil
+}
+
+func (x *CampaignDraft) GetForm() *CampaignForm {
+	if x != nil {
+		return x.Form
+	}
+	return nil
+}
+
+func (x *CampaignDraft) GetFallback() string {
+	if x != nil {
+		return x.Fallback
+	}
+	return ""
+}
+
+func (x *CampaignDraft) GetTools() []string {
+	if x != nil {
+		return x.Tools
+	}
+	return nil
+}
+
+type CampaignDiagnosis struct {
+	state                 protoimpl.MessageState  `protogen:"open.v1"`
+	ShopId                uint64                  `protobuf:"varint,1,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	ExperimentId          uint64                  `protobuf:"varint,2,opt,name=experiment_id,json=experimentId,proto3" json:"experiment_id,omitempty"`
+	RuleVersion           uint64                  `protobuf:"varint,3,opt,name=rule_version,json=ruleVersion,proto3" json:"rule_version,omitempty"`
+	ReferenceExperimentId uint64                  `protobuf:"varint,4,opt,name=reference_experiment_id,json=referenceExperimentId,proto3" json:"reference_experiment_id,omitempty"`
+	Date                  string                  `protobuf:"bytes,5,opt,name=date,proto3" json:"date,omitempty"`
+	TimeZone              string                  `protobuf:"bytes,6,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`
+	Simulated             bool                    `protobuf:"varint,7,opt,name=simulated,proto3" json:"simulated,omitempty"`
+	Dashboard             *CampaignDashboardFacts `protobuf:"bytes,8,opt,name=dashboard,proto3" json:"dashboard,omitempty"`
+	Reference             *CampaignReferenceFacts `protobuf:"bytes,9,opt,name=reference,proto3" json:"reference,omitempty"`
+	Reasons               []string                `protobuf:"bytes,10,rep,name=reasons,proto3" json:"reasons,omitempty"`
+	// A missing sale check is not a decision about the current voucher.
+	TargetSaleAvailable *bool `protobuf:"varint,11,opt,name=target_sale_available,json=targetSaleAvailable,proto3,oneof" json:"target_sale_available,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *CampaignDiagnosis) Reset() {
+	*x = CampaignDiagnosis{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CampaignDiagnosis) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CampaignDiagnosis) ProtoMessage() {}
+
+func (x *CampaignDiagnosis) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CampaignDiagnosis.ProtoReflect.Descriptor instead.
+func (*CampaignDiagnosis) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *CampaignDiagnosis) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *CampaignDiagnosis) GetExperimentId() uint64 {
+	if x != nil {
+		return x.ExperimentId
+	}
+	return 0
+}
+
+func (x *CampaignDiagnosis) GetRuleVersion() uint64 {
+	if x != nil {
+		return x.RuleVersion
+	}
+	return 0
+}
+
+func (x *CampaignDiagnosis) GetReferenceExperimentId() uint64 {
+	if x != nil {
+		return x.ReferenceExperimentId
+	}
+	return 0
+}
+
+func (x *CampaignDiagnosis) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+func (x *CampaignDiagnosis) GetTimeZone() string {
+	if x != nil {
+		return x.TimeZone
+	}
+	return ""
+}
+
+func (x *CampaignDiagnosis) GetSimulated() bool {
+	if x != nil {
+		return x.Simulated
+	}
+	return false
+}
+
+func (x *CampaignDiagnosis) GetDashboard() *CampaignDashboardFacts {
+	if x != nil {
+		return x.Dashboard
+	}
+	return nil
+}
+
+func (x *CampaignDiagnosis) GetReference() *CampaignReferenceFacts {
+	if x != nil {
+		return x.Reference
+	}
+	return nil
+}
+
+func (x *CampaignDiagnosis) GetReasons() []string {
+	if x != nil {
+		return x.Reasons
+	}
+	return nil
+}
+
+func (x *CampaignDiagnosis) GetTargetSaleAvailable() bool {
+	if x != nil && x.TargetSaleAvailable != nil {
+		return *x.TargetSaleAvailable
+	}
+	return false
+}
+
+type CampaignDashboardFacts struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Source   string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	StartsAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=starts_at,json=startsAt,proto3" json:"starts_at,omitempty"`
+	EndsAt   *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=ends_at,json=endsAt,proto3" json:"ends_at,omitempty"`
+	Cutoff   *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=cutoff,proto3" json:"cutoff,omitempty"`
+	// Preserve explicit zero and false. The Gateway requires these fields.
+	ObservedExposureUsers *uint64 `protobuf:"varint,5,opt,name=observed_exposure_users,json=observedExposureUsers,proto3,oneof" json:"observed_exposure_users,omitempty"`
+	ObservedExposureCount *uint64 `protobuf:"varint,6,opt,name=observed_exposure_count,json=observedExposureCount,proto3,oneof" json:"observed_exposure_count,omitempty"`
+	ExposureSealed        *bool   `protobuf:"varint,7,opt,name=exposure_sealed,json=exposureSealed,proto3,oneof" json:"exposure_sealed,omitempty"`
+	Claimed               *uint64 `protobuf:"varint,8,opt,name=claimed,proto3,oneof" json:"claimed,omitempty"`
+	Captured              *uint64 `protobuf:"varint,9,opt,name=captured,proto3,oneof" json:"captured,omitempty"`
+	Refunded              *uint64 `protobuf:"varint,10,opt,name=refunded,proto3,oneof" json:"refunded,omitempty"`
+	FinancialReversals    *uint64 `protobuf:"varint,11,opt,name=financial_reversals,json=financialReversals,proto3,oneof" json:"financial_reversals,omitempty"`
+	Redeemed              *uint64 `protobuf:"varint,12,opt,name=redeemed,proto3,oneof" json:"redeemed,omitempty"`
+	Reversed              *uint64 `protobuf:"varint,13,opt,name=reversed,proto3,oneof" json:"reversed,omitempty"`
+	NetRedemptions        *int64  `protobuf:"varint,14,opt,name=net_redemptions,json=netRedemptions,proto3,oneof" json:"net_redemptions,omitempty"`
+	Differences           *uint32 `protobuf:"varint,15,opt,name=differences,proto3,oneof" json:"differences,omitempty"`
+	PaymentDifferences    *uint32 `protobuf:"varint,16,opt,name=payment_differences,json=paymentDifferences,proto3,oneof" json:"payment_differences,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *CampaignDashboardFacts) Reset() {
+	*x = CampaignDashboardFacts{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[64]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CampaignDashboardFacts) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CampaignDashboardFacts) ProtoMessage() {}
+
+func (x *CampaignDashboardFacts) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[64]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CampaignDashboardFacts.ProtoReflect.Descriptor instead.
+func (*CampaignDashboardFacts) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{64}
+}
+
+func (x *CampaignDashboardFacts) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *CampaignDashboardFacts) GetStartsAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.StartsAt
+	}
+	return nil
+}
+
+func (x *CampaignDashboardFacts) GetEndsAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.EndsAt
+	}
+	return nil
+}
+
+func (x *CampaignDashboardFacts) GetCutoff() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Cutoff
+	}
+	return nil
+}
+
+func (x *CampaignDashboardFacts) GetObservedExposureUsers() uint64 {
+	if x != nil && x.ObservedExposureUsers != nil {
+		return *x.ObservedExposureUsers
+	}
+	return 0
+}
+
+func (x *CampaignDashboardFacts) GetObservedExposureCount() uint64 {
+	if x != nil && x.ObservedExposureCount != nil {
+		return *x.ObservedExposureCount
+	}
+	return 0
+}
+
+func (x *CampaignDashboardFacts) GetExposureSealed() bool {
+	if x != nil && x.ExposureSealed != nil {
+		return *x.ExposureSealed
+	}
+	return false
+}
+
+func (x *CampaignDashboardFacts) GetClaimed() uint64 {
+	if x != nil && x.Claimed != nil {
+		return *x.Claimed
+	}
+	return 0
+}
+
+func (x *CampaignDashboardFacts) GetCaptured() uint64 {
+	if x != nil && x.Captured != nil {
+		return *x.Captured
+	}
+	return 0
+}
+
+func (x *CampaignDashboardFacts) GetRefunded() uint64 {
+	if x != nil && x.Refunded != nil {
+		return *x.Refunded
+	}
+	return 0
+}
+
+func (x *CampaignDashboardFacts) GetFinancialReversals() uint64 {
+	if x != nil && x.FinancialReversals != nil {
+		return *x.FinancialReversals
+	}
+	return 0
+}
+
+func (x *CampaignDashboardFacts) GetRedeemed() uint64 {
+	if x != nil && x.Redeemed != nil {
+		return *x.Redeemed
+	}
+	return 0
+}
+
+func (x *CampaignDashboardFacts) GetReversed() uint64 {
+	if x != nil && x.Reversed != nil {
+		return *x.Reversed
+	}
+	return 0
+}
+
+func (x *CampaignDashboardFacts) GetNetRedemptions() int64 {
+	if x != nil && x.NetRedemptions != nil {
+		return *x.NetRedemptions
+	}
+	return 0
+}
+
+func (x *CampaignDashboardFacts) GetDifferences() uint32 {
+	if x != nil && x.Differences != nil {
+		return *x.Differences
+	}
+	return 0
+}
+
+func (x *CampaignDashboardFacts) GetPaymentDifferences() uint32 {
+	if x != nil && x.PaymentDifferences != nil {
+		return *x.PaymentDifferences
+	}
+	return 0
+}
+
+type CampaignReferenceFacts struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Source           string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	ExperimentId     uint64                 `protobuf:"varint,2,opt,name=experiment_id,json=experimentId,proto3" json:"experiment_id,omitempty"`
+	RuleVersion      uint64                 `protobuf:"varint,3,opt,name=rule_version,json=ruleVersion,proto3" json:"rule_version,omitempty"`
+	StartsAt         *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=starts_at,json=startsAt,proto3" json:"starts_at,omitempty"`
+	ObserveUntil     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=observe_until,json=observeUntil,proto3" json:"observe_until,omitempty"`
+	DataCutoff       *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=data_cutoff,json=dataCutoff,proto3" json:"data_cutoff,omitempty"`
+	Inventory        string                 `protobuf:"bytes,7,opt,name=inventory,proto3" json:"inventory,omitempty"`
+	MinPerArm        *uint64                `protobuf:"varint,8,opt,name=min_per_arm,json=minPerArm,proto3,oneof" json:"min_per_arm,omitempty"`
+	ControlUsers     *uint64                `protobuf:"varint,9,opt,name=control_users,json=controlUsers,proto3,oneof" json:"control_users,omitempty"`
+	TreatmentUsers   *uint64                `protobuf:"varint,10,opt,name=treatment_users,json=treatmentUsers,proto3,oneof" json:"treatment_users,omitempty"`
+	OffPeakSupported *bool                  `protobuf:"varint,11,opt,name=off_peak_supported,json=offPeakSupported,proto3,oneof" json:"off_peak_supported,omitempty"`
+	LiftSupported    *bool                  `protobuf:"varint,12,opt,name=lift_supported,json=liftSupported,proto3,oneof" json:"lift_supported,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *CampaignReferenceFacts) Reset() {
+	*x = CampaignReferenceFacts{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CampaignReferenceFacts) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CampaignReferenceFacts) ProtoMessage() {}
+
+func (x *CampaignReferenceFacts) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CampaignReferenceFacts.ProtoReflect.Descriptor instead.
+func (*CampaignReferenceFacts) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{65}
+}
+
+func (x *CampaignReferenceFacts) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *CampaignReferenceFacts) GetExperimentId() uint64 {
+	if x != nil {
+		return x.ExperimentId
+	}
+	return 0
+}
+
+func (x *CampaignReferenceFacts) GetRuleVersion() uint64 {
+	if x != nil {
+		return x.RuleVersion
+	}
+	return 0
+}
+
+func (x *CampaignReferenceFacts) GetStartsAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.StartsAt
+	}
+	return nil
+}
+
+func (x *CampaignReferenceFacts) GetObserveUntil() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ObserveUntil
+	}
+	return nil
+}
+
+func (x *CampaignReferenceFacts) GetDataCutoff() *timestamppb.Timestamp {
+	if x != nil {
+		return x.DataCutoff
+	}
+	return nil
+}
+
+func (x *CampaignReferenceFacts) GetInventory() string {
+	if x != nil {
+		return x.Inventory
+	}
+	return ""
+}
+
+func (x *CampaignReferenceFacts) GetMinPerArm() uint64 {
+	if x != nil && x.MinPerArm != nil {
+		return *x.MinPerArm
+	}
+	return 0
+}
+
+func (x *CampaignReferenceFacts) GetControlUsers() uint64 {
+	if x != nil && x.ControlUsers != nil {
+		return *x.ControlUsers
+	}
+	return 0
+}
+
+func (x *CampaignReferenceFacts) GetTreatmentUsers() uint64 {
+	if x != nil && x.TreatmentUsers != nil {
+		return *x.TreatmentUsers
+	}
+	return 0
+}
+
+func (x *CampaignReferenceFacts) GetOffPeakSupported() bool {
+	if x != nil && x.OffPeakSupported != nil {
+		return *x.OffPeakSupported
+	}
+	return false
+}
+
+func (x *CampaignReferenceFacts) GetLiftSupported() bool {
+	if x != nil && x.LiftSupported != nil {
+		return *x.LiftSupported
+	}
+	return false
 }
 
 var File_app_trade_rpc_trade_proto protoreflect.FileDescriptor
@@ -1019,7 +5048,7 @@ const file_app_trade_rpc_trade_proto_rawDesc = "" +
 	"\n" +
 	"_sub_titleB\b\n" +
 	"\x06_rulesB\b\n" +
-	"\x06_stock\"\xcf\x03\n" +
+	"\x06_stock\"\x90\x04\n" +
 	"\x14CreateVoucherRequest\x12\x17\n" +
 	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12 \n" +
@@ -1034,10 +5063,69 @@ const file_app_trade_rpc_trade_proto_rawDesc = "" +
 	"\bend_time\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\x12\x18\n" +
 	"\aseckill\x18\v \x01(\bR\aseckill\x12'\n" +
-	"\x0fidempotency_key\x18\f \x01(\tR\x0eidempotencyKeyB\f\n" +
+	"\x0fidempotency_key\x18\f \x01(\tR\x0eidempotencyKey\x12?\n" +
+	"\n" +
+	"redemption\x18\r \x01(\v2\x1f.hmdp.trade.v1.RedemptionWindowR\n" +
+	"redemptionB\f\n" +
 	"\n" +
 	"_sub_titleB\b\n" +
-	"\x06_rules\".\n" +
+	"\x06_rules\"t\n" +
+	"\x10RedemptionWindow\x12.\n" +
+	"\x04from\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04from\x120\n" +
+	"\x05until\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\"\\\n" +
+	"\vVoucherCode\x12\x12\n" +
+	"\x04code\x18\x01 \x01(\tR\x04code\x129\n" +
+	"\n" +
+	"expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"C\n" +
+	"\x14VerifyVoucherRequest\x12\x17\n" +
+	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12\x12\n" +
+	"\x04code\x18\x02 \x01(\tR\x04code\"\xc5\x01\n" +
+	"\x13VoucherVerification\x12\x17\n" +
+	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12\x1d\n" +
+	"\n" +
+	"voucher_id\x18\x02 \x01(\x04R\tvoucherId\x129\n" +
+	"\n" +
+	"valid_from\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tvalidFrom\x12;\n" +
+	"\vvalid_until\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"validUntil\"b\n" +
+	"\x14RedeemVoucherRequest\x12\x17\n" +
+	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12\x12\n" +
+	"\x04code\x18\x02 \x01(\tR\x04code\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"9\n" +
+	"\x18RedemptionReceiptRequest\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\"\xb7\x01\n" +
+	"\x11RedemptionReceipt\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x17\n" +
+	"\ashop_id\x18\x02 \x01(\x04R\x06shopId\x12\x1d\n" +
+	"\n" +
+	"voucher_id\x18\x03 \x01(\x04R\tvoucherId\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\x12;\n" +
+	"\vredeemed_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"redeemedAt\"z\n" +
+	"\x11ClaimOfferRequest\x12#\n" +
+	"\rexperiment_id\x18\x01 \x01(\x04R\fexperimentId\x12\x1d\n" +
+	"\n" +
+	"voucher_id\x18\x02 \x01(\x04R\tvoucherId\x12!\n" +
+	"\frule_version\x18\x03 \x01(\x04R\vruleVersion\"\xb7\x02\n" +
+	"\x05Offer\x12\x19\n" +
+	"\boffer_id\x18\x01 \x01(\tR\aofferId\x12#\n" +
+	"\rexperiment_id\x18\x02 \x01(\x04R\fexperimentId\x12\x1d\n" +
+	"\n" +
+	"voucher_id\x18\x03 \x01(\x04R\tvoucherId\x12!\n" +
+	"\frule_version\x18\x04 \x01(\x04R\vruleVersion\x12%\n" +
+	"\x0eoriginal_cents\x18\x05 \x01(\x04R\roriginalCents\x12%\n" +
+	"\x0ediscount_cents\x18\x06 \x01(\x04R\rdiscountCents\x12#\n" +
+	"\rpayable_cents\x18\a \x01(\x04R\fpayableCents\x129\n" +
+	"\n" +
+	"expires_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"u\n" +
+	"\x16SubmitWithOfferRequest\x12\x1d\n" +
+	"\n" +
+	"voucher_id\x18\x01 \x01(\x04R\tvoucherId\x12\x19\n" +
+	"\boffer_id\x18\x02 \x01(\tR\aofferId\x12!\n" +
+	"\frule_version\x18\x03 \x01(\x04R\vruleVersion\".\n" +
 	"\rSubmitRequest\x12\x1d\n" +
 	"\n" +
 	"voucher_id\x18\x01 \x01(\tR\tvoucherId\"b\n" +
@@ -1052,7 +5140,7 @@ const file_app_trade_rpc_trade_proto_rawDesc = "" +
 	"\x10OrderListRequest\x12\x12\n" +
 	"\x04page\x18\x01 \x01(\rR\x04page\"7\n" +
 	"\tOrderList\x12*\n" +
-	"\x05items\x18\x01 \x03(\v2\x14.hmdp.trade.v1.OrderR\x05items\"\xfa\x01\n" +
+	"\x05items\x18\x01 \x03(\v2\x14.hmdp.trade.v1.OrderR\x05items\"\xc2\x02\n" +
 	"\x05Order\x12\x19\n" +
 	"\border_id\x18\x01 \x01(\tR\aorderId\x12\x1d\n" +
 	"\n" +
@@ -1061,7 +5149,9 @@ const file_app_trade_rpc_trade_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12=\n" +
 	"\fcancelled_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\vcancelledAt\x12%\n" +
-	"\x0epayment_status\x18\x06 \x01(\tR\rpaymentStatus\"N\n" +
+	"\x0epayment_status\x18\x06 \x01(\tR\rpaymentStatus\x120\n" +
+	"\x11redemption_status\x18\a \x01(\tH\x00R\x10redemptionStatus\x88\x01\x01B\x14\n" +
+	"\x12_redemption_status\"N\n" +
 	"\x13StartPaymentRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12'\n" +
 	"\x0fidempotency_key\x18\x02 \x01(\tR\x0eidempotencyKey\"\x80\x01\n" +
@@ -1079,7 +5169,377 @@ const file_app_trade_rpc_trade_proto_rawDesc = "" +
 	"voucher_id\x18\x01 \x01(\x04R\tvoucherId\x12\x1f\n" +
 	"\vretry_after\x18\x02 \x01(\rR\n" +
 	"retryAfter\x12%\n" +
-	"\x0epublic_message\x18\x03 \x01(\tR\rpublicMessage2\xca\x04\n" +
+	"\x0epublic_message\x18\x03 \x01(\tR\rpublicMessage\"g\n" +
+	"\x14MerchantStaffRequest\x12\x17\n" +
+	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12\x17\n" +
+	"\auser_id\x18\x02 \x01(\x04R\x06userId\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\xaf\x01\n" +
+	"\x12StaffAuthorization\x12\x17\n" +
+	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12\x17\n" +
+	"\auser_id\x18\x02 \x01(\x04R\x06userId\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\x12\x16\n" +
+	"\x06active\x18\x04 \x01(\bR\x06active\x12\x18\n" +
+	"\aversion\x18\x05 \x01(\x04R\aversion\x12\x16\n" +
+	"\x06result\x18\x06 \x01(\tR\x06result\"C\n" +
+	"\x14MerchantDailyRequest\x12\x17\n" +
+	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12\x12\n" +
+	"\x04date\x18\x02 \x01(\tR\x04date\"\xc7\x04\n" +
+	"\vDailyReport\x12\x17\n" +
+	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12\x12\n" +
+	"\x04date\x18\x02 \x01(\tR\x04date\x12\x1a\n" +
+	"\bcomplete\x18\x03 \x01(\bR\bcomplete\x12%\n" +
+	"\x0ejournal_status\x18\x04 \x01(\tR\rjournalStatus\x125\n" +
+	"\bcaptured\x18\x05 \x01(\v2\x19.hmdp.trade.v1.DailyTotalR\bcaptured\x125\n" +
+	"\brefunded\x18\x06 \x01(\v2\x19.hmdp.trade.v1.DailyTotalR\brefunded\x12 \n" +
+	"\tnet_cents\x18\a \x01(\x03H\x00R\bnetCents\x88\x01\x01\x125\n" +
+	"\bredeemed\x18\b \x01(\v2\x19.hmdp.trade.v1.DailyTotalR\bredeemed\x12:\n" +
+	"\vpaid_unused\x18\t \x01(\v2\x19.hmdp.trade.v1.DailyTotalR\n" +
+	"paidUnused\x12@\n" +
+	"\x0erefund_pending\x18\n" +
+	" \x01(\v2\x19.hmdp.trade.v1.DailyTotalR\rrefundPending\x123\n" +
+	"\aentries\x18\v \x03(\v2\x19.hmdp.trade.v1.DailyEntryR\aentries\x12@\n" +
+	"\vdifferences\x18\f \x03(\v2\x1e.hmdp.trade.v1.DailyDifferenceR\vdifferencesB\f\n" +
+	"\n" +
+	"_net_cents\"E\n" +
+	"\n" +
+	"DailyTotal\x12\x14\n" +
+	"\x05count\x18\x01 \x01(\x04R\x05count\x12!\n" +
+	"\famount_cents\x18\x02 \x01(\x03R\vamountCents\"\xf9\x02\n" +
+	"\n" +
+	"DailyEntry\x12\x19\n" +
+	"\border_id\x18\x01 \x01(\tR\aorderId\x12\x1d\n" +
+	"\n" +
+	"payment_id\x18\x02 \x01(\tR\tpaymentId\x12\x12\n" +
+	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x1d\n" +
+	"\n" +
+	"journal_id\x18\x04 \x01(\x04R\tjournalId\x12\x1f\n" +
+	"\vreversal_of\x18\x05 \x01(\x04R\n" +
+	"reversalOf\x12\x1d\n" +
+	"\n" +
+	"receipt_id\x18\x06 \x01(\x04R\treceiptId\x12!\n" +
+	"\famount_cents\x18\a \x01(\x03R\vamountCents\x12!\n" +
+	"\famount_known\x18\b \x01(\bR\vamountKnown\x12;\n" +
+	"\voccurred_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"occurredAt\x12;\n" +
+	"\vrecorded_at\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"recordedAt\"\xf6\x01\n" +
+	"\x0fDailyDifference\x12\x19\n" +
+	"\border_id\x18\x01 \x01(\tR\aorderId\x12\x1d\n" +
+	"\n" +
+	"payment_id\x18\x02 \x01(\tR\tpaymentId\x12\x12\n" +
+	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x1d\n" +
+	"\n" +
+	"journal_id\x18\x04 \x01(\x04R\tjournalId\x12*\n" +
+	"\x0eexpected_cents\x18\x05 \x01(\x03H\x00R\rexpectedCents\x88\x01\x01\x12&\n" +
+	"\factual_cents\x18\x06 \x01(\x03H\x01R\vactualCents\x88\x01\x01B\x11\n" +
+	"\x0f_expected_centsB\x0f\n" +
+	"\r_actual_cents\"f\n" +
+	"\x13RestockSubscription\x12\x1d\n" +
+	"\n" +
+	"voucher_id\x18\x01 \x01(\x04R\tvoucherId\x12\x16\n" +
+	"\x06active\x18\x02 \x01(\bR\x06active\x12\x18\n" +
+	"\aversion\x18\x03 \x01(\x04R\aversion\"6\n" +
+	"\x17RestockAlertListRequest\x12\x1b\n" +
+	"\tbefore_id\x18\x01 \x01(\x04R\bbeforeId\"m\n" +
+	"\x10RestockAlertPage\x123\n" +
+	"\x06alerts\x18\x01 \x03(\v2\x1b.hmdp.trade.v1.RestockAlertR\x06alerts\x12$\n" +
+	"\x0enext_before_id\x18\x02 \x01(\x04R\fnextBeforeId\" \n" +
+	"\x0eRestockAlertID\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\"\xf3\x01\n" +
+	"\fRestockAlert\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x1d\n" +
+	"\n" +
+	"voucher_id\x18\x02 \x01(\x04R\tvoucherId\x123\n" +
+	"\asent_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x06sentAt\x129\n" +
+	"\n" +
+	"clicked_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tclickedAt\x12.\n" +
+	"\x11sold_out_at_click\x18\x05 \x01(\bH\x00R\x0esoldOutAtClick\x88\x01\x01B\x14\n" +
+	"\x12_sold_out_at_click\"\xc7\x01\n" +
+	"\x1dBatchAvailableVouchersRequest\x12\x19\n" +
+	"\bshop_ids\x18\x01 \x03(\x04R\ashopIds\x125\n" +
+	"\buse_from\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\auseFrom\x127\n" +
+	"\tuse_until\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\buseUntil\x12\x1b\n" +
+	"\tmax_shops\x18\x04 \x01(\rR\bmaxShops\"W\n" +
+	"\x1eBatchAvailableVouchersResponse\x125\n" +
+	"\x05items\x18\x01 \x03(\v2\x1f.hmdp.trade.v1.AvailableVoucherR\x05items\"\x9a\x03\n" +
+	"\x10AvailableVoucher\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x17\n" +
+	"\ashop_id\x18\x02 \x01(\x04R\x06shopId\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12\x1b\n" +
+	"\tpay_value\x18\x04 \x01(\x04R\bpayValue\x12!\n" +
+	"\factual_value\x18\x05 \x01(\x03R\vactualValue\x12\x1d\n" +
+	"\n" +
+	"stock_hint\x18\x06 \x01(\rR\tstockHint\x129\n" +
+	"\n" +
+	"begin_time\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tbeginTime\x125\n" +
+	"\bend_time\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\x129\n" +
+	"\n" +
+	"valid_from\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tvalidFrom\x12;\n" +
+	"\vvalid_until\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"validUntil\"\x7f\n" +
+	"\x13CreateReviewRequest\x12\x19\n" +
+	"\border_id\x18\x01 \x01(\tR\aorderId\x12\x14\n" +
+	"\x05stars\x18\x02 \x01(\x05R\x05stars\x12\x18\n" +
+	"\acomment\x18\x03 \x01(\tR\acomment\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"\x8e\x01\n" +
+	"\x06Review\x12\x19\n" +
+	"\border_id\x18\x01 \x01(\tR\aorderId\x12\x14\n" +
+	"\x05stars\x18\x02 \x01(\x05R\x05stars\x12\x18\n" +
+	"\acomment\x18\x03 \x01(\tR\acomment\x129\n" +
+	"\n" +
+	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"U\n" +
+	"\x15RecordExposureRequest\x12\x1d\n" +
+	"\n" +
+	"voucher_id\x18\x01 \x01(\x04R\tvoucherId\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"f\n" +
+	"\bExposure\x12\x1d\n" +
+	"\n" +
+	"voucher_id\x18\x01 \x01(\x04R\tvoucherId\x12;\n" +
+	"\voccurred_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"occurredAt\"\x88\x04\n" +
+	"\rShopDashboard\x12\x17\n" +
+	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12\x12\n" +
+	"\x04date\x18\x02 \x01(\tR\x04date\x122\n" +
+	"\x06cutoff\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x06cutoff\x12\x1c\n" +
+	"\tsimulated\x18\x04 \x01(\bR\tsimulated\x12#\n" +
+	"\rpos_available\x18\x05 \x01(\bR\fposAvailable\x12 \n" +
+	"\vinterviewed\x18\x06 \x01(\bR\vinterviewed\x12H\n" +
+	"\x11observed_exposure\x18\a \x01(\v2\x1b.hmdp.trade.v1.GrowthMetricR\x10observedExposure\x127\n" +
+	"\boccurred\x18\b \x01(\v2\x1b.hmdp.trade.v1.GrowthFunnelR\boccurred\x123\n" +
+	"\x06cohort\x18\t \x01(\v2\x1b.hmdp.trade.v1.GrowthFunnelR\x06cohort\x126\n" +
+	"\areviews\x18\n" +
+	" \x01(\v2\x1c.hmdp.trade.v1.ReviewSummaryR\areviews\x12A\n" +
+	"\vdifferences\x18\v \x03(\v2\x1f.hmdp.trade.v1.GrowthDifferenceR\vdifferences\"s\n" +
+	"\fGrowthMetric\x12\x14\n" +
+	"\x05users\x18\x01 \x01(\x04R\x05users\x12\x14\n" +
+	"\x05count\x18\x02 \x01(\x04R\x05count\x12&\n" +
+	"\famount_cents\x18\x03 \x01(\x03H\x00R\vamountCents\x88\x01\x01B\x0f\n" +
+	"\r_amount_cents\"\xe8\x04\n" +
+	"\fGrowthFunnel\x127\n" +
+	"\bexposure\x18\x01 \x01(\v2\x1b.hmdp.trade.v1.GrowthMetricR\bexposure\x125\n" +
+	"\aclaimed\x18\x02 \x01(\v2\x1b.hmdp.trade.v1.GrowthMetricR\aclaimed\x127\n" +
+	"\bcaptured\x18\x03 \x01(\v2\x1b.hmdp.trade.v1.GrowthMetricR\bcaptured\x127\n" +
+	"\bredeemed\x18\x04 \x01(\v2\x1b.hmdp.trade.v1.GrowthMetricR\bredeemed\x127\n" +
+	"\brefunded\x18\x05 \x01(\v2\x1b.hmdp.trade.v1.GrowthMetricR\brefunded\x127\n" +
+	"\breversed\x18\x06 \x01(\v2\x1b.hmdp.trade.v1.GrowthMetricR\breversed\x12J\n" +
+	"\x12financial_reversal\x18\a \x01(\v2\x1b.hmdp.trade.v1.GrowthMetricR\x11financialReversal\x120\n" +
+	"\x11denominator_users\x18\b \x01(\x04H\x00R\x10denominatorUsers\x88\x01\x01\x12 \n" +
+	"\tnet_cents\x18\t \x01(\x03H\x01R\bnetCents\x88\x01\x01\x12,\n" +
+	"\x0fnet_redemptions\x18\n" +
+	" \x01(\x03H\x02R\x0enetRedemptions\x88\x01\x01B\x14\n" +
+	"\x12_denominator_usersB\f\n" +
+	"\n" +
+	"_net_centsB\x12\n" +
+	"\x10_net_redemptions\"\xb7\x01\n" +
+	"\rReviewSummary\x12\x14\n" +
+	"\x05total\x18\x01 \x01(\x04R\x05total\x12\x14\n" +
+	"\x05stars\x18\x02 \x03(\x04R\x05stars\x12\x1d\n" +
+	"\n" +
+	"after_sale\x18\x03 \x01(\x04R\tafterSale\x12\x1a\n" +
+	"\breversed\x18\x04 \x01(\x04R\breversed\x12\x14\n" +
+	"\x05valid\x18\x05 \x01(\x04R\x05valid\x12\x1d\n" +
+	"\aaverage\x18\x06 \x01(\x01H\x00R\aaverage\x88\x01\x01B\n" +
+	"\n" +
+	"\b_average\"\xbb\x01\n" +
+	"\x10GrowthDifference\x12\x1b\n" +
+	"\torder_ref\x18\x01 \x01(\tR\borderRef\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12*\n" +
+	"\x0eexpected_cents\x18\x03 \x01(\x03H\x00R\rexpectedCents\x88\x01\x01\x12&\n" +
+	"\factual_cents\x18\x04 \x01(\x03H\x01R\vactualCents\x88\x01\x01B\x11\n" +
+	"\x0f_expected_centsB\x0f\n" +
+	"\r_actual_cents\"W\n" +
+	"\x17ExperimentReportRequest\x12\x17\n" +
+	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12#\n" +
+	"\rexperiment_id\x18\x02 \x01(\x04R\fexperimentId\"\xf2\x05\n" +
+	"\x10ExperimentReport\x12\x17\n" +
+	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12#\n" +
+	"\rexperiment_id\x18\x02 \x01(\x04R\fexperimentId\x12\x1d\n" +
+	"\n" +
+	"voucher_id\x18\x03 \x01(\x04R\tvoucherId\x12!\n" +
+	"\frule_version\x18\x04 \x01(\x04R\vruleVersion\x127\n" +
+	"\tstarts_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\bstartsAt\x12?\n" +
+	"\robserve_until\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\fobserveUntil\x12;\n" +
+	"\vdata_cutoff\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"dataCutoff\x12\x1e\n" +
+	"\vmin_per_arm\x18\b \x01(\x04R\tminPerArm\x12\x14\n" +
+	"\x05scope\x18\t \x01(\tR\x05scope\x12\x1b\n" +
+	"\ttime_zone\x18\n" +
+	" \x01(\tR\btimeZone\x12\x1c\n" +
+	"\tsimulated\x18\v \x01(\bR\tsimulated\x12\x1c\n" +
+	"\tinventory\x18\f \x01(\tR\tinventory\x12;\n" +
+	"\acontrol\x18\r \x01(\v2!.hmdp.trade.v1.ExperimentArmFactsR\acontrol\x12?\n" +
+	"\ttreatment\x18\x0e \x01(\v2!.hmdp.trade.v1.ExperimentArmFactsR\ttreatment\x12\x18\n" +
+	"\areasons\x18\x0f \x03(\tR\areasons\x12@\n" +
+	"\tbootstrap\x18\x10 \x01(\v2\".hmdp.trade.v1.ExperimentBootstrapR\tbootstrap\x12>\n" +
+	"\bestimate\x18\x11 \x01(\v2\".hmdp.trade.v1.ExperimentIncrementR\bestimate\"\xb3\x03\n" +
+	"\x12ExperimentArmFacts\x12\x14\n" +
+	"\x05users\x18\x01 \x01(\x04R\x05users\x124\n" +
+	"\x16observed_exposed_users\x18\x02 \x01(\x04R\x14observedExposedUsers\x12(\n" +
+	"\rexposed_users\x18\x03 \x01(\x04H\x00R\fexposedUsers\x88\x01\x01\x12\x1f\n" +
+	"\voffer_users\x18\x04 \x01(\x04R\n" +
+	"offerUsers\x12#\n" +
+	"\rclaimed_users\x18\x05 \x01(\x04R\fclaimedUsers\x12%\n" +
+	"\x0eredeemed_users\x18\x06 \x01(\x04R\rredeemedUsers\x12\x16\n" +
+	"\x06midday\x18\a \x01(\x04R\x06midday\x12\x19\n" +
+	"\boff_peak\x18\b \x01(\x04R\aoffPeak\x12\x18\n" +
+	"\aevening\x18\t \x01(\x04R\aevening\x12\x17\n" +
+	"\aall_day\x18\n" +
+	" \x01(\x04R\x06allDay\x12#\n" +
+	"\rsubsidy_cents\x18\v \x01(\x04R\fsubsidyCents\x12\x1d\n" +
+	"\n" +
+	"paid_cents\x18\f \x01(\x04R\tpaidCentsB\x10\n" +
+	"\x0e_exposed_users\"\xad\x01\n" +
+	"\x13ExperimentBootstrap\x12\x12\n" +
+	"\x04seed\x18\x01 \x01(\x04R\x04seed\x12\x16\n" +
+	"\x06stream\x18\x02 \x01(\x04R\x06stream\x12\x14\n" +
+	"\x05draws\x18\x03 \x01(\rR\x05draws\x12*\n" +
+	"\x11off_peak_interval\x18\x04 \x03(\x01R\x0foffPeakInterval\x12(\n" +
+	"\x10all_day_interval\x18\x05 \x03(\x01R\x0eallDayInterval\"\x87\x01\n" +
+	"\x13ExperimentIncrement\x12\x19\n" +
+	"\boff_peak\x18\x01 \x01(\x01R\aoffPeak\x12+\n" +
+	"\x12cents_per_off_peak\x18\x02 \x01(\x01R\x0fcentsPerOffPeak\x12\x1c\n" +
+	"\aall_day\x18\x03 \x01(\x01H\x00R\x06allDay\x88\x01\x01B\n" +
+	"\n" +
+	"\b_all_day\"T\n" +
+	"\x14CampaignRulesRequest\x12\x17\n" +
+	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12#\n" +
+	"\rexperiment_id\x18\x02 \x01(\x04R\fexperimentId\"h\n" +
+	"\x14DraftCampaignRequest\x12\x17\n" +
+	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12#\n" +
+	"\rexperiment_id\x18\x02 \x01(\x04R\fexperimentId\x12\x12\n" +
+	"\x04date\x18\x03 \x01(\tR\x04date\"\xca\x03\n" +
+	"\fCampaignForm\x12\x17\n" +
+	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12#\n" +
+	"\rexperiment_id\x18\x02 \x01(\x04R\fexperimentId\x12\x1d\n" +
+	"\n" +
+	"voucher_id\x18\x03 \x01(\x04R\tvoucherId\x12!\n" +
+	"\frule_version\x18\x04 \x01(\x04R\vruleVersion\x12\x18\n" +
+	"\asegment\x18\x05 \x01(\tR\asegment\x127\n" +
+	"\tstarts_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\bstartsAt\x12;\n" +
+	"\vclaim_until\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"claimUntil\x12?\n" +
+	"\robserve_until\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\fobserveUntil\x12!\n" +
+	"\fbudget_cents\x18\t \x01(\x04R\vbudgetCents\x12%\n" +
+	"\x0ediscount_cents\x18\n" +
+	" \x01(\x04R\rdiscountCents\x12\x1f\n" +
+	"\vquota_count\x18\v \x01(\x04R\n" +
+	"quotaCount\"\xc7\x01\n" +
+	"\rCampaignRules\x12/\n" +
+	"\x04form\x18\x01 \x01(\v2\x1b.hmdp.trade.v1.CampaignFormR\x04form\x129\n" +
+	"\n" +
+	"expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x12\n" +
+	"\x04date\x18\x03 \x01(\tR\x04date\x126\n" +
+	"\x17reference_experiment_id\x18\x04 \x01(\x04R\x15referenceExperimentId\"\xa6\x01\n" +
+	"\x16PreviewCampaignRequest\x12\x17\n" +
+	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12#\n" +
+	"\rexperiment_id\x18\x02 \x01(\x04R\fexperimentId\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\x12/\n" +
+	"\x04form\x18\x04 \x01(\v2\x1b.hmdp.trade.v1.CampaignFormR\x04form\"\xfc\x01\n" +
+	"\x0fCampaignPreview\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\x12/\n" +
+	"\x04form\x18\x02 \x01(\v2\x1b.hmdp.trade.v1.CampaignFormR\x04form\x12\x1f\n" +
+	"\vapproval_id\x18\x03 \x01(\tR\n" +
+	"approvalId\x12\x16\n" +
+	"\x06digest\x18\x04 \x01(\tR\x06digest\x12%\n" +
+	"\x0eoriginal_cents\x18\x05 \x01(\x04R\roriginalCents\x129\n" +
+	"\n" +
+	"expires_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"\xfd\x01\n" +
+	"\x16PublishCampaignRequest\x12\x17\n" +
+	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12#\n" +
+	"\rexperiment_id\x18\x02 \x01(\x04R\fexperimentId\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\x12/\n" +
+	"\x04form\x18\x04 \x01(\v2\x1b.hmdp.trade.v1.CampaignFormR\x04form\x12\x1f\n" +
+	"\vapproval_id\x18\x05 \x01(\tR\n" +
+	"approvalId\x12\x16\n" +
+	"\x06digest\x18\x06 \x01(\tR\x06digest\x12\x1c\n" +
+	"\tconfirmed\x18\a \x01(\bR\tconfirmed\"\xd0\x01\n" +
+	"\x0fCampaignReceipt\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\x12\x17\n" +
+	"\ashop_id\x18\x02 \x01(\x04R\x06shopId\x12#\n" +
+	"\rexperiment_id\x18\x03 \x01(\x04R\fexperimentId\x12!\n" +
+	"\frule_version\x18\x04 \x01(\x04R\vruleVersion\x12=\n" +
+	"\fpublished_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\vpublishedAt\"\xb2\x01\n" +
+	"\rCampaignDraft\x12>\n" +
+	"\tdiagnosis\x18\x01 \x01(\v2 .hmdp.trade.v1.CampaignDiagnosisR\tdiagnosis\x12/\n" +
+	"\x04form\x18\x02 \x01(\v2\x1b.hmdp.trade.v1.CampaignFormR\x04form\x12\x1a\n" +
+	"\bfallback\x18\x03 \x01(\tR\bfallback\x12\x14\n" +
+	"\x05tools\x18\x04 \x03(\tR\x05tools\"\xf2\x03\n" +
+	"\x11CampaignDiagnosis\x12\x17\n" +
+	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12#\n" +
+	"\rexperiment_id\x18\x02 \x01(\x04R\fexperimentId\x12!\n" +
+	"\frule_version\x18\x03 \x01(\x04R\vruleVersion\x126\n" +
+	"\x17reference_experiment_id\x18\x04 \x01(\x04R\x15referenceExperimentId\x12\x12\n" +
+	"\x04date\x18\x05 \x01(\tR\x04date\x12\x1b\n" +
+	"\ttime_zone\x18\x06 \x01(\tR\btimeZone\x12\x1c\n" +
+	"\tsimulated\x18\a \x01(\bR\tsimulated\x12C\n" +
+	"\tdashboard\x18\b \x01(\v2%.hmdp.trade.v1.CampaignDashboardFactsR\tdashboard\x12C\n" +
+	"\treference\x18\t \x01(\v2%.hmdp.trade.v1.CampaignReferenceFactsR\treference\x12\x18\n" +
+	"\areasons\x18\n" +
+	" \x03(\tR\areasons\x127\n" +
+	"\x15target_sale_available\x18\v \x01(\bH\x00R\x13targetSaleAvailable\x88\x01\x01B\x18\n" +
+	"\x16_target_sale_available\"\xbe\a\n" +
+	"\x16CampaignDashboardFacts\x12\x16\n" +
+	"\x06source\x18\x01 \x01(\tR\x06source\x127\n" +
+	"\tstarts_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bstartsAt\x123\n" +
+	"\aends_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x06endsAt\x122\n" +
+	"\x06cutoff\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x06cutoff\x12;\n" +
+	"\x17observed_exposure_users\x18\x05 \x01(\x04H\x00R\x15observedExposureUsers\x88\x01\x01\x12;\n" +
+	"\x17observed_exposure_count\x18\x06 \x01(\x04H\x01R\x15observedExposureCount\x88\x01\x01\x12,\n" +
+	"\x0fexposure_sealed\x18\a \x01(\bH\x02R\x0eexposureSealed\x88\x01\x01\x12\x1d\n" +
+	"\aclaimed\x18\b \x01(\x04H\x03R\aclaimed\x88\x01\x01\x12\x1f\n" +
+	"\bcaptured\x18\t \x01(\x04H\x04R\bcaptured\x88\x01\x01\x12\x1f\n" +
+	"\brefunded\x18\n" +
+	" \x01(\x04H\x05R\brefunded\x88\x01\x01\x124\n" +
+	"\x13financial_reversals\x18\v \x01(\x04H\x06R\x12financialReversals\x88\x01\x01\x12\x1f\n" +
+	"\bredeemed\x18\f \x01(\x04H\aR\bredeemed\x88\x01\x01\x12\x1f\n" +
+	"\breversed\x18\r \x01(\x04H\bR\breversed\x88\x01\x01\x12,\n" +
+	"\x0fnet_redemptions\x18\x0e \x01(\x03H\tR\x0enetRedemptions\x88\x01\x01\x12%\n" +
+	"\vdifferences\x18\x0f \x01(\rH\n" +
+	"R\vdifferences\x88\x01\x01\x124\n" +
+	"\x13payment_differences\x18\x10 \x01(\rH\vR\x12paymentDifferences\x88\x01\x01B\x1a\n" +
+	"\x18_observed_exposure_usersB\x1a\n" +
+	"\x18_observed_exposure_countB\x12\n" +
+	"\x10_exposure_sealedB\n" +
+	"\n" +
+	"\b_claimedB\v\n" +
+	"\t_capturedB\v\n" +
+	"\t_refundedB\x16\n" +
+	"\x14_financial_reversalsB\v\n" +
+	"\t_redeemedB\v\n" +
+	"\t_reversedB\x12\n" +
+	"\x10_net_redemptionsB\x0e\n" +
+	"\f_differencesB\x16\n" +
+	"\x14_payment_differences\"\x89\x05\n" +
+	"\x16CampaignReferenceFacts\x12\x16\n" +
+	"\x06source\x18\x01 \x01(\tR\x06source\x12#\n" +
+	"\rexperiment_id\x18\x02 \x01(\x04R\fexperimentId\x12!\n" +
+	"\frule_version\x18\x03 \x01(\x04R\vruleVersion\x127\n" +
+	"\tstarts_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\bstartsAt\x12?\n" +
+	"\robserve_until\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\fobserveUntil\x12;\n" +
+	"\vdata_cutoff\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"dataCutoff\x12\x1c\n" +
+	"\tinventory\x18\a \x01(\tR\tinventory\x12#\n" +
+	"\vmin_per_arm\x18\b \x01(\x04H\x00R\tminPerArm\x88\x01\x01\x12(\n" +
+	"\rcontrol_users\x18\t \x01(\x04H\x01R\fcontrolUsers\x88\x01\x01\x12,\n" +
+	"\x0ftreatment_users\x18\n" +
+	" \x01(\x04H\x02R\x0etreatmentUsers\x88\x01\x01\x121\n" +
+	"\x12off_peak_supported\x18\v \x01(\bH\x03R\x10offPeakSupported\x88\x01\x01\x12*\n" +
+	"\x0elift_supported\x18\f \x01(\bH\x04R\rliftSupported\x88\x01\x01B\x0e\n" +
+	"\f_min_per_armB\x10\n" +
+	"\x0e_control_usersB\x12\n" +
+	"\x10_treatment_usersB\x15\n" +
+	"\x13_off_peak_supportedB\x11\n" +
+	"\x0f_lift_supported2\x8a\x15\n" +
 	"\x05Trade\x12M\n" +
 	"\fListVouchers\x12!.hmdp.trade.v1.VoucherListRequest\x1a\x1a.hmdp.trade.v1.VoucherList\x12N\n" +
 	"\rCreateVoucher\x12#.hmdp.trade.v1.CreateVoucherRequest\x1a\x18.hmdp.trade.v1.VoucherID\x12G\n" +
@@ -1089,7 +5549,32 @@ const file_app_trade_rpc_trade_proto_rawDesc = "" +
 	"\n" +
 	"ListOrders\x12\x1f.hmdp.trade.v1.OrderListRequest\x1a\x18.hmdp.trade.v1.OrderList\x12B\n" +
 	"\vCancelOrder\x12\x16.hmdp.trade.v1.OrderID\x1a\x1b.hmdp.trade.v1.Cancellation\x12O\n" +
-	"\fStartPayment\x12\".hmdp.trade.v1.StartPaymentRequest\x1a\x1b.hmdp.trade.v1.OrderPaymentB\vZ\t./tradepbb\x06proto3"
+	"\fStartPayment\x12\".hmdp.trade.v1.StartPaymentRequest\x1a\x1b.hmdp.trade.v1.OrderPayment\x12X\n" +
+	"\x17CreateRedemptionVoucher\x12#.hmdp.trade.v1.CreateVoucherRequest\x1a\x18.hmdp.trade.v1.VoucherID\x12F\n" +
+	"\x10IssueVoucherCode\x12\x16.hmdp.trade.v1.OrderID\x1a\x1a.hmdp.trade.v1.VoucherCode\x12X\n" +
+	"\rVerifyVoucher\x12#.hmdp.trade.v1.VerifyVoucherRequest\x1a\".hmdp.trade.v1.VoucherVerification\x12V\n" +
+	"\rRedeemVoucher\x12#.hmdp.trade.v1.RedeemVoucherRequest\x1a .hmdp.trade.v1.RedemptionReceipt\x12a\n" +
+	"\x14GetRedemptionReceipt\x12'.hmdp.trade.v1.RedemptionReceiptRequest\x1a .hmdp.trade.v1.RedemptionReceipt\x12\\\n" +
+	"\x12GrantMerchantStaff\x12#.hmdp.trade.v1.MerchantStaffRequest\x1a!.hmdp.trade.v1.StaffAuthorization\x12]\n" +
+	"\x13RevokeMerchantStaff\x12#.hmdp.trade.v1.MerchantStaffRequest\x1a!.hmdp.trade.v1.StaffAuthorization\x12Y\n" +
+	"\x16GetMerchantDailyReport\x12#.hmdp.trade.v1.MerchantDailyRequest\x1a\x1a.hmdp.trade.v1.DailyReport\x12P\n" +
+	"\x10SubscribeRestock\x12\x18.hmdp.trade.v1.VoucherID\x1a\".hmdp.trade.v1.RestockSubscription\x12R\n" +
+	"\x12UnsubscribeRestock\x12\x18.hmdp.trade.v1.VoucherID\x1a\".hmdp.trade.v1.RestockSubscription\x12V\n" +
+	"\x16GetRestockSubscription\x12\x18.hmdp.trade.v1.VoucherID\x1a\".hmdp.trade.v1.RestockSubscription\x12\\\n" +
+	"\x11ListRestockAlerts\x12&.hmdp.trade.v1.RestockAlertListRequest\x1a\x1f.hmdp.trade.v1.RestockAlertPage\x12O\n" +
+	"\x11ClickRestockAlert\x12\x1d.hmdp.trade.v1.RestockAlertID\x1a\x1b.hmdp.trade.v1.RestockAlert\x12u\n" +
+	"\x16BatchAvailableVouchers\x12,.hmdp.trade.v1.BatchAvailableVouchersRequest\x1a-.hmdp.trade.v1.BatchAvailableVouchersResponse\x12I\n" +
+	"\fCreateReview\x12\".hmdp.trade.v1.CreateReviewRequest\x1a\x15.hmdp.trade.v1.Review\x12O\n" +
+	"\x0eRecordExposure\x12$.hmdp.trade.v1.RecordExposureRequest\x1a\x17.hmdp.trade.v1.Exposure\x12U\n" +
+	"\x10GetShopDashboard\x12#.hmdp.trade.v1.MerchantDailyRequest\x1a\x1c.hmdp.trade.v1.ShopDashboard\x12D\n" +
+	"\n" +
+	"ClaimOffer\x12 .hmdp.trade.v1.ClaimOfferRequest\x1a\x14.hmdp.trade.v1.Offer\x12S\n" +
+	"\x0fSubmitWithOffer\x12%.hmdp.trade.v1.SubmitWithOfferRequest\x1a\x19.hmdp.trade.v1.Submission\x12^\n" +
+	"\x13GetExperimentReport\x12&.hmdp.trade.v1.ExperimentReportRequest\x1a\x1f.hmdp.trade.v1.ExperimentReport\x12U\n" +
+	"\x10GetCampaignRules\x12#.hmdp.trade.v1.CampaignRulesRequest\x1a\x1c.hmdp.trade.v1.CampaignRules\x12R\n" +
+	"\rDraftCampaign\x12#.hmdp.trade.v1.DraftCampaignRequest\x1a\x1c.hmdp.trade.v1.CampaignDraft\x12X\n" +
+	"\x0fPreviewCampaign\x12%.hmdp.trade.v1.PreviewCampaignRequest\x1a\x1e.hmdp.trade.v1.CampaignPreview\x12X\n" +
+	"\x0fPublishCampaign\x12%.hmdp.trade.v1.PublishCampaignRequest\x1a\x1e.hmdp.trade.v1.CampaignReceiptB\vZ\t./tradepbb\x06proto3"
 
 var (
 	file_app_trade_rpc_trade_proto_rawDescOnce sync.Once
@@ -1103,58 +5588,226 @@ func file_app_trade_rpc_trade_proto_rawDescGZIP() []byte {
 	return file_app_trade_rpc_trade_proto_rawDescData
 }
 
-var file_app_trade_rpc_trade_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_app_trade_rpc_trade_proto_msgTypes = make([]protoimpl.MessageInfo, 66)
 var file_app_trade_rpc_trade_proto_goTypes = []any{
-	(*VoucherID)(nil),             // 0: hmdp.trade.v1.VoucherID
-	(*VoucherListRequest)(nil),    // 1: hmdp.trade.v1.VoucherListRequest
-	(*VoucherList)(nil),           // 2: hmdp.trade.v1.VoucherList
-	(*Voucher)(nil),               // 3: hmdp.trade.v1.Voucher
-	(*CreateVoucherRequest)(nil),  // 4: hmdp.trade.v1.CreateVoucherRequest
-	(*SubmitRequest)(nil),         // 5: hmdp.trade.v1.SubmitRequest
-	(*Submission)(nil),            // 6: hmdp.trade.v1.Submission
-	(*OrderID)(nil),               // 7: hmdp.trade.v1.OrderID
-	(*OrderListRequest)(nil),      // 8: hmdp.trade.v1.OrderListRequest
-	(*OrderList)(nil),             // 9: hmdp.trade.v1.OrderList
-	(*Order)(nil),                 // 10: hmdp.trade.v1.Order
-	(*StartPaymentRequest)(nil),   // 11: hmdp.trade.v1.StartPaymentRequest
-	(*OrderPayment)(nil),          // 12: hmdp.trade.v1.OrderPayment
-	(*Cancellation)(nil),          // 13: hmdp.trade.v1.Cancellation
-	(*Failure)(nil),               // 14: hmdp.trade.v1.Failure
-	(*timestamppb.Timestamp)(nil), // 15: google.protobuf.Timestamp
+	(*VoucherID)(nil),                      // 0: hmdp.trade.v1.VoucherID
+	(*VoucherListRequest)(nil),             // 1: hmdp.trade.v1.VoucherListRequest
+	(*VoucherList)(nil),                    // 2: hmdp.trade.v1.VoucherList
+	(*Voucher)(nil),                        // 3: hmdp.trade.v1.Voucher
+	(*CreateVoucherRequest)(nil),           // 4: hmdp.trade.v1.CreateVoucherRequest
+	(*RedemptionWindow)(nil),               // 5: hmdp.trade.v1.RedemptionWindow
+	(*VoucherCode)(nil),                    // 6: hmdp.trade.v1.VoucherCode
+	(*VerifyVoucherRequest)(nil),           // 7: hmdp.trade.v1.VerifyVoucherRequest
+	(*VoucherVerification)(nil),            // 8: hmdp.trade.v1.VoucherVerification
+	(*RedeemVoucherRequest)(nil),           // 9: hmdp.trade.v1.RedeemVoucherRequest
+	(*RedemptionReceiptRequest)(nil),       // 10: hmdp.trade.v1.RedemptionReceiptRequest
+	(*RedemptionReceipt)(nil),              // 11: hmdp.trade.v1.RedemptionReceipt
+	(*ClaimOfferRequest)(nil),              // 12: hmdp.trade.v1.ClaimOfferRequest
+	(*Offer)(nil),                          // 13: hmdp.trade.v1.Offer
+	(*SubmitWithOfferRequest)(nil),         // 14: hmdp.trade.v1.SubmitWithOfferRequest
+	(*SubmitRequest)(nil),                  // 15: hmdp.trade.v1.SubmitRequest
+	(*Submission)(nil),                     // 16: hmdp.trade.v1.Submission
+	(*OrderID)(nil),                        // 17: hmdp.trade.v1.OrderID
+	(*OrderListRequest)(nil),               // 18: hmdp.trade.v1.OrderListRequest
+	(*OrderList)(nil),                      // 19: hmdp.trade.v1.OrderList
+	(*Order)(nil),                          // 20: hmdp.trade.v1.Order
+	(*StartPaymentRequest)(nil),            // 21: hmdp.trade.v1.StartPaymentRequest
+	(*OrderPayment)(nil),                   // 22: hmdp.trade.v1.OrderPayment
+	(*Cancellation)(nil),                   // 23: hmdp.trade.v1.Cancellation
+	(*Failure)(nil),                        // 24: hmdp.trade.v1.Failure
+	(*MerchantStaffRequest)(nil),           // 25: hmdp.trade.v1.MerchantStaffRequest
+	(*StaffAuthorization)(nil),             // 26: hmdp.trade.v1.StaffAuthorization
+	(*MerchantDailyRequest)(nil),           // 27: hmdp.trade.v1.MerchantDailyRequest
+	(*DailyReport)(nil),                    // 28: hmdp.trade.v1.DailyReport
+	(*DailyTotal)(nil),                     // 29: hmdp.trade.v1.DailyTotal
+	(*DailyEntry)(nil),                     // 30: hmdp.trade.v1.DailyEntry
+	(*DailyDifference)(nil),                // 31: hmdp.trade.v1.DailyDifference
+	(*RestockSubscription)(nil),            // 32: hmdp.trade.v1.RestockSubscription
+	(*RestockAlertListRequest)(nil),        // 33: hmdp.trade.v1.RestockAlertListRequest
+	(*RestockAlertPage)(nil),               // 34: hmdp.trade.v1.RestockAlertPage
+	(*RestockAlertID)(nil),                 // 35: hmdp.trade.v1.RestockAlertID
+	(*RestockAlert)(nil),                   // 36: hmdp.trade.v1.RestockAlert
+	(*BatchAvailableVouchersRequest)(nil),  // 37: hmdp.trade.v1.BatchAvailableVouchersRequest
+	(*BatchAvailableVouchersResponse)(nil), // 38: hmdp.trade.v1.BatchAvailableVouchersResponse
+	(*AvailableVoucher)(nil),               // 39: hmdp.trade.v1.AvailableVoucher
+	(*CreateReviewRequest)(nil),            // 40: hmdp.trade.v1.CreateReviewRequest
+	(*Review)(nil),                         // 41: hmdp.trade.v1.Review
+	(*RecordExposureRequest)(nil),          // 42: hmdp.trade.v1.RecordExposureRequest
+	(*Exposure)(nil),                       // 43: hmdp.trade.v1.Exposure
+	(*ShopDashboard)(nil),                  // 44: hmdp.trade.v1.ShopDashboard
+	(*GrowthMetric)(nil),                   // 45: hmdp.trade.v1.GrowthMetric
+	(*GrowthFunnel)(nil),                   // 46: hmdp.trade.v1.GrowthFunnel
+	(*ReviewSummary)(nil),                  // 47: hmdp.trade.v1.ReviewSummary
+	(*GrowthDifference)(nil),               // 48: hmdp.trade.v1.GrowthDifference
+	(*ExperimentReportRequest)(nil),        // 49: hmdp.trade.v1.ExperimentReportRequest
+	(*ExperimentReport)(nil),               // 50: hmdp.trade.v1.ExperimentReport
+	(*ExperimentArmFacts)(nil),             // 51: hmdp.trade.v1.ExperimentArmFacts
+	(*ExperimentBootstrap)(nil),            // 52: hmdp.trade.v1.ExperimentBootstrap
+	(*ExperimentIncrement)(nil),            // 53: hmdp.trade.v1.ExperimentIncrement
+	(*CampaignRulesRequest)(nil),           // 54: hmdp.trade.v1.CampaignRulesRequest
+	(*DraftCampaignRequest)(nil),           // 55: hmdp.trade.v1.DraftCampaignRequest
+	(*CampaignForm)(nil),                   // 56: hmdp.trade.v1.CampaignForm
+	(*CampaignRules)(nil),                  // 57: hmdp.trade.v1.CampaignRules
+	(*PreviewCampaignRequest)(nil),         // 58: hmdp.trade.v1.PreviewCampaignRequest
+	(*CampaignPreview)(nil),                // 59: hmdp.trade.v1.CampaignPreview
+	(*PublishCampaignRequest)(nil),         // 60: hmdp.trade.v1.PublishCampaignRequest
+	(*CampaignReceipt)(nil),                // 61: hmdp.trade.v1.CampaignReceipt
+	(*CampaignDraft)(nil),                  // 62: hmdp.trade.v1.CampaignDraft
+	(*CampaignDiagnosis)(nil),              // 63: hmdp.trade.v1.CampaignDiagnosis
+	(*CampaignDashboardFacts)(nil),         // 64: hmdp.trade.v1.CampaignDashboardFacts
+	(*CampaignReferenceFacts)(nil),         // 65: hmdp.trade.v1.CampaignReferenceFacts
+	(*timestamppb.Timestamp)(nil),          // 66: google.protobuf.Timestamp
 }
 var file_app_trade_rpc_trade_proto_depIdxs = []int32{
-	3,  // 0: hmdp.trade.v1.VoucherList.items:type_name -> hmdp.trade.v1.Voucher
-	15, // 1: hmdp.trade.v1.Voucher.created_at:type_name -> google.protobuf.Timestamp
-	15, // 2: hmdp.trade.v1.Voucher.updated_at:type_name -> google.protobuf.Timestamp
-	15, // 3: hmdp.trade.v1.Voucher.begin_time:type_name -> google.protobuf.Timestamp
-	15, // 4: hmdp.trade.v1.Voucher.end_time:type_name -> google.protobuf.Timestamp
-	15, // 5: hmdp.trade.v1.CreateVoucherRequest.begin_time:type_name -> google.protobuf.Timestamp
-	15, // 6: hmdp.trade.v1.CreateVoucherRequest.end_time:type_name -> google.protobuf.Timestamp
-	10, // 7: hmdp.trade.v1.OrderList.items:type_name -> hmdp.trade.v1.Order
-	15, // 8: hmdp.trade.v1.Order.created_at:type_name -> google.protobuf.Timestamp
-	15, // 9: hmdp.trade.v1.Order.cancelled_at:type_name -> google.protobuf.Timestamp
-	10, // 10: hmdp.trade.v1.Cancellation.order:type_name -> hmdp.trade.v1.Order
-	1,  // 11: hmdp.trade.v1.Trade.ListVouchers:input_type -> hmdp.trade.v1.VoucherListRequest
-	4,  // 12: hmdp.trade.v1.Trade.CreateVoucher:input_type -> hmdp.trade.v1.CreateVoucherRequest
-	0,  // 13: hmdp.trade.v1.Trade.InitializeVoucher:input_type -> hmdp.trade.v1.VoucherID
-	5,  // 14: hmdp.trade.v1.Trade.Submit:input_type -> hmdp.trade.v1.SubmitRequest
-	7,  // 15: hmdp.trade.v1.Trade.GetOrder:input_type -> hmdp.trade.v1.OrderID
-	8,  // 16: hmdp.trade.v1.Trade.ListOrders:input_type -> hmdp.trade.v1.OrderListRequest
-	7,  // 17: hmdp.trade.v1.Trade.CancelOrder:input_type -> hmdp.trade.v1.OrderID
-	11, // 18: hmdp.trade.v1.Trade.StartPayment:input_type -> hmdp.trade.v1.StartPaymentRequest
-	2,  // 19: hmdp.trade.v1.Trade.ListVouchers:output_type -> hmdp.trade.v1.VoucherList
-	0,  // 20: hmdp.trade.v1.Trade.CreateVoucher:output_type -> hmdp.trade.v1.VoucherID
-	0,  // 21: hmdp.trade.v1.Trade.InitializeVoucher:output_type -> hmdp.trade.v1.VoucherID
-	6,  // 22: hmdp.trade.v1.Trade.Submit:output_type -> hmdp.trade.v1.Submission
-	10, // 23: hmdp.trade.v1.Trade.GetOrder:output_type -> hmdp.trade.v1.Order
-	9,  // 24: hmdp.trade.v1.Trade.ListOrders:output_type -> hmdp.trade.v1.OrderList
-	13, // 25: hmdp.trade.v1.Trade.CancelOrder:output_type -> hmdp.trade.v1.Cancellation
-	12, // 26: hmdp.trade.v1.Trade.StartPayment:output_type -> hmdp.trade.v1.OrderPayment
-	19, // [19:27] is the sub-list for method output_type
-	11, // [11:19] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	3,   // 0: hmdp.trade.v1.VoucherList.items:type_name -> hmdp.trade.v1.Voucher
+	66,  // 1: hmdp.trade.v1.Voucher.created_at:type_name -> google.protobuf.Timestamp
+	66,  // 2: hmdp.trade.v1.Voucher.updated_at:type_name -> google.protobuf.Timestamp
+	66,  // 3: hmdp.trade.v1.Voucher.begin_time:type_name -> google.protobuf.Timestamp
+	66,  // 4: hmdp.trade.v1.Voucher.end_time:type_name -> google.protobuf.Timestamp
+	66,  // 5: hmdp.trade.v1.CreateVoucherRequest.begin_time:type_name -> google.protobuf.Timestamp
+	66,  // 6: hmdp.trade.v1.CreateVoucherRequest.end_time:type_name -> google.protobuf.Timestamp
+	5,   // 7: hmdp.trade.v1.CreateVoucherRequest.redemption:type_name -> hmdp.trade.v1.RedemptionWindow
+	66,  // 8: hmdp.trade.v1.RedemptionWindow.from:type_name -> google.protobuf.Timestamp
+	66,  // 9: hmdp.trade.v1.RedemptionWindow.until:type_name -> google.protobuf.Timestamp
+	66,  // 10: hmdp.trade.v1.VoucherCode.expires_at:type_name -> google.protobuf.Timestamp
+	66,  // 11: hmdp.trade.v1.VoucherVerification.valid_from:type_name -> google.protobuf.Timestamp
+	66,  // 12: hmdp.trade.v1.VoucherVerification.valid_until:type_name -> google.protobuf.Timestamp
+	66,  // 13: hmdp.trade.v1.RedemptionReceipt.redeemed_at:type_name -> google.protobuf.Timestamp
+	66,  // 14: hmdp.trade.v1.Offer.expires_at:type_name -> google.protobuf.Timestamp
+	20,  // 15: hmdp.trade.v1.OrderList.items:type_name -> hmdp.trade.v1.Order
+	66,  // 16: hmdp.trade.v1.Order.created_at:type_name -> google.protobuf.Timestamp
+	66,  // 17: hmdp.trade.v1.Order.cancelled_at:type_name -> google.protobuf.Timestamp
+	20,  // 18: hmdp.trade.v1.Cancellation.order:type_name -> hmdp.trade.v1.Order
+	29,  // 19: hmdp.trade.v1.DailyReport.captured:type_name -> hmdp.trade.v1.DailyTotal
+	29,  // 20: hmdp.trade.v1.DailyReport.refunded:type_name -> hmdp.trade.v1.DailyTotal
+	29,  // 21: hmdp.trade.v1.DailyReport.redeemed:type_name -> hmdp.trade.v1.DailyTotal
+	29,  // 22: hmdp.trade.v1.DailyReport.paid_unused:type_name -> hmdp.trade.v1.DailyTotal
+	29,  // 23: hmdp.trade.v1.DailyReport.refund_pending:type_name -> hmdp.trade.v1.DailyTotal
+	30,  // 24: hmdp.trade.v1.DailyReport.entries:type_name -> hmdp.trade.v1.DailyEntry
+	31,  // 25: hmdp.trade.v1.DailyReport.differences:type_name -> hmdp.trade.v1.DailyDifference
+	66,  // 26: hmdp.trade.v1.DailyEntry.occurred_at:type_name -> google.protobuf.Timestamp
+	66,  // 27: hmdp.trade.v1.DailyEntry.recorded_at:type_name -> google.protobuf.Timestamp
+	36,  // 28: hmdp.trade.v1.RestockAlertPage.alerts:type_name -> hmdp.trade.v1.RestockAlert
+	66,  // 29: hmdp.trade.v1.RestockAlert.sent_at:type_name -> google.protobuf.Timestamp
+	66,  // 30: hmdp.trade.v1.RestockAlert.clicked_at:type_name -> google.protobuf.Timestamp
+	66,  // 31: hmdp.trade.v1.BatchAvailableVouchersRequest.use_from:type_name -> google.protobuf.Timestamp
+	66,  // 32: hmdp.trade.v1.BatchAvailableVouchersRequest.use_until:type_name -> google.protobuf.Timestamp
+	39,  // 33: hmdp.trade.v1.BatchAvailableVouchersResponse.items:type_name -> hmdp.trade.v1.AvailableVoucher
+	66,  // 34: hmdp.trade.v1.AvailableVoucher.begin_time:type_name -> google.protobuf.Timestamp
+	66,  // 35: hmdp.trade.v1.AvailableVoucher.end_time:type_name -> google.protobuf.Timestamp
+	66,  // 36: hmdp.trade.v1.AvailableVoucher.valid_from:type_name -> google.protobuf.Timestamp
+	66,  // 37: hmdp.trade.v1.AvailableVoucher.valid_until:type_name -> google.protobuf.Timestamp
+	66,  // 38: hmdp.trade.v1.Review.created_at:type_name -> google.protobuf.Timestamp
+	66,  // 39: hmdp.trade.v1.Exposure.occurred_at:type_name -> google.protobuf.Timestamp
+	66,  // 40: hmdp.trade.v1.ShopDashboard.cutoff:type_name -> google.protobuf.Timestamp
+	45,  // 41: hmdp.trade.v1.ShopDashboard.observed_exposure:type_name -> hmdp.trade.v1.GrowthMetric
+	46,  // 42: hmdp.trade.v1.ShopDashboard.occurred:type_name -> hmdp.trade.v1.GrowthFunnel
+	46,  // 43: hmdp.trade.v1.ShopDashboard.cohort:type_name -> hmdp.trade.v1.GrowthFunnel
+	47,  // 44: hmdp.trade.v1.ShopDashboard.reviews:type_name -> hmdp.trade.v1.ReviewSummary
+	48,  // 45: hmdp.trade.v1.ShopDashboard.differences:type_name -> hmdp.trade.v1.GrowthDifference
+	45,  // 46: hmdp.trade.v1.GrowthFunnel.exposure:type_name -> hmdp.trade.v1.GrowthMetric
+	45,  // 47: hmdp.trade.v1.GrowthFunnel.claimed:type_name -> hmdp.trade.v1.GrowthMetric
+	45,  // 48: hmdp.trade.v1.GrowthFunnel.captured:type_name -> hmdp.trade.v1.GrowthMetric
+	45,  // 49: hmdp.trade.v1.GrowthFunnel.redeemed:type_name -> hmdp.trade.v1.GrowthMetric
+	45,  // 50: hmdp.trade.v1.GrowthFunnel.refunded:type_name -> hmdp.trade.v1.GrowthMetric
+	45,  // 51: hmdp.trade.v1.GrowthFunnel.reversed:type_name -> hmdp.trade.v1.GrowthMetric
+	45,  // 52: hmdp.trade.v1.GrowthFunnel.financial_reversal:type_name -> hmdp.trade.v1.GrowthMetric
+	66,  // 53: hmdp.trade.v1.ExperimentReport.starts_at:type_name -> google.protobuf.Timestamp
+	66,  // 54: hmdp.trade.v1.ExperimentReport.observe_until:type_name -> google.protobuf.Timestamp
+	66,  // 55: hmdp.trade.v1.ExperimentReport.data_cutoff:type_name -> google.protobuf.Timestamp
+	51,  // 56: hmdp.trade.v1.ExperimentReport.control:type_name -> hmdp.trade.v1.ExperimentArmFacts
+	51,  // 57: hmdp.trade.v1.ExperimentReport.treatment:type_name -> hmdp.trade.v1.ExperimentArmFacts
+	52,  // 58: hmdp.trade.v1.ExperimentReport.bootstrap:type_name -> hmdp.trade.v1.ExperimentBootstrap
+	53,  // 59: hmdp.trade.v1.ExperimentReport.estimate:type_name -> hmdp.trade.v1.ExperimentIncrement
+	66,  // 60: hmdp.trade.v1.CampaignForm.starts_at:type_name -> google.protobuf.Timestamp
+	66,  // 61: hmdp.trade.v1.CampaignForm.claim_until:type_name -> google.protobuf.Timestamp
+	66,  // 62: hmdp.trade.v1.CampaignForm.observe_until:type_name -> google.protobuf.Timestamp
+	56,  // 63: hmdp.trade.v1.CampaignRules.form:type_name -> hmdp.trade.v1.CampaignForm
+	66,  // 64: hmdp.trade.v1.CampaignRules.expires_at:type_name -> google.protobuf.Timestamp
+	56,  // 65: hmdp.trade.v1.PreviewCampaignRequest.form:type_name -> hmdp.trade.v1.CampaignForm
+	56,  // 66: hmdp.trade.v1.CampaignPreview.form:type_name -> hmdp.trade.v1.CampaignForm
+	66,  // 67: hmdp.trade.v1.CampaignPreview.expires_at:type_name -> google.protobuf.Timestamp
+	56,  // 68: hmdp.trade.v1.PublishCampaignRequest.form:type_name -> hmdp.trade.v1.CampaignForm
+	66,  // 69: hmdp.trade.v1.CampaignReceipt.published_at:type_name -> google.protobuf.Timestamp
+	63,  // 70: hmdp.trade.v1.CampaignDraft.diagnosis:type_name -> hmdp.trade.v1.CampaignDiagnosis
+	56,  // 71: hmdp.trade.v1.CampaignDraft.form:type_name -> hmdp.trade.v1.CampaignForm
+	64,  // 72: hmdp.trade.v1.CampaignDiagnosis.dashboard:type_name -> hmdp.trade.v1.CampaignDashboardFacts
+	65,  // 73: hmdp.trade.v1.CampaignDiagnosis.reference:type_name -> hmdp.trade.v1.CampaignReferenceFacts
+	66,  // 74: hmdp.trade.v1.CampaignDashboardFacts.starts_at:type_name -> google.protobuf.Timestamp
+	66,  // 75: hmdp.trade.v1.CampaignDashboardFacts.ends_at:type_name -> google.protobuf.Timestamp
+	66,  // 76: hmdp.trade.v1.CampaignDashboardFacts.cutoff:type_name -> google.protobuf.Timestamp
+	66,  // 77: hmdp.trade.v1.CampaignReferenceFacts.starts_at:type_name -> google.protobuf.Timestamp
+	66,  // 78: hmdp.trade.v1.CampaignReferenceFacts.observe_until:type_name -> google.protobuf.Timestamp
+	66,  // 79: hmdp.trade.v1.CampaignReferenceFacts.data_cutoff:type_name -> google.protobuf.Timestamp
+	1,   // 80: hmdp.trade.v1.Trade.ListVouchers:input_type -> hmdp.trade.v1.VoucherListRequest
+	4,   // 81: hmdp.trade.v1.Trade.CreateVoucher:input_type -> hmdp.trade.v1.CreateVoucherRequest
+	0,   // 82: hmdp.trade.v1.Trade.InitializeVoucher:input_type -> hmdp.trade.v1.VoucherID
+	15,  // 83: hmdp.trade.v1.Trade.Submit:input_type -> hmdp.trade.v1.SubmitRequest
+	17,  // 84: hmdp.trade.v1.Trade.GetOrder:input_type -> hmdp.trade.v1.OrderID
+	18,  // 85: hmdp.trade.v1.Trade.ListOrders:input_type -> hmdp.trade.v1.OrderListRequest
+	17,  // 86: hmdp.trade.v1.Trade.CancelOrder:input_type -> hmdp.trade.v1.OrderID
+	21,  // 87: hmdp.trade.v1.Trade.StartPayment:input_type -> hmdp.trade.v1.StartPaymentRequest
+	4,   // 88: hmdp.trade.v1.Trade.CreateRedemptionVoucher:input_type -> hmdp.trade.v1.CreateVoucherRequest
+	17,  // 89: hmdp.trade.v1.Trade.IssueVoucherCode:input_type -> hmdp.trade.v1.OrderID
+	7,   // 90: hmdp.trade.v1.Trade.VerifyVoucher:input_type -> hmdp.trade.v1.VerifyVoucherRequest
+	9,   // 91: hmdp.trade.v1.Trade.RedeemVoucher:input_type -> hmdp.trade.v1.RedeemVoucherRequest
+	10,  // 92: hmdp.trade.v1.Trade.GetRedemptionReceipt:input_type -> hmdp.trade.v1.RedemptionReceiptRequest
+	25,  // 93: hmdp.trade.v1.Trade.GrantMerchantStaff:input_type -> hmdp.trade.v1.MerchantStaffRequest
+	25,  // 94: hmdp.trade.v1.Trade.RevokeMerchantStaff:input_type -> hmdp.trade.v1.MerchantStaffRequest
+	27,  // 95: hmdp.trade.v1.Trade.GetMerchantDailyReport:input_type -> hmdp.trade.v1.MerchantDailyRequest
+	0,   // 96: hmdp.trade.v1.Trade.SubscribeRestock:input_type -> hmdp.trade.v1.VoucherID
+	0,   // 97: hmdp.trade.v1.Trade.UnsubscribeRestock:input_type -> hmdp.trade.v1.VoucherID
+	0,   // 98: hmdp.trade.v1.Trade.GetRestockSubscription:input_type -> hmdp.trade.v1.VoucherID
+	33,  // 99: hmdp.trade.v1.Trade.ListRestockAlerts:input_type -> hmdp.trade.v1.RestockAlertListRequest
+	35,  // 100: hmdp.trade.v1.Trade.ClickRestockAlert:input_type -> hmdp.trade.v1.RestockAlertID
+	37,  // 101: hmdp.trade.v1.Trade.BatchAvailableVouchers:input_type -> hmdp.trade.v1.BatchAvailableVouchersRequest
+	40,  // 102: hmdp.trade.v1.Trade.CreateReview:input_type -> hmdp.trade.v1.CreateReviewRequest
+	42,  // 103: hmdp.trade.v1.Trade.RecordExposure:input_type -> hmdp.trade.v1.RecordExposureRequest
+	27,  // 104: hmdp.trade.v1.Trade.GetShopDashboard:input_type -> hmdp.trade.v1.MerchantDailyRequest
+	12,  // 105: hmdp.trade.v1.Trade.ClaimOffer:input_type -> hmdp.trade.v1.ClaimOfferRequest
+	14,  // 106: hmdp.trade.v1.Trade.SubmitWithOffer:input_type -> hmdp.trade.v1.SubmitWithOfferRequest
+	49,  // 107: hmdp.trade.v1.Trade.GetExperimentReport:input_type -> hmdp.trade.v1.ExperimentReportRequest
+	54,  // 108: hmdp.trade.v1.Trade.GetCampaignRules:input_type -> hmdp.trade.v1.CampaignRulesRequest
+	55,  // 109: hmdp.trade.v1.Trade.DraftCampaign:input_type -> hmdp.trade.v1.DraftCampaignRequest
+	58,  // 110: hmdp.trade.v1.Trade.PreviewCampaign:input_type -> hmdp.trade.v1.PreviewCampaignRequest
+	60,  // 111: hmdp.trade.v1.Trade.PublishCampaign:input_type -> hmdp.trade.v1.PublishCampaignRequest
+	2,   // 112: hmdp.trade.v1.Trade.ListVouchers:output_type -> hmdp.trade.v1.VoucherList
+	0,   // 113: hmdp.trade.v1.Trade.CreateVoucher:output_type -> hmdp.trade.v1.VoucherID
+	0,   // 114: hmdp.trade.v1.Trade.InitializeVoucher:output_type -> hmdp.trade.v1.VoucherID
+	16,  // 115: hmdp.trade.v1.Trade.Submit:output_type -> hmdp.trade.v1.Submission
+	20,  // 116: hmdp.trade.v1.Trade.GetOrder:output_type -> hmdp.trade.v1.Order
+	19,  // 117: hmdp.trade.v1.Trade.ListOrders:output_type -> hmdp.trade.v1.OrderList
+	23,  // 118: hmdp.trade.v1.Trade.CancelOrder:output_type -> hmdp.trade.v1.Cancellation
+	22,  // 119: hmdp.trade.v1.Trade.StartPayment:output_type -> hmdp.trade.v1.OrderPayment
+	0,   // 120: hmdp.trade.v1.Trade.CreateRedemptionVoucher:output_type -> hmdp.trade.v1.VoucherID
+	6,   // 121: hmdp.trade.v1.Trade.IssueVoucherCode:output_type -> hmdp.trade.v1.VoucherCode
+	8,   // 122: hmdp.trade.v1.Trade.VerifyVoucher:output_type -> hmdp.trade.v1.VoucherVerification
+	11,  // 123: hmdp.trade.v1.Trade.RedeemVoucher:output_type -> hmdp.trade.v1.RedemptionReceipt
+	11,  // 124: hmdp.trade.v1.Trade.GetRedemptionReceipt:output_type -> hmdp.trade.v1.RedemptionReceipt
+	26,  // 125: hmdp.trade.v1.Trade.GrantMerchantStaff:output_type -> hmdp.trade.v1.StaffAuthorization
+	26,  // 126: hmdp.trade.v1.Trade.RevokeMerchantStaff:output_type -> hmdp.trade.v1.StaffAuthorization
+	28,  // 127: hmdp.trade.v1.Trade.GetMerchantDailyReport:output_type -> hmdp.trade.v1.DailyReport
+	32,  // 128: hmdp.trade.v1.Trade.SubscribeRestock:output_type -> hmdp.trade.v1.RestockSubscription
+	32,  // 129: hmdp.trade.v1.Trade.UnsubscribeRestock:output_type -> hmdp.trade.v1.RestockSubscription
+	32,  // 130: hmdp.trade.v1.Trade.GetRestockSubscription:output_type -> hmdp.trade.v1.RestockSubscription
+	34,  // 131: hmdp.trade.v1.Trade.ListRestockAlerts:output_type -> hmdp.trade.v1.RestockAlertPage
+	36,  // 132: hmdp.trade.v1.Trade.ClickRestockAlert:output_type -> hmdp.trade.v1.RestockAlert
+	38,  // 133: hmdp.trade.v1.Trade.BatchAvailableVouchers:output_type -> hmdp.trade.v1.BatchAvailableVouchersResponse
+	41,  // 134: hmdp.trade.v1.Trade.CreateReview:output_type -> hmdp.trade.v1.Review
+	43,  // 135: hmdp.trade.v1.Trade.RecordExposure:output_type -> hmdp.trade.v1.Exposure
+	44,  // 136: hmdp.trade.v1.Trade.GetShopDashboard:output_type -> hmdp.trade.v1.ShopDashboard
+	13,  // 137: hmdp.trade.v1.Trade.ClaimOffer:output_type -> hmdp.trade.v1.Offer
+	16,  // 138: hmdp.trade.v1.Trade.SubmitWithOffer:output_type -> hmdp.trade.v1.Submission
+	50,  // 139: hmdp.trade.v1.Trade.GetExperimentReport:output_type -> hmdp.trade.v1.ExperimentReport
+	57,  // 140: hmdp.trade.v1.Trade.GetCampaignRules:output_type -> hmdp.trade.v1.CampaignRules
+	62,  // 141: hmdp.trade.v1.Trade.DraftCampaign:output_type -> hmdp.trade.v1.CampaignDraft
+	59,  // 142: hmdp.trade.v1.Trade.PreviewCampaign:output_type -> hmdp.trade.v1.CampaignPreview
+	61,  // 143: hmdp.trade.v1.Trade.PublishCampaign:output_type -> hmdp.trade.v1.CampaignReceipt
+	112, // [112:144] is the sub-list for method output_type
+	80,  // [80:112] is the sub-list for method input_type
+	80,  // [80:80] is the sub-list for extension type_name
+	80,  // [80:80] is the sub-list for extension extendee
+	0,   // [0:80] is the sub-list for field type_name
 }
 
 func init() { file_app_trade_rpc_trade_proto_init() }
@@ -1164,13 +5817,26 @@ func file_app_trade_rpc_trade_proto_init() {
 	}
 	file_app_trade_rpc_trade_proto_msgTypes[3].OneofWrappers = []any{}
 	file_app_trade_rpc_trade_proto_msgTypes[4].OneofWrappers = []any{}
+	file_app_trade_rpc_trade_proto_msgTypes[20].OneofWrappers = []any{}
+	file_app_trade_rpc_trade_proto_msgTypes[28].OneofWrappers = []any{}
+	file_app_trade_rpc_trade_proto_msgTypes[31].OneofWrappers = []any{}
+	file_app_trade_rpc_trade_proto_msgTypes[36].OneofWrappers = []any{}
+	file_app_trade_rpc_trade_proto_msgTypes[45].OneofWrappers = []any{}
+	file_app_trade_rpc_trade_proto_msgTypes[46].OneofWrappers = []any{}
+	file_app_trade_rpc_trade_proto_msgTypes[47].OneofWrappers = []any{}
+	file_app_trade_rpc_trade_proto_msgTypes[48].OneofWrappers = []any{}
+	file_app_trade_rpc_trade_proto_msgTypes[51].OneofWrappers = []any{}
+	file_app_trade_rpc_trade_proto_msgTypes[53].OneofWrappers = []any{}
+	file_app_trade_rpc_trade_proto_msgTypes[63].OneofWrappers = []any{}
+	file_app_trade_rpc_trade_proto_msgTypes[64].OneofWrappers = []any{}
+	file_app_trade_rpc_trade_proto_msgTypes[65].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_app_trade_rpc_trade_proto_rawDesc), len(file_app_trade_rpc_trade_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   15,
+			NumMessages:   66,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

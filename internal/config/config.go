@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"math"
 	"net"
 	"os"
@@ -18,6 +19,13 @@ type Config struct {
 	WorkerHealthAddr       string
 	ExternalTradeWorker    bool
 	TradeSimulatedPayment  bool
+	TradeRedemptionEnabled bool
+	TradeRedemptionSales   bool
+	TradeRestockEnabled    bool
+	TradeGrowthEnabled     bool
+	TradeExperimentEnabled bool
+	TradeCampaignEnabled   bool
+	TradeAssistantEnabled  bool
 	TradePaymentExpiry     bool
 	TradePaymentTimeout    time.Duration
 	TradePaymentChannel    string
@@ -28,6 +36,7 @@ type Config struct {
 	SeckillOutboxLimit     int
 	SeckillPendingLimit    int
 	SeckillMaxPendingAge   time.Duration
+	SeckillAdmission       SeckillAdmission
 	SeckillRedisSharded    bool
 	SeckillRedisSubShards  bool
 	SeckillRedisCluster    []string
@@ -69,17 +78,19 @@ type Config struct {
 	KafkaConsumerWorkers   int
 	KafkaOrderCommitBatch  int
 	KafkaOrderConcurrency  int
+	KafkaOrderWindowSize   int
 	KafkaOrderMySQLBatch   bool
 	SeckillPendingTimeout  time.Duration
 
-	SocialProfileConsumer    bool
-	SocialProfileGroup       string
-	SocialProfileProjection  bool
-	SocialDetailL1           bool
-	SocialCounterBucketCount int
-	SocialCounterBucketHash  bool
-	SocialBalanceFanout      bool
-	SocialOutboxBatch        int
+	SocialProfileConsumer      bool
+	SocialProfileGroup         string
+	SocialProfileProjection    bool
+	SocialMessageFanoutEnabled bool
+	SocialDetailL1             bool
+	SocialCounterBucketCount   int
+	SocialCounterBucketHash    bool
+	SocialBalanceFanout        bool
+	SocialOutboxBatch          int
 
 	SeckillRedisRebalance    bool
 	SeckillStockBucketSpread bool
@@ -139,6 +150,13 @@ func Load() Config {
 		WorkerHealthAddr:       env("WORKER_HEALTH_ADDR", "127.0.0.1:8081"),
 		ExternalTradeWorker:    externalTradeWorker,
 		TradeSimulatedPayment:  env("TRADE_SIMULATED_PAYMENT", "false") == "true",
+		TradeRedemptionEnabled: env("TRADE_REDEMPTION_ENABLED", "false") == "true",
+		TradeRestockEnabled:    env("TRADE_RESTOCK_ENABLED", "false") == "true",
+		TradeGrowthEnabled:     env("TRADE_GROWTH_ENABLED", "false") == "true",
+		TradeExperimentEnabled: env("TRADE_EXPERIMENT_ENABLED", "false") == "true",
+		TradeCampaignEnabled:   env("TRADE_CAMPAIGN_ENABLED", "false") == "true",
+		TradeAssistantEnabled:  env("TRADE_ASSISTANT_ENABLED", "false") == "true",
+		TradeRedemptionSales:   env("TRADE_REDEMPTION_SALES", "false") == "true",
 		TradePaymentExpiry:     env("TRADE_PAYMENT_EXPIRY", "false") == "true",
 		TradePaymentChannel:    env("TRADE_PAYMENT_CHANNEL", "simulated"),
 		TradePaymentTimeout:    durationEnv("TRADE_PAYMENT_TIMEOUT", 15*time.Minute),
@@ -149,6 +167,7 @@ func Load() Config {
 		SeckillOutboxLimit:     positiveIntEnv("SECKILL_OUTBOX_LIMIT", 0),
 		SeckillPendingLimit:    positiveIntEnv("SECKILL_PENDING_LIMIT", 0),
 		SeckillMaxPendingAge:   durationEnv("SECKILL_MAX_PENDING_AGE", 0),
+		SeckillAdmission:       loadSeckillAdmission(),
 		SeckillRedisSharded:    seckillSharded,
 		SeckillRedisSubShards:  seckillSubShardsEnabled,
 		SeckillRedisCluster:    seckillCluster,
@@ -190,17 +209,19 @@ func Load() Config {
 		KafkaConsumerWorkers:   positiveIntEnv("KAFKA_CONSUMER_WORKERS", 3),
 		KafkaOrderCommitBatch:  min(positiveIntEnv("KAFKA_ORDER_COMMIT_BATCH", 1), 64),
 		KafkaOrderConcurrency:  min(positiveIntEnv("KAFKA_ORDER_PROCESS_CONCURRENCY", 0), 4),
+		KafkaOrderWindowSize:   min(nonNegativeIntEnv("KAFKA_ORDER_WINDOW_SIZE", 0), 8),
 		KafkaOrderMySQLBatch:   orderMySQLBatch,
 		SeckillPendingTimeout:  durationEnv("SECKILL_PENDING_TIMEOUT", 15*time.Minute),
 
-		SocialProfileConsumer:    env("SOCIAL_PROFILE_CONSUMER", "false") == "true",
-		SocialProfileGroup:       env("SOCIAL_PROFILE_GROUP", profileevent.DefaultGroup),
-		SocialProfileProjection:  env("SOCIAL_PROFILE_PROJECTION", "false") == "true",
-		SocialDetailL1:           socialDetailL1,
-		SocialCounterBucketCount: positiveIntEnv("SOCIAL_COUNTER_BUCKET_COUNT", 16),
-		SocialCounterBucketHash:  env("SOCIAL_COUNTER_BUCKET_HASH", "false") == "true",
-		SocialBalanceFanout:      env("SOCIAL_BALANCED_FANOUT", "false") == "true",
-		SocialOutboxBatch:        positiveIntEnv("SOCIAL_OUTBOX_BATCH", 32),
+		SocialProfileConsumer:      env("SOCIAL_PROFILE_CONSUMER", "false") == "true",
+		SocialProfileGroup:         env("SOCIAL_PROFILE_GROUP", profileevent.DefaultGroup),
+		SocialProfileProjection:    env("SOCIAL_PROFILE_PROJECTION", "false") == "true",
+		SocialMessageFanoutEnabled: env("SOCIAL_MESSAGE_FANOUT_ENABLED", "false") == "true",
+		SocialDetailL1:             socialDetailL1,
+		SocialCounterBucketCount:   positiveIntEnv("SOCIAL_COUNTER_BUCKET_COUNT", 16),
+		SocialCounterBucketHash:    env("SOCIAL_COUNTER_BUCKET_HASH", "false") == "true",
+		SocialBalanceFanout:        env("SOCIAL_BALANCED_FANOUT", "false") == "true",
+		SocialOutboxBatch:          positiveIntEnv("SOCIAL_OUTBOX_BATCH", 32),
 
 		SeckillRedisRebalance:    seckillRedisRebalance,
 		SeckillStockBucketSpread: stockBucketSpread,
@@ -260,4 +281,92 @@ func positiveDurationEnv(key string, fallback time.Duration) time.Duration {
 		return fallback
 	}
 	return value
+}
+
+// SeckillAdmission reserves part of the existing shard limits for ordinary sales.
+type SeckillAdmission struct {
+	ReserveEnabled  bool
+	AdaptiveEnabled bool
+	HotVoucher      uint64
+	HotPending      int
+	HotOutbox       int
+	HotAge          time.Duration
+	invalidSetting  string
+}
+
+func loadSeckillAdmission() SeckillAdmission {
+	var a SeckillAdmission
+	for _, key := range []string{"SECKILL_ADMISSION_RESERVE_ENABLED", "SECKILL_ADMISSION_ADAPTIVE_ENABLED"} {
+		if value := env(key, "false"); value != "true" && value != "false" {
+			a.invalidSetting = key
+			return a
+		}
+	}
+	a.ReserveEnabled = env("SECKILL_ADMISSION_RESERVE_ENABLED", "false") == "true"
+	a.AdaptiveEnabled = env("SECKILL_ADMISSION_ADAPTIVE_ENABLED", "false") == "true"
+	if !a.ReserveEnabled {
+		for _, key := range []string{"SECKILL_ADMISSION_HOT_VOUCHER", "SECKILL_ADMISSION_HOT_PENDING", "SECKILL_ADMISSION_HOT_OUTBOX", "SECKILL_ADMISSION_HOT_AGE"} {
+			if os.Getenv(key) != "" {
+				a.invalidSetting = key
+				break
+			}
+		}
+		return a
+	}
+	for _, key := range []string{"SECKILL_REDIS_SUBSHARDS_ENABLED", "SECKILL_REDIS_REBALANCE"} {
+		if _, err := strconv.ParseBool(env(key, "false")); err != nil {
+			a.invalidSetting = key
+			return a
+		}
+	}
+	var err error
+	a.HotVoucher, err = strconv.ParseUint(os.Getenv("SECKILL_ADMISSION_HOT_VOUCHER"), 10, 64)
+	if err != nil {
+		a.invalidSetting = "SECKILL_ADMISSION_HOT_VOUCHER"
+	}
+	a.HotPending = positiveIntEnv("SECKILL_ADMISSION_HOT_PENDING", 0)
+	a.HotOutbox = positiveIntEnv("SECKILL_ADMISSION_HOT_OUTBOX", 0)
+	a.HotAge = positiveDurationEnv("SECKILL_ADMISSION_HOT_AGE", 0)
+	return a
+}
+
+func (c Config) ValidateSeckillAdmission() error {
+	a := c.SeckillAdmission
+	if a.invalidSetting != "" {
+		return errors.New("invalid or conflicting setting " + a.invalidSetting)
+	}
+	if a.AdaptiveEnabled && !a.ReserveEnabled {
+		return errors.New("SECKILL_ADMISSION_ADAPTIVE_ENABLED requires SECKILL_ADMISSION_RESERVE_ENABLED")
+	}
+	if !a.ReserveEnabled {
+		if a.HotVoucher != 0 || a.HotPending != 0 || a.HotOutbox != 0 || a.HotAge != 0 {
+			return errors.New("hot voucher limits require SECKILL_ADMISSION_RESERVE_ENABLED=true")
+		}
+		return nil
+	}
+	if !c.SeckillRedisSharded || len(c.SeckillRedisCluster) == 0 || c.SeckillRedisSubShards || c.SeckillRedisRebalance {
+		return errors.New("seckill admission reserve requires V2 Redis Cluster without sub-shards or rebalancing")
+	}
+	for _, addr := range c.SeckillRedisCluster {
+		host, port, err := net.SplitHostPort(addr)
+		n, parseErr := strconv.ParseUint(port, 10, 16)
+		if err != nil || host == "" || parseErr != nil || n == 0 {
+			return errors.New("invalid SECKILL_REDIS_CLUSTER_ADDRS for seckill admission reserve")
+		}
+	}
+	if a.HotVoucher == 0 {
+		return errors.New("SECKILL_ADMISSION_HOT_VOUCHER must be a positive voucher ID")
+	}
+	// Redis Lua compares queue lengths as doubles, and ages in whole milliseconds.
+	const maxExact = 1<<53 - 1
+	if a.HotPending <= 0 || a.HotPending >= c.SeckillPendingLimit || int64(c.SeckillPendingLimit) > maxExact {
+		return errors.New("require 0 < SECKILL_ADMISSION_HOT_PENDING < SECKILL_PENDING_LIMIT <= 2^53-1")
+	}
+	if a.HotOutbox <= 0 || a.HotOutbox >= c.SeckillOutboxLimit || int64(c.SeckillOutboxLimit) > maxExact {
+		return errors.New("require 0 < SECKILL_ADMISSION_HOT_OUTBOX < SECKILL_OUTBOX_LIMIT <= 2^53-1")
+	}
+	if a.HotAge <= 0 || a.HotAge >= c.SeckillMaxPendingAge || a.HotAge%time.Millisecond != 0 || c.SeckillMaxPendingAge%time.Millisecond != 0 {
+		return errors.New("require 0 < SECKILL_ADMISSION_HOT_AGE < SECKILL_MAX_PENDING_AGE in whole milliseconds")
+	}
+	return nil
 }

@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/GengNSCUTer/local-life-service-platform-GO/common/journalrpc"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/observability"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/platform/httpx"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/user"
@@ -24,7 +25,7 @@ import (
 	"gorm.io/gorm"
 )
 
-var orderIDPattern = regexp.MustCompile(`^(V[23]-(0[1-9]|1[0-6])-)?[A-Z2-7]{26}$`)
+var orderIDPattern = regexp.MustCompile(`^(V[23]-(0[1-9]|1[0-6])-)?[A-Z2-9][A-Z2-7]{25}$`)
 
 type Layout struct {
 	Sharded           bool
@@ -35,33 +36,42 @@ type Layout struct {
 	Cluster           *redis.ClusterClient
 }
 
-type Admission struct {
-	OutboxLimit   int
-	PendingLimit  int
-	MaxPendingAge time.Duration
-}
-
 type Service struct {
-	paymentEnabled   bool
-	paymentTimeout   time.Duration
-	paymentChannel   string
-	db               *gorm.DB
-	redis            *redis.Client
-	shardRedis       *redis.ClusterClient
-	layout           Layout
-	queueShards      atomic.Pointer[[]redisShard]
-	inventoryLayouts [1024]atomic.Pointer[Activity]
-	logger           *slog.Logger
-	pendingTimeout   time.Duration
-	admission        Admission
-	metrics          *metrics
+	paymentEnabled         bool
+	redemptionSchema       bool
+	redemptionEnabled      bool
+	redemptionSalesEnabled bool
+	restockEnabled         bool
+	growthEnabled          bool
+	experimentEnabled      bool
+	campaignEnabled        bool
+	assistantEnabled       bool
+	journalReader          journalrpc.Reader
+	paymentTimeout         time.Duration
+	paymentChannel         string
+	db                     *gorm.DB
+	redis                  *redis.Client
+	shardRedis             *redis.ClusterClient
+	layout                 Layout
+	queueShards            atomic.Pointer[[]redisShard]
+	inventoryLayouts       [1024]atomic.Pointer[Activity]
+	redemptionKinds        [1024]atomic.Pointer[redemptionKind]
+	logger                 *slog.Logger
+	pendingTimeout         time.Duration
+	admission              Admission
+	feedback               *admissionFeedback
+	metrics                *metrics
 }
 
 func New(db *gorm.DB, cache *redis.Client, logger *slog.Logger, pendingTimeout time.Duration, admission Admission, layout Layout) *Service {
 	if pendingTimeout < time.Second {
 		pendingTimeout = 15 * time.Minute
 	}
-	return &Service{db: db, redis: cache, shardRedis: layout.Cluster, layout: layout, logger: logger, pendingTimeout: pendingTimeout, admission: admission}
+	s := &Service{db: db, redis: cache, shardRedis: layout.Cluster, layout: layout, logger: logger, pendingTimeout: pendingTimeout, admission: admission}
+	if admission.AdaptiveEnabled && s.hotAdmission(activityShard(admission.HotVoucher), admission.HotVoucher) {
+		s.feedback = newAdmissionFeedback(admission, pendingTimeout)
+	}
+	return s
 }
 
 func (s *Service) Register(router *gin.Engine, requireLogin, submitLimit gin.HandlerFunc) {
@@ -73,6 +83,11 @@ func (s *Service) Register(router *gin.Engine, requireLogin, submitLimit gin.Han
 }
 
 func (s *Service) submit(c *gin.Context) {
+	// This legacy Gin endpoint accepts only the voucher path parameter.
+	if c.Request.ContentLength != 0 || len(c.Request.TransferEncoding) > 0 || c.Request.URL.RawQuery != "" {
+		httpx.Respond(c, http.StatusBadRequest, "unexpected purchase parameters", nil)
+		return
+	}
 	voucherID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || voucherID == 0 {
 		httpx.Respond(c, http.StatusBadRequest, "invalid voucher ID", nil)
@@ -103,12 +118,22 @@ type Submission struct {
 
 func (r Submission) HTTPStatus() (int, string) {
 	switch r.Outcome {
+	case "offer_invalid":
+		return http.StatusBadRequest, "invalid offer"
+	case "offer_conflict":
+		return http.StatusConflict, "offer conflicts with an existing order"
+	case "experiment_disabled":
+		return http.StatusServiceUnavailable, "growth experiments disabled"
 	case "accepted":
 		return http.StatusAccepted, ""
 	case "duplicate":
 		return http.StatusConflict, "already submitted"
 	case "missing":
 		return http.StatusNotFound, "activity unavailable"
+	case "reservation_unknown":
+		return http.StatusServiceUnavailable, "reservation outcome unknown, retry the same voucher"
+	case "redemption_sales_closed":
+		return http.StatusConflict, "redemption sales are closed"
 	case "closed":
 		return http.StatusConflict, "activity is outside its sale window"
 	case "sold_out":
@@ -121,8 +146,24 @@ func (r Submission) HTTPStatus() (int, string) {
 }
 
 func (s *Service) Submit(ctx context.Context, voucherID, userID uint64) Submission {
+	if s.redemptionSchema {
+		kind, err := s.redemptionKind(ctx, voucherID)
+		if err != nil {
+			return Submission{Outcome: "error"}
+		}
+		if kind.ID == 0 {
+			return Submission{Outcome: "missing"}
+		}
+		if kind.Pilot {
+			return s.submitRedemption(ctx, voucherID, userID, offerRef{})
+		}
+	}
+	return s.submitReservation(ctx, voucherID, userID, nil)
+}
+
+func (s *Service) submitReservation(ctx context.Context, voucherID, userID uint64, pilot *pilotAuthorization) Submission {
 	started := time.Now()
-	result, err := s.reserve(ctx, voucherID, userID)
+	result, err := s.reserveActivity(ctx, voucherID, userID, pilot)
 	var response Submission
 	if err == nil && len(result) != 2 {
 		err = errors.New("unexpected Lua response length")
@@ -135,6 +176,8 @@ func (s *Service) Submit(ctx context.Context, voucherID, userID uint64) Submissi
 			response.OrderID = result[1]
 		case "duplicate":
 			response.OrderID = result[1]
+		case "authorization_expired":
+			response.Outcome, response.RetryAfter = "reservation_unknown", 1
 		case "missing", "closed", "sold_out":
 		case "overloaded", "pending_overloaded", "pending_age_overloaded", "stock_rebalancing", "stock_fenced":
 			response.RetryAfter = 1
@@ -147,13 +190,22 @@ func (s *Service) Submit(ctx context.Context, voucherID, userID uint64) Submissi
 		if s.shardRedis != nil && isReservationRoutingError(err) {
 			response.RetryAfter = 1
 		}
-		s.logger.Warn("seckill request failed", "operation", "reserve stock", "error", err)
+		if pilot != nil && pilot.attempted {
+			response.Outcome, response.RetryAfter = "reservation_unknown", 1
+		}
+		if s.logger != nil {
+			s.logger.Warn("seckill request failed", "operation", "reserve stock", "error", err)
+		}
 	}
 	s.observe(started, "redis_reserve", response.Outcome)
 	return response
 }
 
-func (s *Service) reserve(ctx context.Context, voucherID, userID uint64) (_ []string, reserveErr error) {
+func (s *Service) reserve(ctx context.Context, voucherID, userID uint64) ([]string, error) {
+	return s.reserveActivity(ctx, voucherID, userID, nil)
+}
+
+func (s *Service) reserveActivity(ctx context.Context, voucherID, userID uint64, pilot *pilotAuthorization) (_ []string, reserveErr error) {
 	ctx, span := observability.StartSpan(ctx, "redis.reserve", trace.SpanKindClient)
 	defer func() {
 		if reserveErr != nil {
@@ -161,8 +213,17 @@ func (s *Service) reserve(ctx context.Context, voucherID, userID uint64) (_ []st
 		}
 		span.End()
 	}()
+	// The pilot transaction already read the persisted route. Never acquire
+	// a second SQL connection while holding the eligibility locks.
+	if pilot != nil {
+		a := pilot.activity
+		if a.RedisSubShards > 0 {
+			return s.reserveSubShard(ctx, a, userID, pilot)
+		}
+		return s.reserveWithLayout(ctx, a.RedisShard, voucherID, userID, false, pilot)
+	}
 	if activity, ok := s.cachedLayout(voucherID); ok && activity.RedisSubShards > 0 {
-		return s.reserveSubShard(ctx, activity, userID)
+		return s.reserveSubShard(ctx, activity, userID, nil)
 	}
 	shards := [2]redisShard{0, activityShard(voucherID)}
 	if s.layout.Sharded {
@@ -184,17 +245,17 @@ func (s *Service) reserve(ctx context.Context, voucherID, userID uint64) (_ []st
 	if err != nil {
 		return nil, err
 	}
-	return s.reserveSubShard(ctx, activity, userID)
+	return s.reserveSubShard(ctx, activity, userID, nil)
 }
 
-func (s *Service) reserveSubShard(ctx context.Context, activity Activity, userID uint64) ([]string, error) {
+func (s *Service) reserveSubShard(ctx context.Context, activity Activity, userID uint64, pilot *pilotAuthorization) ([]string, error) {
 	if s.shardRedis == nil {
 		return nil, errRedisSubShardUnavailable
 	}
 	if !activity.RedisReady {
 		return []string{"missing", ""}, nil
 	}
-	result, err := s.reserveWithLayout(ctx, activity.routeFor(userID), activity.ID, userID, activity.RedisRebalance)
+	result, err := s.reserveWithLayout(ctx, activity.routeFor(userID), activity.ID, userID, activity.RedisRebalance, pilot)
 	if err == nil && len(result) == 2 && result[0] == "missing" {
 		return nil, errors.New("prepared Redis sub-shard is missing")
 	}
@@ -202,11 +263,17 @@ func (s *Service) reserveSubShard(ctx context.Context, activity Activity, userID
 }
 
 func (s *Service) reserveOnShard(ctx context.Context, shard redisShard, voucherID, userID uint64) ([]string, error) {
-	return s.reserveWithLayout(ctx, shard, voucherID, userID, false)
+	return s.reserveWithLayout(ctx, shard, voucherID, userID, false, nil)
 }
 
-func (s *Service) reserveWithLayout(ctx context.Context, shard redisShard, voucherID, userID uint64, rebalance bool) ([]string, error) {
+func (s *Service) reserveWithLayout(ctx context.Context, shard redisShard, voucherID, userID uint64, rebalance bool, pilot *pilotAuthorization) ([]string, error) {
 	event := orderEvent{Version: 1, ID: shard.newOrderID(), VoucherID: voucherID, UserID: userID, CreatedAt: time.Now().UTC(), TraceHeaders: observability.TraceHeaders(ctx)}
+	if pilot != nil && s.experimentEnabled {
+		event.ID = markExperimentID(event.ID, pilot.offer.id != "")
+		if pilot.offer.id != "" {
+			event.Version, event.OfferID, event.RuleVersion = 2, pilot.offer.id, pilot.offer.version
+		}
+	}
 	payload, err := json.Marshal(event)
 	if err != nil {
 		return nil, err
@@ -214,17 +281,52 @@ func (s *Service) reserveWithLayout(ctx context.Context, shard redisShard, vouch
 	key := shard.activity(voucherID)
 	keys := []string{key, key + ":buyers", orderKey(event.ID), shard.outbox(), shard.timeouts(), reservationBackupKey(event.ID)}
 	args := []any{strconv.FormatUint(userID, 10), event.ID, payload, s.pendingTimeout.Milliseconds(), s.admission.OutboxLimit, s.admission.PendingLimit, s.admission.MaxPendingAge.Milliseconds()}
+	script := reserveStock
+	if pilot != nil {
+		script = reservePilotStock
+		args = append(args, pilot.expires.UnixMilli())
+	} else if !rebalance && s.hotAdmission(shard, voucherID) {
+		script = reserveHotStock
+		args = append(args, s.admission.HotOutbox, s.admission.HotPending, s.admission.HotAge.Milliseconds())
+		if f := s.feedback; f != nil {
+			script = reserveAdaptiveStock
+			keys = append(keys, f.budget)
+			args = append(args, f.version)
+		}
+	}
 	if rebalance {
 		args = append(args, "rebalance")
 	}
 	client := s.redisFor(shard)
-	result, err := reserveStock.Run(ctx, client, keys, args...).StringSlice()
+	run := func() ([]string, error) {
+		if pilot != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if !time.Now().Before(pilot.expires) {
+				return nil, context.DeadlineExceeded
+			}
+			pilot.attempted = true
+		}
+		return script.Run(ctx, client, keys, args...).StringSlice()
+	}
+	result, err := run()
 	// Retry only cluster replies that reject the script before Lua executes.
 	for delay := 100 * time.Millisecond; shard != 0 && s.shardRedis != nil && isReservationRoutingError(err) && delay <= 400*time.Millisecond; delay *= 2 {
 		if !wait(ctx, delay+mathrand.N(delay/2)) {
 			return nil, ctx.Err()
 		}
-		result, err = reserveStock.Run(ctx, client, keys, args...).StringSlice()
+		result, err = run()
+	}
+	if err == nil && (script == reserveHotStock || script == reserveAdaptiveStock) {
+		if len(result) == 3 {
+			s.observeBudget(result[2])
+			result = result[:2]
+		}
+		if len(result) == 2 && result[1] == "hot" {
+			s.observeHotRejection(result[0])
+			result[1] = ""
+		}
 	}
 	return result, err
 }
@@ -278,9 +380,19 @@ func (s *Service) listOrders(c *gin.Context) {
 
 func (s *Service) ListOrders(ctx context.Context, userID uint64, page int) ([]Order, error) {
 	const pageSize = 10
-	orders := make([]Order, 0)
-	err := s.db.WithContext(ctx).Table("seckill_orders").Where("user_id = ?", userID).
-		Order("created_at DESC, id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&orders).Error
+	var rows []buyerOrderRow
+	err := s.buyerOrderQuery(ctx).Where("o.user_id = ?", userID).
+		Order("o.created_at DESC, o.id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&rows).Error
+	orders := make([]Order, len(rows))
+	now := time.Now()
+	for i := range rows {
+		orders[i] = rows[i].orderAt(now)
+		if experimentMarker(orders[i].ID) != 0 {
+			if _, err := storedChoice(s.db.WithContext(ctx), orders[i]); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return orders, err
 }
 
@@ -310,7 +422,7 @@ func (s *Service) cancel(c *gin.Context) {
 }
 
 func (s *Service) CancelOrder(ctx context.Context, id string, userID uint64) (CancellationResult, error) {
-	existing, err := s.FindOrder(ctx, id, userID)
+	existing, err := s.findBuyerOrder(ctx, id, userID)
 	if err != nil {
 		return CancellationResult{}, err
 	}
@@ -331,7 +443,18 @@ func (s *Service) CancelOrder(ctx context.Context, id string, userID uint64) (Ca
 func ValidOrderID(id string) bool { return orderIDPattern.MatchString(id) }
 
 func (s *Service) FindOrder(ctx context.Context, id string, userID uint64) (Order, error) {
-	order, err := loadOrder(ctx, s.db, id)
+	return s.resolveBuyerOrder(ctx, id, userID, s.loadBuyerOrder)
+}
+
+// Internal payment and cancellation checks do not need the display projection.
+func (s *Service) findBuyerOrder(ctx context.Context, id string, userID uint64) (Order, error) {
+	return s.resolveBuyerOrder(ctx, id, userID, func(ctx context.Context, id string) (Order, error) {
+		return loadOrder(ctx, s.db, id)
+	})
+}
+
+func (s *Service) resolveBuyerOrder(ctx context.Context, id string, userID uint64, lookup func(context.Context, string) (Order, error)) (Order, error) {
+	order, err := lookup(ctx, id)
 	if errors.Is(err, ErrOrderNotFound) {
 		event, _, reservationErr := s.reservation(ctx, id)
 		switch {
@@ -339,13 +462,18 @@ func (s *Service) FindOrder(ctx context.Context, id string, userID uint64) (Orde
 			order, err = event.order(statusPending), nil
 		case errors.Is(reservationErr, errUnreadableReservation):
 			// Confirmation or cancellation may have committed and removed the Redis payload.
-			order, err = loadOrder(ctx, s.db, id)
+			order, err = lookup(ctx, id)
 		default:
 			return Order{}, reservationErr
 		}
 	}
 	if err == nil && order.UserID != userID {
 		return Order{}, ErrOrderNotFound
+	}
+	if err == nil && order.Status != statusPending && experimentMarker(id) != 0 {
+		if _, err := storedChoice(s.db.WithContext(ctx), order); err != nil {
+			return Order{}, err
+		}
 	}
 	return order, err
 }

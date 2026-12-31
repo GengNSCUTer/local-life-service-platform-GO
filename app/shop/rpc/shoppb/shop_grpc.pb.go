@@ -19,14 +19,15 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Shop_Detail_FullMethodName  = "/hmdp.shop.v1.Shop/Detail"
-	Shop_Types_FullMethodName   = "/hmdp.shop.v1.Shop/Types"
-	Shop_List_FullMethodName    = "/hmdp.shop.v1.Shop/List"
-	Shop_Nearby_FullMethodName  = "/hmdp.shop.v1.Shop/Nearby"
-	Shop_Create_FullMethodName  = "/hmdp.shop.v1.Shop/Create"
-	Shop_Update_FullMethodName  = "/hmdp.shop.v1.Shop/Update"
-	Shop_DailyUV_FullMethodName = "/hmdp.shop.v1.Shop/DailyUV"
-	Shop_Exists_FullMethodName  = "/hmdp.shop.v1.Shop/Exists"
+	Shop_Detail_FullMethodName           = "/hmdp.shop.v1.Shop/Detail"
+	Shop_Types_FullMethodName            = "/hmdp.shop.v1.Shop/Types"
+	Shop_List_FullMethodName             = "/hmdp.shop.v1.Shop/List"
+	Shop_Nearby_FullMethodName           = "/hmdp.shop.v1.Shop/Nearby"
+	Shop_NearbyCandidates_FullMethodName = "/hmdp.shop.v1.Shop/NearbyCandidates"
+	Shop_Create_FullMethodName           = "/hmdp.shop.v1.Shop/Create"
+	Shop_Update_FullMethodName           = "/hmdp.shop.v1.Shop/Update"
+	Shop_DailyUV_FullMethodName          = "/hmdp.shop.v1.Shop/DailyUV"
+	Shop_Exists_FullMethodName           = "/hmdp.shop.v1.Shop/Exists"
 )
 
 // ShopClient is the client API for Shop service.
@@ -37,6 +38,7 @@ type ShopClient interface {
 	Types(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*TypesResponse, error)
 	List(ctx context.Context, in *ListRequest, opts ...grpc.CallOption) (*RecordsResponse, error)
 	Nearby(ctx context.Context, in *NearbyRequest, opts ...grpc.CallOption) (*NearbyResponse, error)
+	NearbyCandidates(ctx context.Context, in *NearbyCandidatesRequest, opts ...grpc.CallOption) (*NearbyCandidatesResponse, error)
 	Create(ctx context.Context, in *WriteRequest, opts ...grpc.CallOption) (*ShopID, error)
 	Update(ctx context.Context, in *WriteRequest, opts ...grpc.CallOption) (*Empty, error)
 	DailyUV(ctx context.Context, in *UVRequest, opts ...grpc.CallOption) (*UVResponse, error)
@@ -91,6 +93,16 @@ func (c *shopClient) Nearby(ctx context.Context, in *NearbyRequest, opts ...grpc
 	return out, nil
 }
 
+func (c *shopClient) NearbyCandidates(ctx context.Context, in *NearbyCandidatesRequest, opts ...grpc.CallOption) (*NearbyCandidatesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(NearbyCandidatesResponse)
+	err := c.cc.Invoke(ctx, Shop_NearbyCandidates_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *shopClient) Create(ctx context.Context, in *WriteRequest, opts ...grpc.CallOption) (*ShopID, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ShopID)
@@ -139,6 +151,7 @@ type ShopServer interface {
 	Types(context.Context, *Empty) (*TypesResponse, error)
 	List(context.Context, *ListRequest) (*RecordsResponse, error)
 	Nearby(context.Context, *NearbyRequest) (*NearbyResponse, error)
+	NearbyCandidates(context.Context, *NearbyCandidatesRequest) (*NearbyCandidatesResponse, error)
 	Create(context.Context, *WriteRequest) (*ShopID, error)
 	Update(context.Context, *WriteRequest) (*Empty, error)
 	DailyUV(context.Context, *UVRequest) (*UVResponse, error)
@@ -164,6 +177,9 @@ func (UnimplementedShopServer) List(context.Context, *ListRequest) (*RecordsResp
 }
 func (UnimplementedShopServer) Nearby(context.Context, *NearbyRequest) (*NearbyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Nearby not implemented")
+}
+func (UnimplementedShopServer) NearbyCandidates(context.Context, *NearbyCandidatesRequest) (*NearbyCandidatesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method NearbyCandidates not implemented")
 }
 func (UnimplementedShopServer) Create(context.Context, *WriteRequest) (*ShopID, error) {
 	return nil, status.Error(codes.Unimplemented, "method Create not implemented")
@@ -270,6 +286,24 @@ func _Shop_Nearby_Handler(srv interface{}, ctx context.Context, dec func(interfa
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Shop_NearbyCandidates_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(NearbyCandidatesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ShopServer).NearbyCandidates(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Shop_NearbyCandidates_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ShopServer).NearbyCandidates(ctx, req.(*NearbyCandidatesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Shop_Create_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(WriteRequest)
 	if err := dec(in); err != nil {
@@ -364,6 +398,10 @@ var Shop_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Nearby",
 			Handler:    _Shop_Nearby_Handler,
+		},
+		{
+			MethodName: "NearbyCandidates",
+			Handler:    _Shop_NearbyCandidates_Handler,
 		},
 		{
 			MethodName: "Create",

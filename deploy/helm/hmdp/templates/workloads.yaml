@@ -14,6 +14,8 @@
 {{- $name := include "hmdp.name" $labels }}
 {{- $worker := eq $c.kind "worker" }}
 {{- $wechatWorker := and $.Values.wechatpay.enabled (eq $component "payment-worker") }}
+{{- $journalServer := and $.Values.journalRPC.enabled (eq $component "payment-rpc") }}
+{{- $journal := or $journalServer (and $.Values.journalRPC.enabled (eq $component "trade-rpc")) }}
 {{- $rpc := eq $c.kind "rpc" }}
 {{- $hpa := and $.Values.hpa.enabled (not $worker) }}
 {{- $keda := and $.Values.keda.enabled $c.scaler }}
@@ -134,6 +136,9 @@ spec:
             {{- if $tls }}
             - {name: rpc-tls, mountPath: /etc/hmdp-rpc-tls, readOnly: true}
             {{- end }}
+            {{- if $journal }}
+            - {name: journal-tls, mountPath: /etc/hmdp-journal-tls, readOnly: true}
+            {{- end }}
           {{- end }}
           {{- if $wechatWorker }}
           volumeMounts:
@@ -142,6 +147,9 @@ spec:
           {{- end }}
           ports:
             - {name: {{ $portName }}, containerPort: {{ $port }}}
+            {{- if $journalServer }}
+            - {name: journal, containerPort: 8088}
+            {{- end }}
             - {name: metrics, containerPort: 9091}
           resources:
             {{- toYaml (default $.Values.resources $c.resources) | nindent 12 }}
@@ -150,6 +158,17 @@ spec:
                 name: {{ required (printf "secret name required for %s" $c.domain) (index $.Values.secrets.names $c.domain) | quote }}
           env:
             - {name: HMDP_KUBERNETES, value: "true"}
+            {{- if $journal }}
+            {{- $serverName := include "hmdp.journalServer" $ }}
+            - {name: HMDP_JOURNAL_RPC_TLS_DIR, value: "/etc/hmdp-journal-tls"}
+            - {name: HMDP_JOURNAL_RPC_SERVER_NAME, value: {{ $serverName | quote }}}
+            - {name: HMDP_JOURNAL_RPC_TRADE_NAME, value: {{ include "hmdp.journalTrade" $ | quote }}}
+            {{- if $journalServer }}
+            - {name: HMDP_JOURNAL_RPC_LISTEN, value: "0.0.0.0:8088"}
+            {{- else }}
+            - {name: HMDP_JOURNAL_RPC_TARGET, value: {{ printf "%s:8088" $serverName | quote }}}
+            {{- end }}
+            {{- end }}
             {{- if and $tls (not $worker) }}
             - {name: HMDP_RPC_TLS_DIR, value: "/etc/hmdp-rpc-tls"}
             {{- if $rpc }}
@@ -226,6 +245,15 @@ spec:
         - name: rpc-tls
           secret:
             secretName: {{ printf "%s-%s" (required "rpcTransport.secretPrefix is required" $.Values.rpcTransport.secretPrefix) $component | quote }}
+        {{- end }}
+        {{- if $journal }}
+        - name: journal-tls
+          secret:
+            secretName: {{ ternary $.Values.journalRPC.paymentTLSSecret $.Values.journalRPC.tradeTLSSecret $journalServer | quote }}
+            items:
+              - {key: ca.crt, path: ca.crt}
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
         {{- end }}
       {{- end }}
 {{- if $wechatWorker }}

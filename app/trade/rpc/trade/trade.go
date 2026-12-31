@@ -14,21 +14,72 @@ import (
 )
 
 type (
-	Cancellation         = tradepb.Cancellation
-	CreateVoucherRequest = tradepb.CreateVoucherRequest
-	Failure              = tradepb.Failure
-	Order                = tradepb.Order
-	OrderID              = tradepb.OrderID
-	OrderList            = tradepb.OrderList
-	OrderListRequest     = tradepb.OrderListRequest
-	OrderPayment         = tradepb.OrderPayment
-	StartPaymentRequest  = tradepb.StartPaymentRequest
-	Submission           = tradepb.Submission
-	SubmitRequest        = tradepb.SubmitRequest
-	Voucher              = tradepb.Voucher
-	VoucherID            = tradepb.VoucherID
-	VoucherList          = tradepb.VoucherList
-	VoucherListRequest   = tradepb.VoucherListRequest
+	AvailableVoucher               = tradepb.AvailableVoucher
+	BatchAvailableVouchersRequest  = tradepb.BatchAvailableVouchersRequest
+	BatchAvailableVouchersResponse = tradepb.BatchAvailableVouchersResponse
+	CampaignDashboardFacts         = tradepb.CampaignDashboardFacts
+	CampaignDiagnosis              = tradepb.CampaignDiagnosis
+	CampaignDraft                  = tradepb.CampaignDraft
+	CampaignForm                   = tradepb.CampaignForm
+	CampaignPreview                = tradepb.CampaignPreview
+	CampaignReceipt                = tradepb.CampaignReceipt
+	CampaignReferenceFacts         = tradepb.CampaignReferenceFacts
+	CampaignRules                  = tradepb.CampaignRules
+	CampaignRulesRequest           = tradepb.CampaignRulesRequest
+	Cancellation                   = tradepb.Cancellation
+	ClaimOfferRequest              = tradepb.ClaimOfferRequest
+	CreateReviewRequest            = tradepb.CreateReviewRequest
+	CreateVoucherRequest           = tradepb.CreateVoucherRequest
+	DailyDifference                = tradepb.DailyDifference
+	DailyEntry                     = tradepb.DailyEntry
+	DailyReport                    = tradepb.DailyReport
+	DailyTotal                     = tradepb.DailyTotal
+	DraftCampaignRequest           = tradepb.DraftCampaignRequest
+	ExperimentArmFacts             = tradepb.ExperimentArmFacts
+	ExperimentBootstrap            = tradepb.ExperimentBootstrap
+	ExperimentIncrement            = tradepb.ExperimentIncrement
+	ExperimentReport               = tradepb.ExperimentReport
+	ExperimentReportRequest        = tradepb.ExperimentReportRequest
+	Exposure                       = tradepb.Exposure
+	Failure                        = tradepb.Failure
+	GrowthDifference               = tradepb.GrowthDifference
+	GrowthFunnel                   = tradepb.GrowthFunnel
+	GrowthMetric                   = tradepb.GrowthMetric
+	MerchantDailyRequest           = tradepb.MerchantDailyRequest
+	MerchantStaffRequest           = tradepb.MerchantStaffRequest
+	Offer                          = tradepb.Offer
+	Order                          = tradepb.Order
+	OrderID                        = tradepb.OrderID
+	OrderList                      = tradepb.OrderList
+	OrderListRequest               = tradepb.OrderListRequest
+	OrderPayment                   = tradepb.OrderPayment
+	PreviewCampaignRequest         = tradepb.PreviewCampaignRequest
+	PublishCampaignRequest         = tradepb.PublishCampaignRequest
+	RecordExposureRequest          = tradepb.RecordExposureRequest
+	RedeemVoucherRequest           = tradepb.RedeemVoucherRequest
+	RedemptionReceipt              = tradepb.RedemptionReceipt
+	RedemptionReceiptRequest       = tradepb.RedemptionReceiptRequest
+	RedemptionWindow               = tradepb.RedemptionWindow
+	RestockAlert                   = tradepb.RestockAlert
+	RestockAlertID                 = tradepb.RestockAlertID
+	RestockAlertListRequest        = tradepb.RestockAlertListRequest
+	RestockAlertPage               = tradepb.RestockAlertPage
+	RestockSubscription            = tradepb.RestockSubscription
+	Review                         = tradepb.Review
+	ReviewSummary                  = tradepb.ReviewSummary
+	ShopDashboard                  = tradepb.ShopDashboard
+	StaffAuthorization             = tradepb.StaffAuthorization
+	StartPaymentRequest            = tradepb.StartPaymentRequest
+	Submission                     = tradepb.Submission
+	SubmitRequest                  = tradepb.SubmitRequest
+	SubmitWithOfferRequest         = tradepb.SubmitWithOfferRequest
+	VerifyVoucherRequest           = tradepb.VerifyVoucherRequest
+	Voucher                        = tradepb.Voucher
+	VoucherCode                    = tradepb.VoucherCode
+	VoucherID                      = tradepb.VoucherID
+	VoucherList                    = tradepb.VoucherList
+	VoucherListRequest             = tradepb.VoucherListRequest
+	VoucherVerification            = tradepb.VoucherVerification
 
 	Trade interface {
 		ListVouchers(ctx context.Context, in *VoucherListRequest, opts ...grpc.CallOption) (*VoucherList, error)
@@ -39,6 +90,32 @@ type (
 		ListOrders(ctx context.Context, in *OrderListRequest, opts ...grpc.CallOption) (*OrderList, error)
 		CancelOrder(ctx context.Context, in *OrderID, opts ...grpc.CallOption) (*Cancellation, error)
 		StartPayment(ctx context.Context, in *StartPaymentRequest, opts ...grpc.CallOption) (*OrderPayment, error)
+		// Older Trade servers must reject pilot creation instead of ignoring its window.
+		CreateRedemptionVoucher(ctx context.Context, in *CreateVoucherRequest, opts ...grpc.CallOption) (*VoucherID, error)
+		IssueVoucherCode(ctx context.Context, in *OrderID, opts ...grpc.CallOption) (*VoucherCode, error)
+		VerifyVoucher(ctx context.Context, in *VerifyVoucherRequest, opts ...grpc.CallOption) (*VoucherVerification, error)
+		RedeemVoucher(ctx context.Context, in *RedeemVoucherRequest, opts ...grpc.CallOption) (*RedemptionReceipt, error)
+		GetRedemptionReceipt(ctx context.Context, in *RedemptionReceiptRequest, opts ...grpc.CallOption) (*RedemptionReceipt, error)
+		GrantMerchantStaff(ctx context.Context, in *MerchantStaffRequest, opts ...grpc.CallOption) (*StaffAuthorization, error)
+		RevokeMerchantStaff(ctx context.Context, in *MerchantStaffRequest, opts ...grpc.CallOption) (*StaffAuthorization, error)
+		GetMerchantDailyReport(ctx context.Context, in *MerchantDailyRequest, opts ...grpc.CallOption) (*DailyReport, error)
+		SubscribeRestock(ctx context.Context, in *VoucherID, opts ...grpc.CallOption) (*RestockSubscription, error)
+		UnsubscribeRestock(ctx context.Context, in *VoucherID, opts ...grpc.CallOption) (*RestockSubscription, error)
+		GetRestockSubscription(ctx context.Context, in *VoucherID, opts ...grpc.CallOption) (*RestockSubscription, error)
+		ListRestockAlerts(ctx context.Context, in *RestockAlertListRequest, opts ...grpc.CallOption) (*RestockAlertPage, error)
+		ClickRestockAlert(ctx context.Context, in *RestockAlertID, opts ...grpc.CallOption) (*RestockAlert, error)
+		BatchAvailableVouchers(ctx context.Context, in *BatchAvailableVouchersRequest, opts ...grpc.CallOption) (*BatchAvailableVouchersResponse, error)
+		CreateReview(ctx context.Context, in *CreateReviewRequest, opts ...grpc.CallOption) (*Review, error)
+		RecordExposure(ctx context.Context, in *RecordExposureRequest, opts ...grpc.CallOption) (*Exposure, error)
+		GetShopDashboard(ctx context.Context, in *MerchantDailyRequest, opts ...grpc.CallOption) (*ShopDashboard, error)
+		ClaimOffer(ctx context.Context, in *ClaimOfferRequest, opts ...grpc.CallOption) (*Offer, error)
+		// A separate method prevents older servers from silently charging full price.
+		SubmitWithOffer(ctx context.Context, in *SubmitWithOfferRequest, opts ...grpc.CallOption) (*Submission, error)
+		GetExperimentReport(ctx context.Context, in *ExperimentReportRequest, opts ...grpc.CallOption) (*ExperimentReport, error)
+		GetCampaignRules(ctx context.Context, in *CampaignRulesRequest, opts ...grpc.CallOption) (*CampaignRules, error)
+		DraftCampaign(ctx context.Context, in *DraftCampaignRequest, opts ...grpc.CallOption) (*CampaignDraft, error)
+		PreviewCampaign(ctx context.Context, in *PreviewCampaignRequest, opts ...grpc.CallOption) (*CampaignPreview, error)
+		PublishCampaign(ctx context.Context, in *PublishCampaignRequest, opts ...grpc.CallOption) (*CampaignReceipt, error)
 	}
 
 	defaultTrade struct {
@@ -90,4 +167,126 @@ func (m *defaultTrade) CancelOrder(ctx context.Context, in *OrderID, opts ...grp
 func (m *defaultTrade) StartPayment(ctx context.Context, in *StartPaymentRequest, opts ...grpc.CallOption) (*OrderPayment, error) {
 	client := tradepb.NewTradeClient(m.cli.Conn())
 	return client.StartPayment(ctx, in, opts...)
+}
+
+// Older Trade servers must reject pilot creation instead of ignoring its window.
+func (m *defaultTrade) CreateRedemptionVoucher(ctx context.Context, in *CreateVoucherRequest, opts ...grpc.CallOption) (*VoucherID, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.CreateRedemptionVoucher(ctx, in, opts...)
+}
+
+func (m *defaultTrade) IssueVoucherCode(ctx context.Context, in *OrderID, opts ...grpc.CallOption) (*VoucherCode, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.IssueVoucherCode(ctx, in, opts...)
+}
+
+func (m *defaultTrade) VerifyVoucher(ctx context.Context, in *VerifyVoucherRequest, opts ...grpc.CallOption) (*VoucherVerification, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.VerifyVoucher(ctx, in, opts...)
+}
+
+func (m *defaultTrade) RedeemVoucher(ctx context.Context, in *RedeemVoucherRequest, opts ...grpc.CallOption) (*RedemptionReceipt, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.RedeemVoucher(ctx, in, opts...)
+}
+
+func (m *defaultTrade) GetRedemptionReceipt(ctx context.Context, in *RedemptionReceiptRequest, opts ...grpc.CallOption) (*RedemptionReceipt, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.GetRedemptionReceipt(ctx, in, opts...)
+}
+
+func (m *defaultTrade) GrantMerchantStaff(ctx context.Context, in *MerchantStaffRequest, opts ...grpc.CallOption) (*StaffAuthorization, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.GrantMerchantStaff(ctx, in, opts...)
+}
+
+func (m *defaultTrade) RevokeMerchantStaff(ctx context.Context, in *MerchantStaffRequest, opts ...grpc.CallOption) (*StaffAuthorization, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.RevokeMerchantStaff(ctx, in, opts...)
+}
+
+func (m *defaultTrade) GetMerchantDailyReport(ctx context.Context, in *MerchantDailyRequest, opts ...grpc.CallOption) (*DailyReport, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.GetMerchantDailyReport(ctx, in, opts...)
+}
+
+func (m *defaultTrade) SubscribeRestock(ctx context.Context, in *VoucherID, opts ...grpc.CallOption) (*RestockSubscription, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.SubscribeRestock(ctx, in, opts...)
+}
+
+func (m *defaultTrade) UnsubscribeRestock(ctx context.Context, in *VoucherID, opts ...grpc.CallOption) (*RestockSubscription, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.UnsubscribeRestock(ctx, in, opts...)
+}
+
+func (m *defaultTrade) GetRestockSubscription(ctx context.Context, in *VoucherID, opts ...grpc.CallOption) (*RestockSubscription, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.GetRestockSubscription(ctx, in, opts...)
+}
+
+func (m *defaultTrade) ListRestockAlerts(ctx context.Context, in *RestockAlertListRequest, opts ...grpc.CallOption) (*RestockAlertPage, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.ListRestockAlerts(ctx, in, opts...)
+}
+
+func (m *defaultTrade) ClickRestockAlert(ctx context.Context, in *RestockAlertID, opts ...grpc.CallOption) (*RestockAlert, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.ClickRestockAlert(ctx, in, opts...)
+}
+
+func (m *defaultTrade) BatchAvailableVouchers(ctx context.Context, in *BatchAvailableVouchersRequest, opts ...grpc.CallOption) (*BatchAvailableVouchersResponse, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.BatchAvailableVouchers(ctx, in, opts...)
+}
+
+func (m *defaultTrade) CreateReview(ctx context.Context, in *CreateReviewRequest, opts ...grpc.CallOption) (*Review, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.CreateReview(ctx, in, opts...)
+}
+
+func (m *defaultTrade) RecordExposure(ctx context.Context, in *RecordExposureRequest, opts ...grpc.CallOption) (*Exposure, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.RecordExposure(ctx, in, opts...)
+}
+
+func (m *defaultTrade) GetShopDashboard(ctx context.Context, in *MerchantDailyRequest, opts ...grpc.CallOption) (*ShopDashboard, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.GetShopDashboard(ctx, in, opts...)
+}
+
+func (m *defaultTrade) ClaimOffer(ctx context.Context, in *ClaimOfferRequest, opts ...grpc.CallOption) (*Offer, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.ClaimOffer(ctx, in, opts...)
+}
+
+// A separate method prevents older servers from silently charging full price.
+func (m *defaultTrade) SubmitWithOffer(ctx context.Context, in *SubmitWithOfferRequest, opts ...grpc.CallOption) (*Submission, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.SubmitWithOffer(ctx, in, opts...)
+}
+
+func (m *defaultTrade) GetExperimentReport(ctx context.Context, in *ExperimentReportRequest, opts ...grpc.CallOption) (*ExperimentReport, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.GetExperimentReport(ctx, in, opts...)
+}
+
+func (m *defaultTrade) GetCampaignRules(ctx context.Context, in *CampaignRulesRequest, opts ...grpc.CallOption) (*CampaignRules, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.GetCampaignRules(ctx, in, opts...)
+}
+
+func (m *defaultTrade) DraftCampaign(ctx context.Context, in *DraftCampaignRequest, opts ...grpc.CallOption) (*CampaignDraft, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.DraftCampaign(ctx, in, opts...)
+}
+
+func (m *defaultTrade) PreviewCampaign(ctx context.Context, in *PreviewCampaignRequest, opts ...grpc.CallOption) (*CampaignPreview, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.PreviewCampaign(ctx, in, opts...)
+}
+
+func (m *defaultTrade) PublishCampaign(ctx context.Context, in *PublishCampaignRequest, opts ...grpc.CallOption) (*CampaignReceipt, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.PublishCampaign(ctx, in, opts...)
 }

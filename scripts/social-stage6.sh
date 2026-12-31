@@ -64,7 +64,8 @@ YAML
 
 start_social_gateway() {
     stop "$social_pid"
-    OBSERVABILITY_ADDR="127.0.0.1:$((port+6))" "$work/social-rpc" -f "$work/social.yaml" >> "$work/social-rpc.log" 2>&1 & social_pid=$!
+    MYSQL_DATABASE=$social_db MYSQL_USER=$social_db MYSQL_PASSWORD=$social_password \
+        OBSERVABILITY_ADDR="127.0.0.1:$((port+6))" "$work/social-rpc" -f "$work/social.yaml" >> "$work/social-rpc.log" 2>&1 & social_pid=$!
     OBSERVABILITY_ADDR="127.0.0.1:$((port+11))" "$work/gateway" -f "$work/gateway.yaml" >> "$work/api.log" 2>&1 & api_pid=$!
     wait_ready "$HTTP_ADDR"
     wait_social_route "$HTTP_ADDR"
@@ -75,7 +76,8 @@ start_second_social_gateway() {
     sed "s/127\.0\.0\.1:$((port+24))/127.0.0.1:$((port+28))/" "$work/social.yaml" > "$work/social-second.yaml"
     sed -e "s/^Port: $port$/Port: $((port+8))/" -e "s/127\.0\.0\.1:$((port+24))/127.0.0.1:$((port+28))/" \
         "$work/gateway.yaml" > "$work/gateway-second.yaml"
-    OBSERVABILITY_ADDR="127.0.0.1:$((port+9))" "$work/social-rpc" -f "$work/social-second.yaml" >> "$work/social-rpc-second.log" 2>&1 & second_social_pid=$!
+    MYSQL_DATABASE=$social_db MYSQL_USER=$social_db MYSQL_PASSWORD=$social_password \
+        OBSERVABILITY_ADDR="127.0.0.1:$((port+9))" "$work/social-rpc" -f "$work/social-second.yaml" >> "$work/social-rpc-second.log" 2>&1 & second_social_pid=$!
     OBSERVABILITY_ADDR="127.0.0.1:$((port+12))" "$work/gateway" -f "$work/gateway-second.yaml" >> "$work/api-second.log" 2>&1 & second_pid=$!
     wait_ready "127.0.0.1:$((port+8))"
     wait_social_route "127.0.0.1:$((port+8))"

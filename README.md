@@ -11,6 +11,7 @@
 | 拆库、同步公开资料、修复异常 | [数据迁移与资料同步](docs/data.md) |
 | 查看容量、失败率和验收缺口 | [性能与验收](docs/performance.md) |
 | 部署微服务或回滚 | [Kubernetes 手册](deploy/kubernetes/README.md) |
+| 跟进交易性能、到店履约与商家增长 | [开发计划](plan/feature-merchant-growth-1.md) |
 
 ## 本地快速启动
 

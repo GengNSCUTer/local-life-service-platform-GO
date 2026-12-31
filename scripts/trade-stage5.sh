@@ -5,7 +5,7 @@ prepare_trade_fixture() {
     local caller_token
     caller_token=$(openssl rand -hex 32)
     go build -o "$work/trade-rpc" ./app/trade/rpc
-    go build -o "$work/trade-worker" ./app/trade/worker
+    build_worker trade-worker ./app/trade/worker
     go build -o "$work/gateway" ./app/gateway/api
     local redis_user=trade-gateway redis_secret
     redis_secret=$(openssl rand -hex 20)
@@ -92,8 +92,16 @@ YAML
 
 start_trade_gateway() {
     stop "$trade_pid"
-    OBSERVABILITY_ADDR="127.0.0.1:$((port+6))" "$work/trade-rpc" -f "$work/trade.yaml" >> "$work/trade.log" 2>&1 & trade_pid=$!
+    if [[ ${daily_demo:-0} == 1 ]]; then
+        start_daily_trade_rpc
+    else
+        OBSERVABILITY_ADDR="127.0.0.1:$((port+6))" "$work/trade-rpc" -f "$work/trade.yaml" >> "$work/trade.log" 2>&1 & trade_pid=$!
+    fi
     "$work/gateway" -f "$work/gateway.yaml" >> "$work/api.log" 2>&1 & api_pid=$!
+    if [[ ${daily_demo:-0} == 1 ]]; then
+        daily_listener "$trade_pid" "$((port+17))"
+        daily_listener "$api_pid" "$port"
+    fi
     for _ in $(seq 1 80); do
         if curl -fsS --max-time 2 "http://$HTTP_ADDR/voucher/list/1" >/dev/null 2>&1; then return; fi
         sleep .25

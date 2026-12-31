@@ -117,7 +117,7 @@ func (r repository) update(ctx context.Context, id uint64, changes Patch) error 
 			}
 			return bumpGeo(tx, max(*changes.TypeID, existing.TypeID))
 		}
-		if changes.X != nil || changes.Y != nil {
+		if changes.X != nil || changes.Y != nil || changes.AvgPrice != nil {
 			return bumpGeo(tx, existing.TypeID)
 		}
 		return nil

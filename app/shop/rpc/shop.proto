@@ -8,6 +8,7 @@ service Shop {
   rpc Types(Empty) returns (TypesResponse);
   rpc List(ListRequest) returns (RecordsResponse);
   rpc Nearby(NearbyRequest) returns (NearbyResponse);
+  rpc NearbyCandidates(NearbyCandidatesRequest) returns (NearbyCandidatesResponse);
   rpc Create(WriteRequest) returns (ShopID);
   rpc Update(WriteRequest) returns (Empty);
   rpc DailyUV(UVRequest) returns (UVResponse);
@@ -33,6 +34,25 @@ message NearbyRequest {
   double x = 2;
   double y = 3;
   uint32 page = 4;
+}
+message NearbyCandidatesRequest {
+  uint64 type_id = 1;
+  double x = 2;
+  double y = 3;
+  optional uint64 min_price = 4;
+  optional uint64 max_price = 5;
+  string use_from = 6;
+  string use_until = 7;
+  string cursor = 8;
+}
+message NearbyCandidate {
+  Record shop = 1;
+  double distance = 2; // Meters from the requested coordinates.
+  string cursor = 3; // Resume after this shop when the gateway fills a page early.
+}
+message NearbyCandidatesResponse {
+  repeated NearbyCandidate items = 1;
+  string next_cursor = 2; // Resume after all scanned shops, even if items is empty.
 }
 message WriteRequest {
   uint64 id = 1;

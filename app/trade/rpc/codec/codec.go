@@ -24,9 +24,15 @@ func DecodeVoucher(row *tradepb.Voucher) voucher.Listing {
 }
 
 func EncodeCreate(in voucher.WriteRequest, flash bool, key string) *tradepb.CreateVoucherRequest {
-	return &tradepb.CreateVoucherRequest{ShopId: in.ShopID, Title: in.Title, SubTitle: in.SubTitle, Rules: in.Rules,
+	out := &tradepb.CreateVoucherRequest{ShopId: in.ShopID, Title: in.Title, SubTitle: in.SubTitle, Rules: in.Rules,
 		PayValue: in.PayValue, ActualValue: in.ActualValue, Stock: in.Stock, RedisSubShards: uint32(in.RedisSubShards),
 		BeginTime: timestamppb.New(in.BeginTime), EndTime: timestamppb.New(in.EndTime), Seckill: flash, IdempotencyKey: key}
+	if in.Redemption != nil {
+		out.Redemption = &tradepb.RedemptionWindow{
+			From: timestamppb.New(in.Redemption.From), Until: timestamppb.New(in.Redemption.Until),
+		}
+	}
+	return out
 }
 
 func DecodeCreate(in *tradepb.CreateVoucherRequest) voucher.WriteRequest {
@@ -38,15 +44,24 @@ func DecodeCreate(in *tradepb.CreateVoucherRequest) voucher.WriteRequest {
 	if in.EndTime != nil {
 		out.EndTime = in.EndTime.AsTime()
 	}
+	if in.Redemption != nil {
+		out.Redemption = &voucher.RedemptionWindow{
+			From: in.Redemption.From.AsTime(), Until: in.Redemption.Until.AsTime(),
+		}
+	}
 	return out
 }
 
 func EncodeOrder(row seckill.Order) *tradepb.Order {
-	return &tradepb.Order{OrderId: row.ID, VoucherId: row.VoucherID, Status: row.Status, PaymentStatus: row.PaymentStatus, CreatedAt: timestamppb.New(row.CreatedAt), CancelledAt: encodeTime(row.CancelledAt)}
+	out := &tradepb.Order{OrderId: row.ID, VoucherId: row.VoucherID, Status: row.Status, PaymentStatus: row.PaymentStatus, CreatedAt: timestamppb.New(row.CreatedAt), CancelledAt: encodeTime(row.CancelledAt)}
+	if row.RedemptionStatus != "" {
+		out.RedemptionStatus = &row.RedemptionStatus
+	}
+	return out
 }
 
 func DecodeOrder(row *tradepb.Order) seckill.Order {
-	return seckill.Order{ID: row.OrderId, VoucherID: row.VoucherId, Status: row.Status, PaymentStatus: row.PaymentStatus, CreatedAt: row.CreatedAt.AsTime(), CancelledAt: decodeTime(row.CancelledAt)}
+	return seckill.Order{ID: row.OrderId, VoucherID: row.VoucherId, Status: row.Status, PaymentStatus: row.PaymentStatus, CreatedAt: row.CreatedAt.AsTime(), CancelledAt: decodeTime(row.CancelledAt), RedemptionStatus: row.GetRedemptionStatus()}
 }
 
 func encodeTime(t *time.Time) *timestamppb.Timestamp {

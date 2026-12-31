@@ -38,7 +38,12 @@ func TestScheduleDoesNotRescheduleBlockedRequests(t *testing.T) {
 	for i := range sessions {
 		sessions[i] = fmt.Sprintf("Bearer %d", i)
 	}
-	report := runSchedule(server.Client(), []stage{{Rate: scheduled, Seconds: 1}}, []string{server.URL}, sessions, 1, nil)
+	plan, err := buildPlan("100@1", scheduled, scheduled, []voucher{{id: 9900, weight: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := make([]requestResult, scheduled)
+	report := runSchedule(server.Client(), plan, []string{server.URL}, sessions, 1, results)
 	total := report.Results
 	if total.Scheduled != scheduled || total.Sent == 0 || total.Dropped == 0 || total.Sent+total.Dropped != scheduled || total.Accepted != total.Sent {
 		t.Fatalf("unexpected scheduled totals: %+v", total)
@@ -54,5 +59,11 @@ func TestScheduleDoesNotRescheduleBlockedRequests(t *testing.T) {
 			t.Fatalf("token %s submitted twice", token)
 		}
 		seen[token] = true
+	}
+	for i, result := range results {
+		sent := seen[sessions[i]]
+		if sent && (result.outcome != accepted || string(result.orderID[:2]) != "42") || !sent && result.outcome != dropped {
+			t.Fatalf("request %d sent=%v, recorded %+v", i+1, sent, result)
+		}
 	}
 }

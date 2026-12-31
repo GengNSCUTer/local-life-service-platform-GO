@@ -82,11 +82,19 @@ Feed 窗口按本页候选 ID 用同一条 SQL 批量读取标题、图片、正
 
 ## 消息投递与缓存
 
-互动写入和 `social_message_outbox` 事件在同一事务提交。Social Worker 将事件投递到 `hmdp.social.messages.v1`，由消费组 `hmdp-social-messages-v1` 写入 `social_notifications`。特别关注按订阅人分批投递。唯一键 `(receiver_id, event_id)` 防止重放重复插入或重置已读状态。写入成功到消息可见之间存在异步延迟。
+互动写入和 `social_message_outbox` 事件在同一事务提交。Social Worker 将事件投递到 `hmdp.social.messages.v1`，由消费组 `hmdp-social-messages-v1` 写入 `social_notifications`。默认在消费循环内按订阅人分批投递特别关注，独立分库另有[分片试验](#特别关注消息分片)。唯一键 `(receiver_id, event_id)` 防止重放重复插入或重置已读状态。写入成功到消息可见之间存在异步延迟。
 
 消息首页和未读数在通知 Redis 分别使用 `social:messages:{用户ID}:first` 和 `social:messages:{用户ID}:unread`，有效期 10 秒。游标页直接查 MySQL。新消息落库和标记已读后失效两个键，缓存不可用时查库，失效失败时可能短暂读到旧值。旧通知 ZSET 和证明键不参与消息读取。
 
 在 Social 环境执行 `go run ./app/social/worker warm-social-inbox 11` 预热用户 11 的消息首页与未读数。命令检查两个缓存键，失败时核对数据库、Redis 地址和访问权限。用该用户登录后比对列表及未读数和 MySQL 记录。
+
+## 特别关注消息分片
+
+**默认关闭，限隔离分库试验。** [正式对照](performance.md#特别关注分片正式轮)两档均无效，继续使用原链路。分片只处理 `special_post`，不改消息 Topic、消费组、HTTP 接口、普通互动或 Feed。启用条件与排空步骤见[分库迁移与回退](data.md#特别关注消息迁移与回退)。
+
+1. [消费端](../internal/social/message_worker.go)把事件和全部分片写入同一事务，成功后才提交 Kafka 位点。固定当时最大订阅者 ID 为上界，最多 256 名订阅者用 1 片，更多则按用户 ID 对 8 取余分成 8 片。重放相同事件复用原任务与游标。相同事件 ID 的发送者或帖子冲突按无效事件处理，存储或任务状态错误保留重试。
+2. 每个独立 Worker 的 MySQL 最大连接数为 1–7 时启动 1 个轮询协程，为 0（不限）或至少 8 时启动 2 个。与控制 Feed 的 `SOCIAL_FANOUT_WORKERS` 分开。[每次事务](../internal/social/message_fanout.go)按到期时间用 `FOR UPDATE SKIP LOCKED` 取一片，按游标读取至多 256 名订阅者，插入时复核仍关注、`since_blog_id` 小于帖子 ID 且非作者。保存消息和推进游标同事务提交。即使全页都无资格也推进，重放不改已读。已知失败按 1 至 64 秒指数退避，进程退出后由其他已启用的 Worker 接续。
+3. 新增消息后释放数据库连接，再用 [Redis Pipeline](../internal/social/message_cache.go) 逐人删除首页与未读数缓存。每页最多两次，每次限时 75 ms。两次都失败会记录 `message page cache invalidation failed`，不会回滚已提交的消息或重跑数据库分页。进程在提交后、删除前退出也可能留下旧值。排障时核对[分片指标](architecture.md#指标和链路)、失败页涉及的账号、缓存和 MySQL，不能只看 Kafka 位点或把整页都算作读旧。
 
 ## 观察指标
 
@@ -123,6 +131,71 @@ bash scripts/stage7-local.sh social-hot
 - `social-smoke.log` 显示消息分页、读写隔离、特别关注和 Feed 更新校验通过。`social-message-lag.log` 中消息消费组追平，`social-message-audit.tsv` 依次为 27 条测试消息、1 条已读、7 种类型、0 条待发。终端显示 Kafka 消息投递和 Social RPC 契约检查通过。
 
 失败时先查终端输出的首个错误。端口占用时换一段空闲的 `STAGE7_BASE_PORT` 后重跑。启动失败时检查组件目录及对应的 `mysql.log`、`redis.log`、`kafka.log` 或 `etcd.log`。集成测试失败时查 `social-integration.log` 的 `FAIL` 和 `DATA RACE`，若出现 `SKIP`，核对脚本创建的测试库、迁移和 Redis DB 1。接口断言失败时结合终端输出中的报错，按请求 ID 对照 `api*.log` 和 `social-rpc*.log`，投递异常再查 `worker.log`。
+
+### 消息消费重启
+
+`HMDP_MESSAGE_RESTART_TEST` 默认 `0`，只能和 `SOCIAL_HOT_INTEGRATION=1` 一起使用。先导出[Feed 回归](#feed-回归)示例中的环境变量。仅在隔离开发机运行，清除外部服务配置，不传媒体地址或真实凭据。脚本只接受本次启动的回环 Kafka，在无后台 Worker 写入的专用测试库和独立单分区 Topic 上验证重放。
+
+```bash
+(
+  unset MEDIA_S3_ENDPOINT
+  HMDP_MESSAGE_RESTART_TEST=1 SOCIAL_HOT_MESSAGE_PROBE=off bash scripts/stage7-local.sh social-hot
+)
+```
+
+[重启用例](../internal/social/message_restart_test.go)在特别关注首批落库、消费位点尚未提交时终止测试消费者，修改订阅后启动新的消费者。先验证旧位点重放，再重复发布和发新帖。要求 `social-integration.log` 中 `TestMessageConsumerRestart` 通过且有 `PASS topic=stage7-message-`，最终 `duplicates=0 ineligible=0 outbox=0 lag=0`。失败先核对终止前已写行数、提交位点、退订和重订的截止帖子、已读状态，另开临时目录重跑。不要在压测中同时运行此用例。
+
+### 分库消息分片回归
+
+导出[Feed 回归](#feed-回归)中的变量，准备 MySQL 8、OpenSSL 和本机 etcd。只在隔离开发机使用，预留[探针端口](#消息可见延迟探针)，不传外部地址或凭据。[本地脚本](../scripts/social-message-split.sh)以 `SOCIAL_HOT_MESSAGE_FANOUT` 选择夹具，重置外部生产开关，限制 Social 账号只读写独立测试库。`off` 默认走共享库串行，`split-control` 在 Social 030 上串行，`split` 在同版 Social 库上启用分片。后两者要求 RPC、静态资料投影，关闭资料消费、故障注入和原版重启测试。
+
+```bash
+(
+  unset MEDIA_S3_ENDPOINT
+  export SOCIAL_HOT_RPC=1 SOCIAL_HOT_APIS=2 SOCIAL_HOT_WORKLOAD=smoke SOCIAL_HOT_INTEGRATION=1
+  export SOCIAL_PROFILE_PROJECTION=true SOCIAL_PROFILE_CONSUMER=false
+  export SOCIAL_HOT_MESSAGE_PROBE=off HMDP_MESSAGE_RESTART_TEST=0
+  export SOCIAL_HOT_MESSAGE_FANOUT=split HMDP_MESSAGE_FANOUT_RESTART_TEST=1
+  bash scripts/stage7-local.sh social-hot
+)
+```
+
+`HMDP_MESSAGE_FANOUT_RESTART_TEST` 默认 `0`，单独在分库 smoke 中启用。要求退出 0、出现 `PASS split Social projection`，`social-fanout-integration.log` 中 `TestMessageFanoutMySQL`、`TestMessageFanoutSimulation`、`TestMessageFanoutCachePipeline` 和 [TestMessageFanoutRestart](../internal/social/message_fanout_restart_test.go) 均通过且有 `PASS fanout_restart`。`social-message-tasks.tsv` 应为 `1 1 0 0 1`，依次为任务、分片、异常任务、异常分片及符合预期的已读消息。失败先查迁移、账号隔离、任务游标、消费位点与资格，再对照缓存和已读状态，换新的临时目录重跑。
+
+### 消息可见延迟探针
+
+[探针](../scripts/social-message-probe.sh)默认关闭，限本地 `social-hot`。示例使用分库分片。要做同库串行对照改为 `split-control`，复测原版共享库改为 `off`。准备[Feed 回归](#feed-回归)所列工具，还需要 `setsid`、可用的 etcd 和足够的磁盘空间。三 Worker 时预留 `STAGE7_BASE_PORT`（默认 29840，范围 1024–65500）的偏移 0–13、17–29、32–35，独立通知 Redis 再留 31。以下从干净环境启动 60 秒诊断，每组使用新的临时实例，串行运行，不同时启动其他负载。
+
+```bash
+(
+  export GOMAXPROCS=8 MYSQL_MAX_OPEN_CONNS=32 REDIS_POOL_SIZE=32 REDIS_POOL_TIMEOUT=300ms
+  export SOCIAL_WRITE_CONCURRENCY=48 SOCIAL_COUNTER_BUCKET_COUNT=64 SOCIAL_FANOUT_WORKERS=4
+  export SOCIAL_BALANCED_FANOUT=true SOCIAL_HOT_NOTIFICATION_REDIS=shared
+  export SOCIAL_HOT_BLOGS=1000000 SOCIAL_HOT_COMMENTS=100000 SOCIAL_HOT_SECONDS=60
+  export SOCIAL_HOT_WORKLOAD=combined SOCIAL_HOT_RPC=1 SOCIAL_HOT_INTEGRATION=0
+  export SOCIAL_HOT_MESSAGE_FANOUT=split HMDP_MESSAGE_RESTART_TEST=0 HMDP_MESSAGE_FANOUT_RESTART_TEST=0
+  for group in control same cross; do
+    SOCIAL_HOT_MESSAGE_PROBE="$group" SOCIAL_HOT_PROBE_FOLLOWERS=10000 \
+      bash scripts/stage7-local.sh social-hot || printf '%s 需核查报告\n' "$group"
+  done
+)
+```
+
+`control` 只额外注入普通点赞，`same` 和 `cross` 增加特别关注发帖，分别与点赞同分区、异分区。`SOCIAL_HOT_PROBE_WORKERS` 可选 1 或 3（默认 3），`SOCIAL_HOT_PROBE_FOLLOWERS` 可选 10000 或 100000（默认 10000）。`SOCIAL_HOT_PROBE_RATE` 默认为每秒 4 条普通事件，取 1–8。`SOCIAL_HOT_PROBE_SPECIAL_EVERY` 默认为每 30 秒一条特关事件，取 2–3600 秒。探针模式的 `SOCIAL_HOT_SECONDS` 取 2–900 秒，默认 900，正式轮保持 900。各组固定同一构建、数据规模、并发、注入节奏与 Redis 模式。
+
+脚本为 Social Worker 启用 `messagebench` 构建标签。[注入器](../cmd/message-probe/run.go)直接写测试 Outbox，经原单消息 Topic 投递，另用[消息首页轮询](../cmd/message-probe/poll.go)检查可见性。此路径不计用户发起互动至写 Outbox 之前的耗时。保持资料静态，额外注入和轮询独立于社交流量。回退探针时去掉测试开关和构建标签，沿用原 Topic 和消费组。
+
+从每次输出的 `Local validation artifacts` 记录三组目录，按下面顺序传给[比较工具](../scripts/message_probe_report.py)。
+
+```bash
+python3 scripts/message_probe_report.py compare "${CONTROL_DIR:?}" "${SAME_DIR:?}" "${CROSS_DIR:?}"
+```
+
+先核对 `probe-checks.tsv`、`probe-audit.json` 与 `probe-result.json`。`probe_errors` 中超过 250 ms 的注入延误、写入错误、轮询错误、轮询漏发和观察超时均须为零。除 `budget` 独立核算外，任何检查失败、审计缺失或分片缓存失效失败都会使测量无效。单 Worker 或非 900 秒的运行只供诊断。遇到非零退出先查 `invalid_checks`、`probe_errors` 和各分区位点，不用已成功观察的子集代替整组。单组退出 0 仍须查 HTTP 延迟与对照结果，比较脚本退出 0 仅表示完成比较。区分 `measurement_valid`、`comparison_valid` 与 `slo_met`，见[本地测量及限制](performance.md#2026-年-12-月-30-日消息可见延迟与消费者重启)。原始请求和轨迹仅保留在受限的本地目录，勿外发会话或账号明细。
+
+[2026 年 12 月 30 日原版六组结果](performance.md#六组正式轮)未通过验收。对照组也会积压，消息首页响应时间和新消息可见时间要分别检查。10 万特别关注者的两组实验在[停机前均未排空](performance.md#分区积压与停机边界)。分片的[本地重启与重放](performance.md#特别关注分片试验)已通过，[正式轮](performance.md#特别关注分片正式轮)仍未通过。分库探针另查 `probe-drain-before.json`、`probe-drain-after.json`、三份 Worker 指标和分片逐页失效结果。停发后核实 SQL、Kafka、再查 SQL，排空限时 120 秒，前后分区归属须相同。
+
+复核前先对齐停发、最后一次 Kafka 采样、数据库审计与 Worker 停机时间。按分区核对提交位点、末位点和最老消息年龄。若审计后仍有提交，保留原位点和证据，在消费排空、写入稳定后重新逐事件核对接收人和已读状态。只看到应用提交记录无法确认所有接收者已入库。若临时实例已清理，只报告审计截止时的缺口，另轮复测，不追补原轮数据。
 
 ### 通知 Redis 短测
 

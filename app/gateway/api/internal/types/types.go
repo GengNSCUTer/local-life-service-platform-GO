@@ -3,6 +3,29 @@
 
 package types
 
+type CampaignFormInput struct {
+	ShopId        uint64 `json:"shopId"`
+	ExperimentId  uint64 `json:"experimentId"`
+	VoucherId     uint64 `json:"voucherId"`
+	RuleVersion   uint64 `json:"ruleVersion"`
+	Segment       string `json:"segment"`
+	StartsAt      string `json:"startsAt"`
+	ClaimUntil    string `json:"claimUntil"`
+	ObserveUntil  string `json:"observeUntil"`
+	BudgetCents   uint64 `json:"budgetCents"`
+	DiscountCents uint64 `json:"discountCents"`
+	QuotaCount    uint64 `json:"quotaCount"`
+}
+
+type ClaimOfferRequest struct {
+	VoucherId   uint64 `json:"voucherId"`
+	RuleVersion uint64 `json:"ruleVersion"`
+}
+
+type DraftCampaignRequest struct {
+	Date string `json:"date"`
+}
+
 type LoginRequest struct {
 	Phone string `json:"phone"`
 	Code  string `json:"code"`
@@ -11,6 +34,11 @@ type LoginRequest struct {
 type LoginResponse struct {
 	Success bool   `json:"success"`
 	Data    string `json:"data"`
+}
+
+type PreviewCampaignRequest struct {
+	RequestId string            `json:"requestId"`
+	Form      CampaignFormInput `json:"form"`
 }
 
 type Profile struct {
@@ -37,9 +65,22 @@ type PublicProfileState struct {
 	Deleted  bool   `json:"profileDeleted"`
 }
 
+type PublishCampaignRequest struct {
+	RequestId  string            `json:"requestId"`
+	ApprovalId string            `json:"approvalId"`
+	Digest     string            `json:"digest"`
+	Form       CampaignFormInput `json:"form"`
+	Confirmed  bool              `json:"confirmed"`
+}
+
 type SignCountResponse struct {
 	Success bool   `json:"success"`
 	Data    uint32 `json:"data"`
+}
+
+type SubmitSeckillRequest struct {
+	OfferId     string `json:"offerId,optional"`
+	RuleVersion uint64 `json:"ruleVersion,optional"`
 }
 
 type SuccessResponse struct {

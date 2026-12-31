@@ -10,7 +10,16 @@ import (
 	"github.com/segmentio/kafka-go"
 )
 
-func (s *Service) consumeOrderGroup(ctx context.Context, brokers []string, writer *kafka.Writer, concurrency int, mysqlBatch bool) {
+const orderFillTimeout = 10 * time.Millisecond
+
+func orderWindow(concurrency, requested int, mysqlBatch bool) int {
+	if !mysqlBatch || concurrency <= 1 || requested <= 0 {
+		return concurrency
+	}
+	return requested
+}
+
+func (s *Service) consumeOrderGroup(ctx context.Context, brokers []string, writer *kafka.Writer, concurrency, window int, mysqlBatch bool) {
 	group, err := kafka.NewConsumerGroup(kafka.ConsumerGroupConfig{
 		ID: orderGroup, Brokers: brokers, Topics: []string{orderTopic}, StartOffset: kafka.FirstOffset,
 	})
@@ -36,6 +45,13 @@ func (s *Service) consumeOrderGroup(ctx context.Context, brokers []string, write
 				defer cancel()
 				stop := context.AfterFunc(ctx, cancel)
 				defer stop()
+				// Returning from Generation.Start ends this generation. Back off
+				// on errors and resume at the broker's committed offset.
+				defer func() {
+					if partitionCtx.Err() == nil {
+						wait(partitionCtx, 200*time.Millisecond)
+					}
+				}()
 				reader := kafka.NewReader(kafka.ReaderConfig{
 					Brokers: brokers, Topic: orderTopic, Partition: assignment.ID, MaxWait: 500 * time.Millisecond,
 				})
@@ -50,34 +66,53 @@ func (s *Service) consumeOrderGroup(ctx context.Context, brokers []string, write
 					})
 				}
 				commit := func(nextOffset int64) error {
+					if err := assignmentCtx.Err(); err != nil {
+						return err
+					}
+					if err := ctx.Err(); err != nil {
+						return err
+					}
 					return generation.CommitOffsets(map[string]map[int]int64{orderTopic: {assignment.ID: nextOffset}})
 				}
-				var batch func(context.Context, []kafka.Message) bool
-				if mysqlBatch && concurrency > 1 {
+				var batch func(context.Context, []kafka.Message) batchDecision
+				if mysqlBatch && window > 1 {
 					batch = s.processMySQLOrderBatch
 				}
-				s.processOrderWindows(partitionCtx, slots, reader.FetchMessage, process, commit, batch)
+				s.processOrderWindows(partitionCtx, slots, window, reader.FetchMessage, process, commit, batch)
 			})
 		}
 	}
 }
 
-func (s *Service) processOrderWindows(ctx context.Context, slots chan struct{},
+func (s *Service) processOrderWindows(ctx context.Context, slots chan struct{}, window int,
 	fetch func(context.Context) (kafka.Message, error), process func(context.Context, kafka.Message) bool,
-	commit func(int64) error, batch func(context.Context, []kafka.Message) bool,
+	commit func(int64) error, batch func(context.Context, []kafka.Message) batchDecision,
 ) {
-	const fillTimeout = 10 * time.Millisecond
 	for ctx.Err() == nil {
 		var pending sync.WaitGroup
 		var failed atomic.Bool
-		var deadline time.Time
+		var fillStarted, deadline time.Time
 		var nextOffset int64
 		count := 0
 		var messages []kafka.Message
-		dispatch := func(message kafka.Message) bool {
+		acquire := func(step string) bool {
+			started := time.Now()
 			select {
 			case slots <- struct{}{}:
+				if ctx.Err() != nil {
+					<-slots
+					s.metrics.observeStep(started, step, "canceled")
+					return false
+				}
+				s.metrics.observeStep(started, step, "ok")
+				return true
 			case <-ctx.Done():
+				s.metrics.observeStep(started, step, "canceled")
+				return false
+			}
+		}
+		dispatch := func(message kafka.Message) bool {
+			if !acquire("order_slot_wait") {
 				return false
 			}
 			pending.Go(func() {
@@ -90,29 +125,38 @@ func (s *Service) processOrderWindows(ctx context.Context, slots chan struct{},
 			return true
 		}
 	fill:
-		for count < cap(slots) && ctx.Err() == nil {
+		for count < window && ctx.Err() == nil {
 			fetchCtx := ctx
 			cancel := func() {}
 			if count > 0 {
+				if !time.Now().Before(deadline) {
+					break
+				}
 				fetchCtx, cancel = context.WithDeadline(ctx, deadline)
 			}
 			started := time.Now()
 			message, err := fetch(fetchCtx)
-			cancel()
 			outcome := operationOutcome(err)
-			if count > 0 && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			if count > 0 && errors.Is(err, context.DeadlineExceeded) && fetchCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
 				outcome = "fill_deadline"
 			}
+			cancel()
 			s.metrics.observeStep(started, "kafka_fetch", outcome)
 			if err != nil {
-				if outcome == "error" && ctx.Err() == nil {
-					s.logger.Warn("seckill partition fetch will retry", "error", err)
-					wait(ctx, 200*time.Millisecond)
+				if outcome == "fill_deadline" {
+					break
 				}
-				break
+				// A failed fetch may have advanced the reader. Never commit a
+				// later offset from this assignment, even after a partial fill.
+				if ctx.Err() == nil {
+					s.logger.Warn("seckill partition fetch failed", "error", err)
+				}
+				pending.Wait()
+				return
 			}
 			if count == 0 {
-				deadline = time.Now().Add(fillTimeout)
+				fillStarted = time.Now()
+				deadline = fillStarted.Add(orderFillTimeout)
 			}
 			count++
 			nextOffset = message.Offset + 1
@@ -123,18 +167,22 @@ func (s *Service) processOrderWindows(ctx context.Context, slots chan struct{},
 			}
 		}
 		if len(messages) > 0 && ctx.Err() == nil {
-			select {
-			case slots <- struct{}{}:
-				processed := batch(ctx, messages)
-				<-slots
-				if !processed {
-					for _, message := range messages {
-						if !dispatch(message) {
-							break
-						}
+			s.metrics.observeStep(fillStarted, "order_window_fill", "ok")
+			if !acquire("batch_slot_wait") {
+				return
+			}
+			decision := batch(ctx, messages)
+			<-slots
+			s.metrics.observeWindow(count, window, decision)
+			if decision == batchInterrupted || ctx.Err() != nil {
+				return
+			}
+			if decision != batchOK {
+				for _, message := range messages {
+					if !dispatch(message) {
+						break
 					}
 				}
-			case <-ctx.Done():
 			}
 		}
 		pending.Wait()

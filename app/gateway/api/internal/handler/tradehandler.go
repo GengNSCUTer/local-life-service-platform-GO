@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/gateway/api/internal/svc"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/app/trade/rpc/codec"
@@ -37,6 +38,14 @@ const (
 	tradeAdmin
 )
 
+func privateTradeHandler(s *svc.ServiceContext, run tradeEndpoint) http.HandlerFunc {
+	next := tradeHandler(s, tradeMember, run)
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next(w, r)
+	}
+}
+
 func tradeHandler(s *svc.ServiceContext, access tradeAccess, run tradeEndpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -44,7 +53,12 @@ func tradeHandler(s *svc.ServiceContext, access tradeAccess, run tradeEndpoint) 
 		w.Header().Set(userRequestID, requestID)
 		var identity uint64
 		if access != tradePublic {
-			session, err := auth.Resolve(ctx, s.Cache, r.Header.Get("Authorization"))
+			headers := r.Header.Values("Authorization")
+			if len(headers) != 1 || strings.Contains(headers[0], ",") {
+				platformerrors.WriteHTTP(ctx, w, http.StatusUnauthorized, auth.ErrInvalidSession.Error())
+				return
+			}
+			session, err := auth.Resolve(ctx, s.Cache, headers[0])
 			switch {
 			case errors.Is(err, auth.ErrInvalidSession):
 				platformerrors.WriteHTTP(ctx, w, http.StatusUnauthorized, auth.ErrInvalidSession.Error())
@@ -93,6 +107,8 @@ func tradeRPCError(err error) tradeResult {
 		result.code, result.message = http.StatusNotFound, s.Message()
 	case codes.Aborted:
 		result.code, result.message = http.StatusConflict, s.Message()
+	case codes.FailedPrecondition:
+		result.code, result.message = http.StatusGone, s.Message()
 	case codes.ResourceExhausted:
 		result.code, result.message = http.StatusTooManyRequests, s.Message()
 	}
@@ -136,7 +152,12 @@ func createVoucher(s *svc.ServiceContext, flash bool) http.HandlerFunc {
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&in); err != nil {
 			return tradeResult{}, status.Error(codes.InvalidArgument, "invalid voucher fields")
 		}
-		response, err := s.Trade.CreateVoucher(r.Context(), codec.EncodeCreate(in, flash, r.Header.Get("Idempotency-Key")))
+		create := s.Trade.CreateVoucher
+		if in.Redemption != nil {
+			// Never retry on CreateVoucher. Older servers ignore unknown fields.
+			create = s.Trade.CreateRedemptionVoucher
+		}
+		response, err := create(r.Context(), codec.EncodeCreate(in, flash, r.Header.Get("Idempotency-Key")))
 		return tradeResult{data: response.GetId()}, err
 	})
 }
@@ -153,8 +174,8 @@ func InitializeVoucherHandler(s *svc.ServiceContext) http.HandlerFunc {
 }
 
 func SubmitSeckillHandler(s *svc.ServiceContext) http.HandlerFunc {
-	return tradeHandler(s, tradeMember, func(_ http.ResponseWriter, r *http.Request) (tradeResult, error) {
-		response, err := s.Trade.Submit(r.Context(), &tradepb.SubmitRequest{VoucherId: pathvar.Vars(r)["id"]})
+	return privateTradeHandler(s, func(w http.ResponseWriter, r *http.Request) (tradeResult, error) {
+		response, err := submitSeckill(s, w, r)
 		if err != nil {
 			return tradeResult{}, err
 		}

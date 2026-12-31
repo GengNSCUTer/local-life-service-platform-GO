@@ -197,32 +197,39 @@ StoreRedis:
 		t.Fatal("login did not return a token")
 	}
 	call(gateway1, "POST", login, "", loginBody(code), 401, `{"success":false,"errorMsg":"invalid or expired verification code"}`)
-	profile := call(gateway1, "GET", me, "bEaReR "+session.Data, "", 200, "")
+	stored, err := cache.HGetAll(ctx, "login:token:"+session.Data).Result()
+	redisOK(t, err)
+	userID, err := strconv.ParseUint(stored["id"], 10, 64)
+	if err != nil || userID == 0 || userID == 999 || stored["nickName"] == "" || stored["icon"] != "" {
+		t.Fatal("unexpected verified identity")
+	}
+	// The shared fixture has no profile outbox. The owner response omits
+	// profileVersion at zero but still includes the explicit deletion flag.
+	ownerBody := fmt.Sprintf(`{"success":true,"data":{"id":%d,"nickName":%q,"icon":"","profileDeleted":false}}`, userID, stored["nickName"])
+	publicBody := fmt.Sprintf(`{"success":true,"data":{"id":%d,"nickName":%q,"icon":""}}`, userID, stored["nickName"])
+	profile := call(gateway1, "GET", me, "bEaReR "+session.Data, "", 200, ownerBody)
 	if profile.headers.Get("Cache-Control") != "no-store" || profile.headers.Get("X-Request-ID") == "" || profile.headers.Get("X-Request-ID") == "external-id" {
 		t.Fatal("gateway request ID or me cache control missing")
 	}
-	var identity struct {
-		Data auth.Profile `json:"data"`
-	}
-	if err := json.Unmarshal(profile.body, &identity); err != nil || identity.Data.ID == 0 || identity.Data.ID == 999 {
-		t.Fatal("unexpected verified identity")
-	}
-	idPath := "/user/" + strconv.FormatUint(identity.Data.ID, 10)
-	call(legacy, "GET", me, session.Data, "", 200, string(profile.body))
-	call(gateway2, "GET", idPath, session.Data, "", 200, string(profile.body))
+	idPath := "/user/" + strconv.FormatUint(userID, 10)
+	call(legacy, "GET", me, session.Data, "", 200, publicBody)
+	call(gateway2, "GET", idPath, session.Data, "", 200, publicBody)
 	call(gateway2, "GET", "/user/987654", session.Data, "", 200, okBody)
 	call(gateway2, "GET", "/user/invalid", session.Data, "", 400, `{"success":false,"errorMsg":"invalid user ID"}`)
 
 	redisOK(t, cache.Expire(ctx, "login:token:"+session.Data, 2*time.Minute).Err())
-	call(gateway2, "GET", me, session.Data, "", 200, string(profile.body))
+	call(gateway2, "GET", me, session.Data, "", 200, ownerBody)
 	ttl, err := cache.TTL(ctx, "login:token:"+session.Data).Result()
 	redisOK(t, err)
 	if ttl < 29*time.Minute {
 		t.Fatalf("managed session wasn't renewed: %s", ttl)
 	}
-	redisOK(t, cache.HSet(ctx, "login:token:pre-migration", "id", identity.Data.ID).Err())
-	call(gateway2, "GET", me, "pre-migration", "", 200, fmt.Sprintf(`{"success":true,"data":{"id":%d,"nickName":"","icon":""}}`, identity.Data.ID))
-	if got := cache.TTL(ctx, "login:token:pre-migration").Val(); got != -1 {
+	redisOK(t, cache.HSet(ctx, "login:token:pre-migration", "id", userID).Err())
+	call(legacy, "GET", me, "pre-migration", "", 200, fmt.Sprintf(`{"success":true,"data":{"id":%d,"nickName":"","icon":""}}`, userID))
+	call(gateway2, "GET", me, "pre-migration", "", 200, ownerBody)
+	got, err := cache.TTL(ctx, "login:token:pre-migration").Result()
+	redisOK(t, err)
+	if got != -1 {
 		t.Fatalf("legacy TTL changed: %s", got)
 	}
 	call(gateway1, "GET", count, session.Data, "", 200, `{"success":true,"data":0}`)

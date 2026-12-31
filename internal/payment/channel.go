@@ -1,6 +1,7 @@
 package payment
 
 import (
+	"database/sql"
 	"errors"
 
 	"gorm.io/gorm"
@@ -16,6 +17,7 @@ type simulatedChannel struct{ tx *gorm.DB }
 type channelPayment struct {
 	Status           string
 	CaptureReference string
+	CapturedAt       sql.NullTime
 	QueryBlocked     bool
 	CloseBlocked     bool
 }
@@ -28,7 +30,7 @@ func (c simulatedChannel) ensure(id string) error {
 func (c simulatedChannel) QueryPayment(id string) (channelPayment, error) {
 	var result channelPayment
 	err := c.tx.Table("simulated_channel_payments").Clauses(clause.Locking{Strength: "UPDATE"}).
-		Select(`status, COALESCE(capture_reference, '') AS capture_reference,
+		Select(`status, captured_at, COALESCE(capture_reference, '') AS capture_reference,
 			COALESCE(query_blocked_until > UTC_TIMESTAMP(3), FALSE) AS query_blocked,
 			COALESCE(close_blocked_until > UTC_TIMESTAMP(3), FALSE) AS close_blocked`).Take(&result, "payment_id = ?", id).Error
 	if err == nil && result.QueryBlocked {
@@ -54,7 +56,7 @@ func (c simulatedChannel) ClosePayment(id string, result channelPayment) error {
 
 func (c simulatedChannel) capture(id, reference string, late bool) (channelPayment, error) {
 	var result channelPayment
-	if err := c.tx.Table("simulated_channel_payments").Select("status, COALESCE(capture_reference, '') AS capture_reference").
+	if err := c.tx.Table("simulated_channel_payments").Select("status, captured_at, COALESCE(capture_reference, '') AS capture_reference").
 		Take(&result, "payment_id = ?", id).Error; err != nil {
 		return result, err
 	}
@@ -67,8 +69,12 @@ func (c simulatedChannel) capture(id, reference string, late bool) (channelPayme
 		return result, nil
 	}
 	if err := c.tx.Table("simulated_channel_payments").Where("payment_id = ?", id).
-		Updates(map[string]any{"status": captured, "capture_reference": reference}).Error; err != nil {
+		Updates(map[string]any{"status": captured, "capture_reference": reference, "captured_at": gorm.Expr("UTC_TIMESTAMP(3)")}).Error; err != nil {
 		return result, err
 	}
-	return channelPayment{Status: captured, CaptureReference: reference}, nil
+	// Read the database timestamp without applying the simulated query block.
+	// A replay above always uses the stored value, even for a legacy NULL.
+	result.Status, result.CaptureReference = captured, reference
+	err := c.tx.Raw("SELECT captured_at FROM simulated_channel_payments WHERE payment_id=?", id).Row().Scan(&result.CapturedAt)
+	return result, err
 }

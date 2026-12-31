@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | User RPC、User Worker | `hmdp_user` | `tb_user`、资料版本及 `user_profile_outbox` |
 | Shop RPC | `hmdp_shop` | 店铺、类目、`shop_geo_versions` |
-| Trade RPC、Trade Worker | `hmdp_trade` | 优惠券、秒杀活动、订单、库存桶、补偿和库存初始化任务 |
+| Trade RPC、Trade Worker | `hmdp_trade` | 优惠券、秒杀活动、订单、库存桶、补偿、库存初始化任务、门店授权、核销规则、权益与回执 |
 | Social RPC、Social Worker | `hmdp_social` | 帖子、评论、关注、互动计数、特别关注、消息与待发事件、Feed 已看位置和 Fanout 状态、`social_user_profiles` |
 | Payment RPC、Worker 和渠道回调 | `hmdp_payment` | 付款尝试、退款、流水、凭证与对账差异 |
 
@@ -38,6 +38,215 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON `hmdp\_payment`.* TO 'hmdp_payment'@'APP
 ```
 
 User RPC 配置 YAML 的 MySQL 和 `ProfileOutbox: true`。Shop 使用 `HMDP_SHOP_MYSQL_ADDR`、`HMDP_SHOP_MYSQL_USER`、`HMDP_SHOP_MYSQL_DATABASE` 和 MYSQL_PASSWORD。其他服务按域配置 MYSQL_ADDR、MYSQL_DATABASE、MYSQL_USER 和 MYSQL_PASSWORD。
+
+## 五域迁移与试恢复
+
+**先停写，再验证备份。** 新装见[从共享库迁移](#从共享库迁移)。已有分库按下表各节阻断新写、排空在途任务、记录库存与位点，再停写进程。保持停写，锁定受影响的运行账号，核实无遗留连接，间隔一秒两次检查待办为零。每阶段先备份受影响的库，恢复到不同的空库，核对通过再执行增量 SQL。
+
+下例只演示一个库。`SOURCE_DB` 为已核准的源库名，`BACKUP_DIR` 为尚不存在的私有目录。`MIGRATION_CNF` 连接源实例，`RESTORE_CNF` 仅连接独立的试恢复实例，两份客户端配置权限均为 0600。确认目标实例无业务数据，`restore_check` 不存在。多库需分别指定新的目录和目标库名，备份期间禁止 DDL。
+
+```bash
+(
+  set -eu
+  umask 077
+  mkdir "${BACKUP_DIR:?}"
+  dump="$BACKUP_DIR/domain.sql"
+  mysqldump --defaults-file="${MIGRATION_CNF:?}" --single-transaction --hex-blob \
+    --skip-dump-date --set-gtid-purged=OFF --no-tablespaces --triggers "${SOURCE_DB:?}" > "$dump"
+  test -s "$dump"
+  sha256sum "$dump" > "$dump.sha256"
+  sha256sum -c "$dump.sha256"
+  mysql --defaults-file="${RESTORE_CNF:?}" -e \
+    'CREATE DATABASE restore_check DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_0900_ai_ci'
+  mysql --defaults-file="$RESTORE_CNF" restore_check < "$dump"
+)
+```
+
+逐表比对定义、触发器、行数、全量数据摘要和自增水位。升级后按原列重读旧记录，先用只读连接验证备份库能读回原数据，再切回升级库核对兼容查询。任一步失败都保持停写，保留备份及失败记录，检查已提交的 DDL。只有确证升级后尚无新写且配套状态一致，才可按[回退边界](#回退边界)恢复。已有新写或无法排除时，保留新旧数据并向前修复。
+
+### 2026 年 12 月 31 日五域 SQL 验收
+
+MySQL 8.0.33，源码清单 `4fe42c9b23f2`，本机隔离实例仅用 Unix socket，未启用 binlog。新装五库执行 58 项迁移。另建带样本的旧分库，起点为 User 027、Shop 008、Payment 010、Trade 031、Social 029。以下六阶段顺序执行 9 个迁移文件。
+
+| 阶段 | 增量顺序 | 每阶段试恢复 |
+| --- | --- | --- |
+| 1 | [Payment 011、012、013，再 Trade 032](#核销迁移与授权) | Payment、Trade 各 1 份 |
+| 2–5 | Trade [033](#退券提醒迁移与回退)、[034](#经营看板迁移与回退)、[035](#低峰实验迁移与回退)、[036](#活动审批迁移与回退)，各一阶段 | Payment、Trade 各 1 份 |
+| 6 | [Social 030](#特别关注消息迁移与回退) | Social 1 份 |
+
+11 份备份均完成试恢复、旧列数据核对和新写前切读。每阶段写入样本后，演练程序均拒绝切回旧快照，重启同一 MySQL 实例后先验证只读查询再允许写入。五域最终表定义及触发器与新装一致。新装、旧库建成和最终重启后，各验证 5 个运行账号访问其余 4 库，共 60 次跨库读均被拒绝。`runtime/p11-verify.DfnRu4/job-383al8tr` 退出 0，`runtime/p11-migrate.g63rsf/run-s0kwgbmu/result.json` 为 `MYSQL_ONLY_OK` 且清理完成。只验证了 SQL 客户端切读和数据库重启，未演练共享库复制、真实 Worker 排空、应用回滚或 Redis、Kafka 恢复。
+
+**保留两轮失败。** 同一迁移证据目录下，`run-2efasr4n` 因 `mysqldump` 不支持 `[client]` 下的 `connect-timeout` 失败，改为只在 `[mysql]` 设置。`run-ijn0y7oq` 因 Trade 恢复定义不一致停止。`probe-z01r7bhu` 复现旧库 21 张表中仅 `tb_voucher` 存在差异。
+
+最终 5 份 Trade 恢复只允许这一处等价写法。源表与恢复表默认字符集和全部字符列都须为 `utf8mb4`、排序规则 `utf8mb4_general_ci`。仅在第 3 至 5 列 `title varchar(255)`、`sub_title varchar(255)`、`rules varchar(1024)` 的类型后各补一次 `CHARACTER SET utf8mb4`，整份 `SHOW CREATE TABLE` 结果须逐字节相同。其他表及其余 6 份备份均严格比对，不忽略其他差异。
+
+### 2026 年 12 月 31 日同库升级与切换回退
+
+另用[同版源码](performance.md#2026-年-12-月-31-日阶段-11-同版合并回归与补验)在本机隔离环境启停真实 Worker。以下作业均在 `runtime/p11-verify.DfnRu4/`，按上海时间记录。核对各作业的 `evidence/events.jsonl`、`summary.json` 和 `exit.json`。回退保留新表与已写数据，未覆盖恢复旧库、回拨位点或部署旧二进制。
+
+**Social。** `job-ughif13_` 在启动 Kafka 时因 `nonlocal_listener` 退出 1，尚未启动 Worker。默认 JMX 配置是可能来源，原记录未标明异常端口或具体组件。重跑显式设置 `KAFKA_JMX_OPTS=-Djava.awt.headless=true`，不传 `JMX_PORT`，保留原监听检查。`job-70u9ls6y`（10:54:45–10:56:20）退出 0，不能据此确定首轮原因。
+
+按[特别关注消息迁移与回退](#特别关注消息迁移与回退)，同一库依次运行 029 串行、030 分片、030 串行，每次只运行一个 Social Worker。029 停写后试恢复并核对 21 张旧表。共 14 次排空检查，其中 5 次在 Worker 停止后，每次连续两次核对 SQL 待办与 Kafka 位点。9 篇帖子、40 条消息输入含重放，最终 804 条通知、3 条已读，2 个分片任务共 9 片完成。另抽查 4 个用户的 Redis Feed 推送。业务请求由本地助手直接调用 Social 服务，未走 HTTP 或 RPC，不能替代[消息延迟验收](performance.md#特别关注分片正式轮)。
+
+**Trade 与 Payment。** `job-kau3k05n`（10:57:27–11:06:37）退出 0。从 Payment 013、Trade 032 的核销和退款记录起，依次升级 Trade 033、034、035、036。每次先停 Gateway、排空，再停两域 RPC 与 Worker，分别备份两库并试恢复。4 次升级共 8 份试恢复，逐次复核旧列和旧单。13 组开关配置下记录了 53 个演练事件，使用本地 Kafka、认证单机 Redis 和模拟支付。
+
+- 033 停入口时仍有 1 条提醒待派发，保持销售和提醒开启，待补偿和待派发连续两次归零后才关闭并重启。034 关闭经营写入，035 先停售再关实验，均保留原单、核销回执与退款记录。
+- 036 先关助手、保留普通表单，停售重启后原发布收据可重放，新发布被拒。关闭表单后对旧单退款并重放，同一笔 1,800 分退款只记一次。最终 8 单，模拟收款 5 笔共 7,100 分、退款 3 笔共 4,450 分，核销回执 2 份。提醒、退券补偿、Redis 待确认及审批待审计均为零。以上未验证真实渠道、跨节点切换或集群滚更。
+
+## 核销迁移与授权
+
+共享库沿用根目录迁移。新版 Payment RPC、Worker 和渠道回调进程启动时均[检查策略列和模拟扣款时间](../internal/payment/service.go)，即使不开核销也需要 Payment 011 和 013。启用[独立查账监听](payments.md#只读查账通道)还会检查 012 索引。上面的 `install` 与 `copy` 会在新建领域库应用各域扩展，完成后只需核对结构。以下增量命令仅适用于已到 Payment 010、Trade 031 的独立领域库。用迁移账号核准目标实例，确认 `MIGRATION_CNF` 和两个库名，禁止在共享库执行。
+
+1. 停止创建、抢券、付款、取消、退款、回调、模拟扣款、授权和核销等写入口，待预占、消息和补偿排空，记录未决单、库存、Redis 持久化位置、Kafka 位点和两域 Outbox。停止两域 Worker 及其余写进程，备份两库，在独立库试恢复并逐表比对表名和行数。迁移期间保持停写。
+2. 部署新版前，从仓库根目录依次执行 Payment [011](../migrations/payment/011_redemption_policy.sql)、[012](../migrations/payment/012_journal_lookup.sql)、[013](../migrations/payment/013_simulated_capture_time.sql)，最后执行 [Trade 032](../migrations/trade/032_redemption.sql)。已运行核销试点的库只补缺少的迁移，勿重复执行。两库在不同实例时分别使用对应的客户端配置。
+
+```bash
+mysql --defaults-file="${MIGRATION_CNF:?}" "${PAYMENT_DB:?}" < migrations/payment/011_redemption_policy.sql &&
+mysql --defaults-file="${MIGRATION_CNF:?}" "${PAYMENT_DB:?}" < migrations/payment/012_journal_lookup.sql &&
+mysql --defaults-file="${MIGRATION_CNF:?}" "${PAYMENT_DB:?}" < migrations/payment/013_simulated_capture_time.sql &&
+mysql --defaults-file="${MIGRATION_CNF:?}" "${TRADE_DB:?}" < migrations/trade/032_redemption.sql
+```
+
+3. 核对 `payment_attempts.redemption_policy` 默认空串、旧尝试策略未变。检查 `payment_journals` 的 `idx_payment_journal_payment (payment_id, id)` 和 `simulated_channel_payments.captured_at DATETIME(3) NULL`，旧行未知时间保留空值。复核两库原表行数。逐表核对 032 的七张表、列、外键和唯一键，特别是一单一权益、每权益一回执和操作人加请求号唯一。分库 Trade RPC 和 Worker 只在启动时探测结构，关闭核销时也会检查。完全没有 032 时仅可关闭核销并按旧模式运行，部分表或必需列缺失时启动失败。**所有在 032 前启动的 Trade RPC 和 Trade Worker 实例均须重启**，确认新版本就绪后再放行。详见[支付升级与停售](payments.md#核销试点的支付与停售)。
+4. DDL 可分条提交。中断后保持停写，按实际结构核对已提交语句，仅补缺失部分。无法安全补齐且尚未恢复写入时，按同一备份点恢复两库及配套状态，复核位点和库存后再启服务。恢复写入后保留增量表、策略和流水，按订单对账并向前修复，不能直接恢复旧快照。
+
+试点前先确认 Shop 有对应门店、User 有对应账号。由授权维护人员在 Trade 预置 `merchant_shops` 的 `shop_id`、`owner_id`，初始 `active=true`、`version=1`。变更店主或停用、恢复门店时保留原行，递增版本、更新 `updated_at`，在同一事务写 `merchant_authorization_audit` 记录主体、请求号、门店、目标用户、动作、版本、结果和时间。店主通过[店员管理接口](orders.md#店员管理)维护 `merchant_staff`。取码仅在 `redemption_codes` 保存码摘要、绑定与时间，过期后保留绑定供重试核对。
+
+## 退券提醒迁移与回退
+
+仅对已完成[核销迁移](#核销迁移与授权)的 Trade 独立库执行。新装库若已有 [033](../migrations/trade/033_restock.sql)，只核对结构。`TRADE_RESTOCK_ENABLED` 默认 `false`，共享库不启用。
+
+1. 阻断新增写入，停旧 RPC、共享入口和手工 `repair-seckill -apply`，让原 Worker 消化在途订单和旧待补偿。排空后停所有旧 Worker，确认没有其他写入者，按上节备份、试恢复并记录库存和位点。未清的补偿先在原配置下解决。
+2. 保持停写，用已核准的迁移账号在项目根目录执行一次。
+
+```bash
+mysql --defaults-file="${MIGRATION_CNF:?}" "${TRADE_DB:?}" < migrations/trade/033_restock.sql
+```
+
+3. 核对原表行数和 `seckill_order_resolutions.restock_cutoff`。旧行保持 `NULL`，不补发。新事件的截止序号为 0 表示退券时无人排队。检查 `restock_subscriptions` 按券和用户唯一、`restock_events` 按订单唯一、`restock_alerts` 按事件和用户唯一。DDL 中断按上节处理。
+4. 同步更新 Trade RPC 和全部 Trade Worker，禁止与旧版混跑。各实例同时设置 `TRADE_RESTOCK_ENABLED=true`、`TRADE_REDEMPTION_ENABLED=true`、`TRADE_SIMULATED_PAYMENT=true`，保持 `TRADE_PAYMENT_CHANNEL=simulated`。新建提醒试点券时使用 `SECKILL_REDIS_SHARDED=true` 的 V2 路由，省略 `redisSubShards`。核对结构探测和 Worker 启动成功，更新 Gateway 后最后打开 `TRADE_REDEMPTION_SALES=true`，验证[订阅与提醒](orders.md#退券提醒)。手工修复写入也须使用同一版本和配置。若存在已冻结但未同步的补偿，关闭提醒后强制修复会被拒绝。
+
+**回退提醒前先排空。** 在入口阻断新订阅、下单与取消，停止产生新的超时、支付关单等返库存任务。保留已启用的补偿和派发，维持试点销售开关开启。仅关销售会暂停派发，无法排空。确认在途来源已静止后，在 Trade 库反复核对以下两项。
+
+```sql
+SELECT COUNT(*) AS pending_returns FROM seckill_order_resolutions
+WHERE restock_cutoff IS NOT NULL AND NOT redis_synced;
+SELECT COUNT(*) AS pending_events FROM restock_events WHERE status = 'pending';
+```
+
+两项均稳定为零且库存一致后，才可停 Trade Worker、同步关闭 RPC 和 Worker 的提醒开关，再启动并恢复其余流程。非零时检查 Redis、事务失败和事件游标，保持新版重试，禁止手改同步标记、丢弃事件或删表。保留[核销、付款与退款](payments.md#核销试点的支付与停售)所需配置和进程。
+
+## 经营看板迁移与回退
+
+仅用于隔离分库的模拟核销试点。`TRADE_GROWTH_ENABLED` 默认 `false`。先按[核销迁移](#核销迁移与授权)与[退券提醒迁移](#退券提醒迁移与回退)依次完成 Payment 011–013 和 Trade 032、033。应用 033 无需打开提醒开关。共享库不执行本节命令。
+
+1. 阻断新写入，排空在途订单、消息、补偿与已启用的提醒，确认无待办再停旧 RPC、Worker 及手工写入。关闭试点销售与经营开关，保持停写。记录位点，备份两库，试恢复并按表核对行数。已装 [Trade 034](../migrations/trade/034_reviews.sql) 的库只检查结构。其余从仓库根目录对已核准的独立 Trade 库执行一次。
+
+```bash
+mysql --defaults-file="${MIGRATION_CNF:?}" "${TRADE_DB:?}" < migrations/trade/034_reviews.sql
+```
+
+2. 核对旧行数不变、五张表及外键和唯一约束齐全。`voucher_reviews` 按权益唯一，`redemption_after_sales` 按权益和动作唯一，`growth_operators` 按店和操作人授权，`growth_events` 按来源和事件摘要去重，`growth_exposure_coverage` 按门店和营业日唯一。DDL 中断时按核销迁移的停写恢复规则处理，勿整文件重跑。
+3. [Trade RPC 与全部 Trade Worker](../internal/app/trade.go) 使用相同版本和配置，同步启用 `TRADE_GROWTH_ENABLED=true`、`TRADE_REDEMPTION_ENABLED=true`、`TRADE_SIMULATED_PAYMENT=true`，保持 `TRADE_PAYMENT_CHANNEL=simulated`。启动时探测 034 的五张表和列，缺项先修复。配好[只读查账](payments.md#只读查账通道)，更新 Gateway，核对各实例就绪后再放行[曝光和评价](orders.md#曝光与核销后评价)、看板及试点销售。开关不依赖销售，停售时能继续核账。
+
+启用后试点订单的单笔、批量确认和 `claimed` 事件同事务写入，失败一起回滚。领取按订单去重，`exposure` 按用户与请求号摘要去重。旧单不会自动补事件，禁止把订单创建时间代作确认时间。不得混跑缺少记录能力的旧 Worker。回退先关新入口和新下单，排空在途确认后停 Trade 进程，同步关闭经营开关并重启兼容版本。保留五张表、授权历史、原权益、核销、支付退款及相关 Worker。记录停采时段，恢复时核查缺口，不能直接用备份覆盖新数据。
+
+**内部操作边界**
+
+- 独立维护 `growth_operators`，默认没有授权行。只向核准的本店操作人授予 `active=true` 的权限，初始版本 1，变更递增版本，撤权保留原行。店主、店员和顾客身份均不自动获得此权限。[RecordAfterSale](../internal/seckill/review.go) 仅供 Trade 内部调用，无对外 HTTP 或 RPC 写口。每次包括重放都查当前授权，记录操作人、授权版本和请求摘要。每权益版本从 1 起，可以先记 `after_sale` 再以版本 2 记 `reversed`，也可直接以版本 1 冲销。冲销终结后不再追加。同一操作人同请求号仅允许原权益、动作、版本一致的重放。
+- 曝光封账由独立核对流程按上海营业日写 `expected_count`，保留 `sealed_at`。依据独立确认的去重事件清单，禁止从同一张事件表反推应有量。没有可靠来源则不封账。未封账或数量不符时[看板保留观测值](payments.md#经营看板口径)，完整分母未知。联调使用模拟请求清单，未接入真实 POS 或外部封账系统。
+
+## 低峰实验迁移与回退
+
+仅限分库模拟核销试点。`TRADE_EXPERIMENT_ENABLED` 默认 `false`。先完成[经营看板迁移](#经营看板迁移与回退)，核实 Trade 034 有效。即便没有发布实验，开关打开后新试点原价单也会带价格标记，不能只更新一台 Worker。
+
+1. 阻断新发布、领资格、下单和其他写入，暂停试点销售。保留现有消费者处理在途确认、补偿、支付与退款，排空后停 Gateway、两域 RPC 和全部 Worker，禁止共享进程或手工任务继续写。记录消费位点，备份两库。把 034 恢复到隔离副本，逐表核对行数并留存订单状态、当前付款关联和账本汇总。
+2. 保持停写。确认尚未执行 [035](../migrations/trade/035_growth.sql) 后，在仓库根目录对核准的独立 Trade 库执行一次。DDL 中断先比对结构，按[停写恢复规则](#核销迁移与授权)处理，不整份重跑。
+
+```bash
+mysql --defaults-file="${MIGRATION_CNF:?}" "${TRADE_DB:?}" < migrations/trade/035_growth.sql
+```
+
+3. 比对旧表行数、订单归属、状态、当前付款及账本。旧 `seckill_orders` 的 `original_cents` 与 `payable_cents` 必须均为 `NULL`，不得按今天的售价回填。核对六张新表及约束。`growth_experiments` 存发布摘要、门店授权版本、时间窗与预留计数，`growth_rules` 存冻结规则。`growth_assignments` 和 `growth_offers` 各按实验与用户唯一，`growth_order_bindings` 限定订单与资格一一对应。`growth_inventory_coverage` 单独保存库存干扰核对结果。
+4. 先更新模拟 Payment，再统一更新 [Trade RPC 及全部 Worker](../internal/app/trade.go) 与 Gateway。保留 `TRADE_SIMULATED_PAYMENT=true`、`TRADE_PAYMENT_CHANNEL=simulated`、`TRADE_REDEMPTION_ENABLED=true` 和 `TRADE_GROWTH_ENABLED=true`。两类 Trade 进程同步设 `TRADE_EXPERIMENT_ENABLED=true` 后重启，启动会[探测六表和两列](../internal/seckill/experiment.go)。缺项先补迁移。核准全部实例就绪后再开 `TRADE_REDEMPTION_SALES=true`、发布与[买家入口](orders.md#低峰实验资格与下单)。
+
+**发布与封账权限**
+
+[Assign](../internal/growth/experiment.go) 只供 Trade 内部审批事务使用。035 不直接开放发布接口，升级 036 后可由[店主审批](orders.md#店主预览与发布活动)触发，外部仍不能直接调用分组函数。调用方确认模拟试点已开售，传入可信候选集和已审批参数，任一错误都回滚。锁定启用中的本店店主及授权版本，重试也复核。按操作人和请求号摘要去重，仅同一规格、同一去重候选集可重放。拒绝同店观察窗重叠，交易库 UTC 毫秒时间不得晚于开窗时间。校验券、售价、可售期、使用期、初始化和余量后，在一个事务冻结规则与分组。
+
+剔除已占该券购买资格者，按发布时本店未冲销的历史核销筛选。`new` 从未核销，`recall` 最近一次严格早于发布前 30 天，`off_peak` 包含全部合资格者。门店、实验与用户 ID 各用 8 字节大端编码顺次拼接，按 SHA-256 首位二分，对照与实验各有一半概率，实际人数可不相等。授权、规则版本、分群依据和分组落库，后续行为不重新分组。
+
+独立核对同店同券、同实验版本在完整观察窗内的共用库存是否干扰购买，留存依据摘要、覆盖时间、`affected` 和封账时间。没有可靠依据就不补 `clear`。期末有余量不能排除中途抢空。曝光仍按 034 整店逐日封账，缺任一类证据都按[实验报告规则](#低峰实验报告)限制推断。
+
+**停售与回退**
+
+先阻断内部发布和新入口，关闭 `TRADE_REDEMPTION_SALES`，保留实验、经营、核销和模拟支付开关及消费者，继续处理原单、退款、补偿和查账。核清预占、Outbox、Kafka 在途消息、异常与付款差异后才能停 Trade、统一关闭实验并重启兼容版本。过早关闭会使带标记的在途确认失败。关实验后不能再领资格、优惠下单或读实验报告。保留 035、价格快照、授权历史与绑定，禁止回到不识别新标记和快照的旧版，禁止混跑或用备份覆盖新写入。
+
+## 低峰实验报告
+
+当前启用的本店店主用 `Authorization: Bearer $TOKEN` 请求 `GET /merchant/shops/9/experiments/91/report`，替换门店与实验 ID，不带查询串和请求体。仅限[已启用实验的分库试点](#低峰实验迁移与回退)。[读取前与返回前](../internal/seckill/experiment_report.go)两次校验店主及授权版本，未登录 401，越店、仅有店员权限或授权失效 403。成功 200，仅返回模拟汇总。超过 20,000 名入组用户、50,000 行候选核销或金额溢出返回 422，转线下核账。
+
+- **分母与事件。** [Trade 只读可重复读快照](../internal/growth/report_snapshot.go)以首次读取时间为 `dataCutoff`。两组 `users` 含全部入组者，无访问或无核销者也计入。`offerUsers` 是领到优惠资格的人数，`claimedUsers` 是该券已记录确认事件的人数。曝光按人去重，`observedExposedUsers` 保留观测值，观察未完或所涉上海营业日整店曝光未全部封账核平时 `exposedUsers` 为 `null`。
+- **净核销与金额。** 按 `[startsAt, observeUntil)` 内平台同店所有券的核销时间计数，截止快照复核回执、权益、当前模拟付款和绑定，排除已退款或业务冲销，窗后售后也可能改变结果。`redeemedUsers`、`paidCents` 和 `subsidyCents` 覆盖含周末的完整窗口。实收只计有效核销对应的折后付款，不再减补贴。补贴只计本实验有效优惠核销，不计预算预留、仅绑单或已付未用。现金流另查[门店日结](payments.md#门店日结)。
+- **时段与样本。** 观察时段按上海周一至周五计次数，`midday` 为 11–14 时，`offPeak` 为 14–17 时，`evening` 为 17–20 时，均含起点不含终点。`allDay` 包含这三段以外的工作日核销。发布前按同类窗口含零值的人均次数方差和最小目标差，取每组下限 `ceil(2 × (1.96 + 0.842)² × 方差 / 目标差²)`，对应双侧 5% 和 80% 把握度。
+- **何时只有事实。** 观察未结束、最低样本缺失或任一组不足、库存干扰存在或未知、曝光覆盖未知、发现分组、领用数、确认事件或核销证据不完整，或总入组超过 10,000 人时，只返回事实与 `reasons`，省略 `bootstrap` 和 `estimate`。勿将缺失估计当成零。
+- **增量与成本。** 条件齐备才[按组以用户为单位重采样](../internal/growth/report.go)，固定 PCG 参数 34、9，抽 2,000 次，取 2.5% 和 97.5% 分位。新增次数为两组人均次数之差（实验减对照）乘实验组人数。仅当低峰点估计和区间下界均大于零，才给出低峰增量及实验组补贴总分除以低峰新增次数的单位成本。此时全天也须独立满足同样条件才显示全天增量。时段迁移不能证明全天增长，模拟结果不能外推到真实客流或利润。
+
+## 活动审批迁移与回退
+
+仅限独立 Trade 库与模拟支付。`TRADE_CAMPAIGN_ENABLED`（普通表单）和 `TRADE_ASSISTANT_ENABLED`（草案）均默认 `false`。普通表单依赖[低峰实验 035](#低峰实验迁移与回退)，助手还依赖普通表单。须保留实验、经营、核销和模拟支付配置。共享库不执行本节迁移，真实渠道和集群发布未验。
+
+1. 新空库按[分库安装顺序](#从共享库迁移)执行 Trade 全套迁移，核实已含 [036](../migrations/trade/036_campaign.sql)，不要重复建表。已有 035 的库先关闭销售和新写入口，保持兼容消费者排空在途确认、库存补偿、支付和退款，记录位点，停 Gateway、Trade 与 Payment 的 RPC 和 Worker 及手工写入。保持两个新开关关闭。
+2. 备份两库。035 含二进制摘要，使用 MySQL 8 `mysqldump --hex-blob`，在隔离副本试恢复，逐表核对行数，记录原实验、分组、优惠、绑定、评价、订单、核销和支付分录摘要。仅在确认尚未执行 036 时，在仓库根目录对核准的独立 Trade 库执行一次。
+
+```bash
+mysql --defaults-file="${MIGRATION_CNF:?}" "${TRADE_DB:?}" < migrations/trade/036_campaign.sql
+```
+
+3. 保持停写，比对旧表行数和摘要，核对四张新表、约束与索引。若中断，先查实际结构再补缺项，不能整份重跑。只有没有后续写入时才能还原备份。恢复模拟 Payment，更新 Trade RPC、全部 Trade Worker 和 Gateway。两类 Trade 进程同步配置 `TRADE_CAMPAIGN_ENABLED=true` 后重启，[启动检查](../internal/seckill/campaign.go)会探测四表字段。保持助手关闭，核对授权、规则和[预览](orders.md#店主预览与发布活动)，在隔离试验中最后开放 `TRADE_REDEMPTION_SALES=true`。
+
+**受信规则和候选人**
+
+- 由受控运维流程在事务内预置 `growth_campaign_policies` 和 `growth_campaign_candidates`。无公开写接口，不接受模型或表单传入的名单、售价或统计参数。先锁策略再改候选，任何修订都提高 `rule_version`。停用设 `active=false`，保留原行以供重放。
+- 每个新实验 ID 对应一家店的一张已初始化的付费试点券。冻结券原价（大于 500 分）、分群、可领取和观察时间、历史方差与最小目标差，固定 60 份、每份 500 分、总预算 30,000 分。策略启用时间早于失效时间和活动开始，均按 UTC 毫秒。`dashboard_date` 为上海营业日。`reference_experiment_id` 为 0 表示无参考，否则必须指向同店另一已发布实验。缺参考仍可用普通表单，助手不会预填。
+- [候选集](../internal/growth/campaign_policy.go)按实验和用户唯一，须有 1–10,000 名正整数用户 ID。预览与发布锁定并按用户排序读取。候选者未经分群和购券资格复核，实际入组以发布时 [Assign](../internal/growth/experiment.go) 结果为准。
+
+**审批和审计**
+
+`growth_campaign_approvals` 以操作人和请求号摘要定位，保存店主授权版本、随机数、表单与内容摘要、有效期及发布时间。内容摘要还绑定店主、请求、完整策略和排序后的候选集。发布锁定上述数据，在同一事务完成分组、生成收据和更新成功审计。已有独立实验不能被新审批认领。
+
+[写入审计](../internal/growth/campaign_audit.go)在预览或正常发布的业务事务前向 `growth_campaign_audit` 单独写入 `result=pending` 的记录，记录尝试 ID、操作人、店、实验、版本、请求号摘要、动作与时间。不保存表单原文、候选名单和审批凭据。拒绝或失败回滚后另行更新结果。网关拦截、只读查询和停售只读重放不走此写入路径。进程中断后按操作人与请求摘要核查 `pending`、审批行和实验，未查清前不能当作失败另行发布。只对事务内部 MySQL 1213 死锁最多重试两次，提交结果不明时由店主原样重放。
+
+**回退**先关闭助手并重启，保留普通表单。需停售时关闭 `TRADE_REDEMPTION_SALES`，另行阻断预览入口才能停止新审批写入。保留普通发布入口供已发布收据重放，排空在途请求、核清待定审计后才可关普通表单。两开关全关后也无法通过该入口重放收据。保留 036、035、已发布实验和价格快照，继续处理已受理订单、退款、补偿与核销。仅停用策略不会撤销已发布实验，禁止删表或以备份覆盖新写入。
+
+## 特别关注消息迁移与回退
+
+[消息分片](social.md#特别关注消息分片)仍在试验，正式测量未通过。仅在隔离的 MySQL 8 Social 分库操作。线上保持 `SOCIAL_MESSAGE_FANOUT_ENABLED=false`（默认）。共享库继续按[消息 029](social.md#升级与回退)串行投递，不执行 030。关闭分片的 Worker 不读取两张任务表。
+
+1. 确认独立 Social 库已执行 [029](../migrations/social/029_social_messages.sql) 且[公开资料投影](#首次导入资料)有效。暂停社交写入和手工写入，排空原有 Outbox、Kafka 消费组与 Feed 任务，记录各分区位点。停旧 Worker，备份数据库并试恢复，比对订阅、消息和已读行数。保持停写，在仓库根目录对核准的隔离 Social 库执行 [030](../migrations/social/030_message_fanout.sql)。
+
+```bash
+mysql --defaults-file="${MIGRATION_CNF:?}" "${SOCIAL_DB:?}" < migrations/social/030_message_fanout.sql
+```
+
+2. 核对旧行不变，`social_special_follows.message_shard` 为 `MOD(user_id, 8)` 生成列，含 `idx_message_followers` 索引。检查 `social_message_fanout_jobs` 和 `social_message_fanout_shards` 的主键、外键与待处理索引。DDL 遇同名对象可能跳过，不能只看退出码。中断时保持停写，核对结构再修复。仅没有后续写入时才可从已验证备份恢复。
+3. 所有专用 Social Worker 同时设置 `SOCIAL_PROFILE_PROJECTION=true` 和 `SOCIAL_MESSAGE_FANOUT_ENABLED=true` 后重启。禁止与串行消费者混跑。[启动检查](../internal/social/message_fanout.go)拒绝包含 `tb_user`、`tb_shop` 或 `seckill_orders` 的库，复核资料投影、生成列表达式、列及索引。发现缺项先修复，不能绕过检查。在每个副本核对[三项队列指标](architecture.md#指标和链路)，通过[隔离回归](social.md#分库消息分片回归)后仅放行试验流量。
+
+**回退时先停写，保持分片消费者运行。** 等消息 Outbox 清空、Kafka 各分区提交位点追平末位点，再复查以下三项均为零。已提交位点的任务由分片 Worker 续跑，直接关开关会留下无人处理的任务。
+
+```sql
+SELECT COUNT(*) FROM social_message_outbox;
+SELECT COUNT(*) FROM social_message_fanout_jobs j
+WHERE completed_at IS NULL OR remaining_shards <> 0 OR shard_count NOT IN (1,8)
+   OR shard_count <> (SELECT COUNT(*) FROM social_message_fanout_shards s
+                      WHERE s.event_id = j.event_id);
+SELECT COUNT(*) FROM social_message_fanout_shards s
+LEFT JOIN social_message_fanout_jobs j USING (event_id)
+WHERE j.event_id IS NULL OR s.due_at IS NOT NULL OR s.attempts <> 0
+   OR s.shard >= j.shard_count;
+```
+
+未清零时核查失败日志、重试时间、游标与任务布局，恢复兼容的分片 Worker 继续排空。不得删除任务、手改完成数或以回拨位点代替排空。稳定后逐事件核对收件人与已读状态，复查缓存，停全部 Social Worker，统一关闭分片并重启，核对串行投递再恢复写入。保留 030 和已完成任务供重放核对。
 
 ## 首次导入资料
 

@@ -68,6 +68,9 @@ def smoke(args):
 
 
 def pagination(args):
+    if getattr(args, 'nearby_fixture', None):
+        from nearby_measure import pagination as run_nearby
+        return run_nearby(args)
     connection = http.client.HTTPConnection(*addresses(args)[0], timeout=5)
     try:
         for path, cursor, next_key in (
@@ -93,6 +96,9 @@ def pagination(args):
 
 
 def geo_burst(args):
+    if getattr(args, 'nearby_fixture', None):
+        from nearby_measure import geo_burst as run_nearby
+        return run_nearby(args)
     targets = addresses(args)
 
     def load(worker):
@@ -156,6 +162,9 @@ def latency(values):
 
 
 def measure(args):
+    if getattr(args, 'nearby_fixture', None):
+        from nearby_measure import measure as run_nearby
+        return run_nearby(args)
     targets = addresses(args)
     start = time.monotonic()
     deadline = start + args.seconds
@@ -218,7 +227,17 @@ if __name__ == "__main__":
     parser.add_argument("--traffic", choices=("uniform", "hot"), default="uniform")
     parser.add_argument("--scenario")
     parser.add_argument("--code")
+    nearby_args = parser.add_argument_group("isolated /nearby-vouchers fixture")
+    nearby_args.add_argument("--nearby-fixture", help="JSON with query, expected shop/voucher IDs and GEO metadata")
+    nearby_args.add_argument("--metrics-port", type=int, help="Gateway diagnostics port")
+    nearby_args.add_argument("--redis-port", type=int)
+    nearby_args.add_argument("--mysql-socket")
+    nearby_args.add_argument("--mysql-db", nargs="+")
+    nearby_args.add_argument("--output-dir")
+    nearby_args.add_argument("--bursts", type=int, default=16, help="equal-size bursts per scenario and round")
     args = parser.parse_args()
+    if args.nearby_fixture and args.mode not in ("pagination", "geo-burst", "measure"):
+        parser.error("nearby fixture supports pagination, geo-burst and measure only")
     if args.clients < 1 or not math.isfinite(args.seconds) or args.seconds <= 0:
         parser.error("clients and seconds must be positive")
     {"smoke": smoke, "pagination": pagination, "geo-burst": geo_burst, "warm": warm, "measure": measure}[args.mode](args)

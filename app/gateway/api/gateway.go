@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
+	"io"
 	"net/http"
 	"net/http/httputil"
 	"net/netip"
@@ -72,7 +75,7 @@ func main() {
 		if target.Hostname() == c.Host && target.Port() == strconv.Itoa(c.Port) {
 			logx.Must(errors.New("legacy API port must differ from the gateway port"))
 		}
-		proxy = registry.HTTP("legacy", observability.WithHTTPBudget(10*time.Second, legacyProxy(target)))
+		proxy = registry.HTTP("legacy", observability.WithHTTPBudget(10*time.Second, legacyFallback(legacyProxy(target))))
 	} else if c.ShopRPC == nil || c.TradeRPC == nil || c.SocialRPC == nil || !c.MediaLocal {
 		logx.Must(errors.New("Gateway without a legacy proxy requires Shop, Trade, Social and local media"))
 	}
@@ -163,8 +166,10 @@ func (r *compatRouter) Handle(method, route string, handler http.Handler) error 
 
 func (r *compatRouter) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	requestPath := req.URL.Path
-	shopRoute := requestPath == "/shop" || strings.HasPrefix(requestPath, "/shop/") || requestPath == "/shop-type/list"
-	tradeRoute := requestPath == "/voucher" || strings.HasPrefix(requestPath, "/voucher/") || requestPath == "/voucher-order" || strings.HasPrefix(requestPath, "/voucher-order/")
+	nearbyRoute := requestPath == "/nearby-vouchers"
+	shopRoute := nearbyRoute || requestPath == "/shop" || strings.HasPrefix(requestPath, "/shop/") || requestPath == "/shop-type/list"
+	tradeRoute := nearbyRoute || requestPath == "/voucher" || strings.HasPrefix(requestPath, "/voucher/") || requestPath == "/voucher-order" || strings.HasPrefix(requestPath, "/voucher-order/") ||
+		strings.HasPrefix(requestPath, "/experiments/") || strings.HasPrefix(requestPath, "/merchant/") || requestPath == "/restock-alerts" || strings.HasPrefix(requestPath, "/restock-alerts/")
 	socialRoute := requestPath == "/blog" || strings.HasPrefix(requestPath, "/blog/") || strings.HasPrefix(requestPath, "/follow/") ||
 		requestPath == "/messages" || strings.HasPrefix(requestPath, "/messages/")
 	mediaRoute := requestPath == "/media/images"
@@ -194,6 +199,44 @@ func (r *compatRouter) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 func publicError(code int, message string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) { platformerrors.WriteHTTP(r.Context(), w, code, message) }
+}
+
+// Block both normal fallback and the router's unknown-path/wrong-method
+// handlers from forwarding RPC-only routes to the legacy application.
+func legacyFallback(proxy http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		clean := path.Clean(r.URL.Path)
+		// Only a bodyless purchase with no query can go to legacy Gin.
+		if strings.HasPrefix(clean, "/experiments/") ||
+			(strings.HasPrefix(clean, "/voucher-order/seckill/") && (r.ContentLength != 0 || len(r.TransferEncoding) != 0 || r.URL.RawQuery != "")) ||
+			clean == "/nearby-vouchers" || strings.HasPrefix(clean, "/nearby-vouchers/") ||
+			strings.HasPrefix(clean, "/merchant/") || (strings.HasPrefix(clean, "/voucher-order/") && (strings.HasSuffix(clean, "/code") || strings.HasSuffix(clean, "/review"))) ||
+			clean == "/restock-alerts" || strings.HasPrefix(clean, "/restock-alerts/") ||
+			(strings.HasPrefix(clean, "/voucher/") && (strings.HasSuffix(clean, "/restock") || strings.HasSuffix(clean, "/exposure"))) {
+			w.Header().Set("Cache-Control", "no-store")
+			platformerrors.WriteHTTP(r.Context(), w, http.StatusServiceUnavailable, "trade service temporarily unavailable")
+			return
+		}
+		// An old Gin service may silently discard the redemption field. Only
+		// inspect voucher writes that would actually be sent to that service.
+		if r.Method == http.MethodPost && (clean == "/voucher" || clean == "/voucher/seckill") {
+			defer r.Body.Close()
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16*1024))
+			var fields struct {
+				Redemption *json.RawMessage `json:"redemption"`
+			}
+			if err != nil || json.Unmarshal(body, &fields) != nil {
+				platformerrors.WriteHTTP(r.Context(), w, http.StatusBadRequest, "invalid voucher fields")
+				return
+			}
+			if fields.Redemption != nil {
+				platformerrors.WriteHTTP(r.Context(), w, http.StatusServiceUnavailable, "trade service temporarily unavailable")
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		proxy.ServeHTTP(w, r)
+	})
 }
 
 func legacyProxy(target *url.URL) *httputil.ReverseProxy {

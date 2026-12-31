@@ -29,7 +29,18 @@ type clients struct {
 	kafkaTransport    *kafka.Transport
 }
 
+// Social processes can inherit the same environment as Trade. Remove the
+// admission policy with its cluster dependency before validating clients.
+func socialOnlyConfig(cfg config.Config) config.Config {
+	cfg.SeckillRedisCluster = nil
+	cfg.SeckillAdmission = config.SeckillAdmission{}
+	return cfg
+}
+
 func openClients(cfg config.Config, withKafka bool) (*clients, error) {
+	if err := cfg.ValidateSeckillAdmission(); err != nil {
+		return nil, err
+	}
 	if withKafka && len(cfg.KafkaBrokers) == 0 {
 		return nil, errors.New("KAFKA_BROKERS must contain at least one broker address")
 	}
@@ -113,8 +124,13 @@ func openClients(cfg config.Config, withKafka bool) (*clients, error) {
 }
 
 func (c *clients) seckillService(cfg config.Config, logger *slog.Logger) *seckill.Service {
+	a := cfg.SeckillAdmission
 	return seckill.New(c.mysql, c.redis, logger, cfg.SeckillPendingTimeout,
-		seckill.Admission{OutboxLimit: cfg.SeckillOutboxLimit, PendingLimit: cfg.SeckillPendingLimit, MaxPendingAge: cfg.SeckillMaxPendingAge},
+		seckill.Admission{
+			OutboxLimit: cfg.SeckillOutboxLimit, PendingLimit: cfg.SeckillPendingLimit, MaxPendingAge: cfg.SeckillMaxPendingAge,
+			ReserveEnabled: a.ReserveEnabled, AdaptiveEnabled: a.AdaptiveEnabled, HotVoucher: a.HotVoucher,
+			HotPending: a.HotPending, HotOutbox: a.HotOutbox, HotAge: a.HotAge,
+		},
 		seckill.Layout{
 			Sharded: cfg.SeckillRedisSharded, SubShardsEnabled: cfg.SeckillRedisSubShards, Cluster: c.seckillRedis,
 			RedisRebalance: cfg.SeckillRedisRebalance, StockBuckets: cfg.SeckillStockBuckets, StockBucketSpread: cfg.SeckillStockBucketSpread,

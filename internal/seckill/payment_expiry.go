@@ -104,6 +104,9 @@ func (s *Service) expirePayment(ctx context.Context, candidate Order) error {
 			event.Channel = payment.Channel
 			event.ExpiresAt = order.PaymentDueAt.Unix()
 		}
+		if err := s.setRedemptionPolicy(tx, order.VoucherID, &event); err != nil {
+			return err
+		}
 		if err := paymentsaga.Enqueue(tx, event); err != nil {
 			return err
 		}

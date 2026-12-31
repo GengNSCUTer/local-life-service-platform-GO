@@ -21,6 +21,7 @@ var errOrderConflict = errors.New("order ID or buyer conflicts with an existing 
 var errInventoryMismatch = errors.New("MySQL inventory does not match the seckill reservation")
 
 type Activity struct {
+	growthShopID   uint64
 	ID             uint64
 	TotalStock     uint32
 	RemainingStock uint32
@@ -38,6 +39,7 @@ type Order struct {
 	VoucherID               uint64     `json:"voucherId"`
 	UserID                  uint64     `json:"-"`
 	Status                  string     `json:"status"`
+	RedemptionStatus        string     `json:"redemptionStatus,omitempty" gorm:"-"`
 	PaymentStatus           string     `json:"paymentStatus,omitempty" gorm:"default:(-)"`
 	CurrentPaymentID        *string    `json:"-" gorm:"default:(-)"`
 	PaymentDueAt            *time.Time `json:"-" gorm:"default:(-)"`
@@ -45,6 +47,8 @@ type Order struct {
 	CreatedAt               time.Time  `json:"createdAt"`
 	CancelledAt             *time.Time `json:"cancelledAt,omitempty"`
 	StockBucket             *uint8     `json:"-"`
+	OriginalCents           *uint64    `json:"-" gorm:"->"`
+	PayableCents            *uint64    `json:"-" gorm:"->"`
 }
 
 type orderClaim struct {
@@ -62,10 +66,16 @@ type orderEvent struct {
 	CreatedAt    time.Time         `json:"occurred_at"`
 	AcceptedAtMS int64             `json:"accepted_at_ms,omitempty" gorm:"-"`
 	TraceHeaders map[string]string `json:"trace,omitempty" gorm:"-"`
+	OfferID      string            `json:"offer_id,omitempty" gorm:"-"`
+	RuleVersion  uint64            `json:"rule_version,omitempty" gorm:"-"`
 }
 
 func (e orderEvent) valid(id string) bool {
-	return e.Version == 1 && e.ID == id && orderIDPattern.MatchString(e.ID) && e.VoucherID > 0 && e.UserID > 0 &&
+	return e.validPrice() && e.validIdentity(id)
+}
+
+func (e orderEvent) validIdentity(id string) bool {
+	return (e.Version == 1 || experimentMarker(e.ID) != 0) && e.ID == id && orderIDPattern.MatchString(e.ID) && e.VoucherID > 0 && e.UserID > 0 &&
 		(orderShard(id) == 0 || orderShard(id) >= subShardStart || orderShard(id) == activityShard(e.VoucherID)) &&
 		e.CreatedAt.UTC().Year() >= 1000 && e.CreatedAt.UTC().Year() <= 9999
 }
@@ -120,6 +130,38 @@ func createActivity(ctx context.Context, db *gorm.DB, activity Activity, validat
 	return nil
 }
 
+// The callback sets started only after all writes succeeded. A failed
+// COMMIT can still leave durable rows that replay treats as existing orders.
+// Never manufacture a confirmation timestamp from the replay.
+func (s *Service) observeOrderCommit(started, confirmedAt time.Time, err error, events ...orderEvent) {
+	if started.IsZero() {
+		return
+	}
+	s.metrics.observeStep(started, "mysql_commit", operationOutcome(err))
+	if err == nil {
+		for _, event := range events {
+			s.observeOrderConfirmation(event, confirmedAt)
+		}
+		return
+	}
+	if s.feedback == nil || errors.Is(err, sql.ErrTxDone) {
+		return
+	}
+	var mysqlErr *mysql.MySQLError
+	if errors.As(err, &mysqlErr) && mysqlErr.Number == 1213 {
+		return // InnoDB rolled back the deadlock victim.
+	}
+	lost := 0
+	for _, event := range events {
+		if orderShard(event.ID) == s.feedback.shard {
+			lost++
+		}
+	}
+	if lost > 0 {
+		s.droppedSamples(lost)
+	}
+}
+
 func (s *Service) persistOrder(ctx context.Context, event orderEvent) error {
 	db := s.db
 	order := event.order(statusConfirmed)
@@ -131,16 +173,26 @@ func (s *Service) persistOrder(ctx context.Context, event orderEvent) error {
 	}
 	s.metrics.observeStep(started, "mysql_order_lookup", lookupOutcome)
 	if err == nil {
-		return matchFinalOrder(existing, order)
+		return s.matchFinalOrder(ctx, existing, event)
 	}
 	if !errors.Is(err, ErrOrderNotFound) {
 		return err
 	}
-	activity, err := s.orderInventoryLayout(ctx, order.VoucherID)
+	activity, err := s.confirmationActivity(ctx, &event)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return errInventoryMismatch
 	}
 	if err != nil {
+		if errors.Is(err, errUnsafeReservation) {
+			// Confirmation can race Redis finalization after our first SQL lookup.
+			stored, readErr := loadOrder(ctx, db, event.ID)
+			if readErr == nil {
+				return s.matchFinalOrder(ctx, stored, event)
+			}
+			if !errors.Is(readErr, ErrOrderNotFound) {
+				return readErr
+			}
+		}
 		return err
 	}
 	if !activity.accepts(event) {
@@ -153,23 +205,29 @@ func (s *Service) persistOrder(ctx context.Context, event orderEvent) error {
 		if err := s.writeOrder(tx, order, activity.StockBuckets); err != nil {
 			return err
 		}
+		if activity.growthShopID != 0 {
+			if s.experimentEnabled {
+				if err := s.bindPrice(tx, event); err != nil {
+					return err
+				}
+			}
+			if err := recordClaims(tx, []string{order.ID}); err != nil {
+				return err
+			}
+		}
 		// GORM commits immediately after this callback returns successfully.
 		commitStarted = time.Now()
 		return nil
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if !commitStarted.IsZero() {
-		s.metrics.observeStep(commitStarted, "mysql_commit", operationOutcome(err))
-		if err == nil {
-			s.observeOrderConfirmation(event, time.Now())
-		}
-	}
+	confirmedAt := time.Now()
+	s.observeOrderCommit(commitStarted, confirmedAt, err, event)
 	if !duplicateKey(err) && !errors.Is(err, errInventoryMismatch) {
 		return err
 	}
 
 	stored, lookupErr := loadOrder(ctx, db, order.ID)
 	if lookupErr == nil {
-		return matchFinalOrder(stored, order)
+		return s.matchFinalOrder(ctx, stored, event)
 	}
 	if !errors.Is(lookupErr, ErrOrderNotFound) {
 		return lookupErr
@@ -188,6 +246,17 @@ func (s *Service) persistOrder(ctx context.Context, event orderEvent) error {
 	}
 	if claim.OrderID != order.ID {
 		return errOrderConflict
+	}
+	if experimentMarker(event.ID) != 0 {
+		// A matching buyer claim alone cannot prove the committed price.
+		stored, err := loadOrder(ctx, db, event.ID)
+		if errors.Is(err, ErrOrderNotFound) {
+			return errUnsafeReservation
+		}
+		if err != nil {
+			return err
+		}
+		return s.matchFinalOrder(ctx, stored, event)
 	}
 	return nil
 }
@@ -212,14 +281,6 @@ func (s *Service) writeOrder(tx *gorm.DB, order Order, buckets uint8) error {
 	}
 	// A duplicate claim rolls back the order and stock change above.
 	return s.insertOrderClaim(tx, order)
-}
-
-func matchFinalOrder(stored, incoming Order) error {
-	if stored.VoucherID == incoming.VoucherID && stored.UserID == incoming.UserID &&
-		(stored.Status == statusConfirmed || stored.Status == statusCancelled) {
-		return nil
-	}
-	return errOrderConflict
 }
 
 func duplicateKey(err error) bool {

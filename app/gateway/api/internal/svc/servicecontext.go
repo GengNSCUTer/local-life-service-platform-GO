@@ -57,6 +57,7 @@ func NewServiceContext(c config.Config, registry *observability.Registry) (*Serv
 	}
 	if c.ShopRPC != nil {
 		zrpc.DontLogClientContentForMethod(shoppb.Shop_Detail_FullMethodName)
+		zrpc.DontLogClientContentForMethod(shoppb.Shop_NearbyCandidates_FullMethodName)
 		shops, err := registry.NewRPCClient(*c.ShopRPC)
 		if err != nil {
 			return nil, nil, errors.Join(err, closeAll())
@@ -65,7 +66,31 @@ func NewServiceContext(c config.Config, registry *observability.Registry) (*Serv
 		closeClients = append(closeClients, shops.Conn().Close)
 	}
 	if c.TradeRPC != nil {
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_BatchAvailableVouchers_FullMethodName)
 		zrpc.DontLogClientContentForMethod(tradepb.Trade_CreateVoucher_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_CreateRedemptionVoucher_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_IssueVoucherCode_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_VerifyVoucher_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_RedeemVoucher_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_GetRedemptionReceipt_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_GrantMerchantStaff_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_RevokeMerchantStaff_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_GetMerchantDailyReport_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_ClaimOffer_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_SubmitWithOffer_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_CreateReview_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_RecordExposure_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_GetShopDashboard_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_GetExperimentReport_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_GetCampaignRules_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_DraftCampaign_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_PreviewCampaign_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_PublishCampaign_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_SubscribeRestock_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_UnsubscribeRestock_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_GetRestockSubscription_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_ListRestockAlerts_FullMethodName)
+		zrpc.DontLogClientContentForMethod(tradepb.Trade_ClickRestockAlert_FullMethodName)
 		trades, err := registry.NewRPCClient(*c.TradeRPC)
 		if err != nil {
 			return nil, nil, errors.Join(err, closeAll())

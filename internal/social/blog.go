@@ -17,25 +17,26 @@ var errInvalidShop = errors.New("shop not found")
 var errInvalidFollow = errors.New("follow target must be another existing user")
 
 type Service struct {
-	db                 *gorm.DB
-	cache              *redis.Client
-	notificationCache  *redis.Client
-	logger             *slog.Logger
-	pullMinFollowers   int
-	bucketCounters     bool
-	counterBucketCount uint64
-	counterBucketHash  bool
-	detailCache        bool
-	writeSlots         chan struct{}
-	detailReads        chan struct{}
-	detailL1           *detailLocalCache
-	fanoutWorkers      int
-	balanceFanout      bool
-	outboxBatch        int
-	metrics            *metrics
-	profiles           ProfileSource
-	profileProjection  bool
-	shopExists         func(context.Context, uint64) (bool, error)
+	db                   *gorm.DB
+	cache                *redis.Client
+	notificationCache    *redis.Client
+	logger               *slog.Logger
+	pullMinFollowers     int
+	bucketCounters       bool
+	counterBucketCount   uint64
+	counterBucketHash    bool
+	detailCache          bool
+	writeSlots           chan struct{}
+	detailReads          chan struct{}
+	detailL1             *detailLocalCache
+	fanoutWorkers        int
+	balanceFanout        bool
+	outboxBatch          int
+	metrics              *metrics
+	profiles             ProfileSource
+	profileProjection    bool
+	messageFanoutWorkers int
+	shopExists           func(context.Context, uint64) (bool, error)
 }
 
 func New(db *gorm.DB, cache *redis.Client, logger *slog.Logger) *Service {

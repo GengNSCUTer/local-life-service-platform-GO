@@ -13,21 +13,22 @@ import (
 )
 
 const (
-	Request     = "payment_requested"
-	Capture     = "payment_captured"
-	Refund      = "refund_requested"
-	Refunded    = "payment_refunded"
-	Close       = "payment_close_requested"
-	Closed      = "payment_closed"
-	Checkout    = "payment_checkout_ready"
-	Failed      = "payment_failed"
-	Commands    = "hmdp.trade.payment-command.v1"
-	Results     = "hmdp.payment.trade-result.v1"
-	CommandsV2  = "hmdp.trade.payment-command.v2"
-	ResultsV2   = "hmdp.payment.trade-result.v2"
-	Currency    = "CNY"
-	CommandsDLQ = "hmdp.trade.payment-command.dlq.v1"
-	ResultsDLQ  = "hmdp.payment.trade-result.dlq.v1"
+	Request      = "payment_requested"
+	Capture      = "payment_captured"
+	Refund       = "refund_requested"
+	Refunded     = "payment_refunded"
+	Close        = "payment_close_requested"
+	Closed       = "payment_closed"
+	Checkout     = "payment_checkout_ready"
+	Failed       = "payment_failed"
+	Commands     = "hmdp.trade.payment-command.v1"
+	Results      = "hmdp.payment.trade-result.v1"
+	CommandsV2   = "hmdp.trade.payment-command.v2"
+	ResultsV2    = "hmdp.payment.trade-result.v2"
+	Currency     = "CNY"
+	SingleShopV1 = "single_shop_v1"
+	CommandsDLQ  = "hmdp.trade.payment-command.dlq.v1"
+	ResultsDLQ   = "hmdp.payment.trade-result.dlq.v1"
 )
 
 var (
@@ -37,21 +38,22 @@ var (
 )
 
 type Event struct {
-	ID            string            `json:"event_id"`
-	Version       int               `json:"schema_version"`
-	Currency      string            `json:"currency,omitempty"`
-	Channel       string            `json:"channel,omitempty"`
-	ExpiresAt     int64             `json:"expires_at,omitempty"`
-	CheckoutURL   string            `json:"checkout_url,omitempty"`
-	Attempt       uint32            `json:"attempt,omitempty"`
-	LegacyPayment bool              `json:"legacy_payment,omitempty"`
-	Kind          string            `json:"kind"`
-	OrderID       string            `json:"order_id"`
-	PaymentID     string            `json:"payment_id"`
-	Amount        uint64            `json:"amount"`
-	RefundID      string            `json:"refund_id,omitempty"`
-	OccurredAt    time.Time         `json:"occurred_at"`
-	Trace         map[string]string `json:"trace,omitempty"`
+	ID               string            `json:"event_id"`
+	Version          int               `json:"schema_version"`
+	Currency         string            `json:"currency,omitempty"`
+	Channel          string            `json:"channel,omitempty"`
+	ExpiresAt        int64             `json:"expires_at,omitempty"`
+	CheckoutURL      string            `json:"checkout_url,omitempty"`
+	Attempt          uint32            `json:"attempt,omitempty"`
+	RedemptionPolicy string            `json:"redemption_policy,omitempty"`
+	LegacyPayment    bool              `json:"legacy_payment,omitempty"`
+	Kind             string            `json:"kind"`
+	OrderID          string            `json:"order_id"`
+	PaymentID        string            `json:"payment_id"`
+	Amount           uint64            `json:"amount"`
+	RefundID         string            `json:"refund_id,omitempty"`
+	OccurredAt       time.Time         `json:"occurred_at"`
+	Trace            map[string]string `json:"trace,omitempty"`
 }
 
 func ValidPaymentID(id string) bool { return paymentIDPattern.MatchString(id) }
@@ -102,6 +104,13 @@ func (e Event) PaymentVersion() int {
 	return e.Version
 }
 
+// ValidRedemptionPolicy permits the pilot only on simulated attempt creation.
+// Both Request and Close can arrive first. Results and refunds carry no policy.
+func (e Event) ValidRedemptionPolicy() bool {
+	return e.RedemptionPolicy == "" || (e.RedemptionPolicy == SingleShopV1 &&
+		e.Channel == "" && (e.Kind == Request || e.Kind == Close))
+}
+
 func topicVersion(topic string) int {
 	if topic == CommandsDLQ || topic == ResultsDLQ {
 		return dlqVersion
@@ -117,7 +126,7 @@ func decode(message kafka.Message, topic string) (Event, error) {
 	if err := json.Unmarshal(message.Value, &e); err != nil {
 		return e, ErrInvalid
 	}
-	if e.Version != topicVersion(topic) || e.OccurredAt.IsZero() || !ValidPaymentID(e.PaymentID) ||
+	if !e.ValidRedemptionPolicy() || e.Version != topicVersion(topic) || e.OccurredAt.IsZero() || !ValidPaymentID(e.PaymentID) ||
 		!orderIDPattern.MatchString(e.OrderID) || string(message.Key) != e.OrderID {
 		return e, ErrInvalid
 	}

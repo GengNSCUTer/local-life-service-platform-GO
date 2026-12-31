@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"regexp"
 	"time"
 
@@ -40,6 +41,7 @@ type Payment struct {
 	Currency         string
 	ChannelExpiresAt *time.Time
 	CheckoutURL      string
+	RedemptionPolicy string
 }
 
 type Service struct {
@@ -53,8 +55,9 @@ func New(db *gorm.DB) *Service { return &Service{db: db} }
 func ValidCallbackID(id string) bool { return callbackIDPattern.MatchString(id) }
 
 func (s *Service) CheckSchema(ctx context.Context) error {
+	const simulatedSchema = "SELECT payment_id, query_blocked_until, close_blocked_until, captured_at FROM simulated_channel_payments LIMIT 0"
 	for _, query := range []string{
-		"SELECT payment_id, attempt_no, checkout_url FROM payment_attempts LIMIT 0",
+		"SELECT payment_id, attempt_no, checkout_url, redemption_policy FROM payment_attempts LIMIT 0",
 		"SELECT event_id FROM payment_callbacks LIMIT 0",
 		"SELECT reference_id, channel_occurred_at FROM payment_ledger LIMIT 0",
 		"SELECT id FROM payment_journals LIMIT 0",
@@ -62,11 +65,14 @@ func (s *Service) CheckSchema(ctx context.Context) error {
 		"SELECT callback_id FROM payment_callback_inbox LIMIT 0",
 		"SELECT refund_id FROM payment_channel_refunds LIMIT 0",
 		"SELECT payment_id, next_attempt_at, manual_at FROM payment_deferred_refunds LIMIT 0",
-		"SELECT payment_id, query_blocked_until, close_blocked_until FROM simulated_channel_payments LIMIT 0",
+		simulatedSchema,
 		"SELECT payment_id, next_check_at, close_requested, manual_at FROM payment_channel_checks LIMIT 0",
 	} {
 		rows, err := s.db.WithContext(ctx).Raw(query).Rows()
 		if err != nil {
+			if query == simulatedSchema {
+				return fmt.Errorf("check simulated channel schema (requires Payment migration 013): %w", err)
+			}
 			return err
 		}
 		if err := rows.Close(); err != nil {
@@ -112,7 +118,7 @@ func (s *Service) Capture(ctx context.Context, id, eventID string, suppressCallb
 		if suppressCallback && payment.Status == pending {
 			return scheduleChannelCheck(tx, id, false)
 		}
-		return applyCapture(tx, &payment, result.CaptureReference)
+		return applyCapture(tx, &payment, result.CaptureReference, result.CapturedAt.Time)
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	return payment, err
 }
@@ -138,6 +144,9 @@ func registerCallbackID(tx *gorm.DB, id, eventID string) error {
 }
 
 func (s *Service) ApplyCommand(tx *gorm.DB, event paymentsaga.Event) error {
+	if !event.ValidRedemptionPolicy() {
+		return paymentsaga.ErrInvalid
+	}
 	name := event.Channel
 	if name == "" {
 		name = "simulated"
@@ -149,9 +158,10 @@ func (s *Service) ApplyCommand(tx *gorm.DB, event paymentsaga.Event) error {
 	}
 	switch event.Kind {
 	case paymentsaga.Request, paymentsaga.Close:
-		if err := tx.Exec(`INSERT INTO payment_attempts (payment_id, order_id, amount, protocol_version, attempt_no, channel, channel_expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+		if err := tx.Exec(`INSERT INTO payment_attempts (payment_id, order_id, amount, protocol_version, attempt_no, channel, channel_expires_at, redemption_policy)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 			ON DUPLICATE KEY UPDATE payment_id = payment_attempts.payment_id`,
-			event.PaymentID, event.OrderID, event.Amount, event.PaymentVersion(), event.AttemptNumber(), name, expires).Error; err != nil {
+			event.PaymentID, event.OrderID, event.Amount, event.PaymentVersion(), event.AttemptNumber(), name, expires, event.RedemptionPolicy).Error; err != nil {
 			return err
 		}
 	case paymentsaga.Refund:
@@ -176,6 +186,9 @@ func (s *Service) ApplyCommand(tx *gorm.DB, event paymentsaga.Event) error {
 			return nil
 		}
 		return deferRefund(tx, event)
+	}
+	if payment.RedemptionPolicy != event.RedemptionPolicy {
+		return paymentsaga.ErrInvalid
 	}
 	if payment.Status != pending {
 		return nil
@@ -245,7 +258,7 @@ func (s *Service) Fail(ctx context.Context, id string, channelClosed bool) (Paym
 			return err
 		}
 		if result.Status == captured {
-			return applyCapture(tx, &payment, result.CaptureReference)
+			return applyCapture(tx, &payment, result.CaptureReference, result.CapturedAt.Time)
 		}
 		if channelClosed {
 			if err := channel.ClosePayment(id, result); err != nil {

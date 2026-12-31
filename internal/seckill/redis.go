@@ -72,8 +72,31 @@ local function request_rebalance(key, now)
 end
 `
 
-var reserveStock = redis.NewScript(redisQuotaFenceLua + redisRebalanceDemandLua + `
-if ARGV[8] and redis.call('HGET', KEYS[1], 'quota_fence') ~= quota_epoch() then
+// Ordinary callers retain the optional eighth rebalance argument. A
+// distinct pilot script requires the authorization deadline even on
+// unsharded sales. A malformed deadline cannot fall back to ordinary Lua.
+var reserveStock = redis.NewScript(redisQuotaFenceLua + redisRebalanceDemandLua +
+	"local rebalance = ARGV[8]\n" + reservationReadLua + reservationWriteLua)
+
+// Hot admission is only for ordinary V2 sales. ARGV[8:10] are soft
+// limits, never a pilot authorization deadline or a V3 rebalance flag.
+var reserveHotStock = redis.NewScript(redisQuotaFenceLua + redisRebalanceDemandLua +
+	"local rebalance = false\n" + reservationReadLua + reservationLimitsLua + "local hot_pending = tonumber(ARGV[9])\n" + hotLimitsLua + reservationCommitLua)
+
+var reservePilotStock = redis.NewScript(redisQuotaFenceLua + redisRebalanceDemandLua +
+	"local rebalance = ARGV[9]\n" + reservationReadLua + `
+local deadline = ARGV[8]
+if not deadline or #deadline > 15 or not string.match(deadline, '^[1-9]%d*$') then
+    return {'authorization_expired', ''}
+end
+deadline = tonumber(deadline)
+if now >= deadline or deadline > now + 1000 then
+    return {'authorization_expired', ''}
+end
+` + reservationWriteLua)
+
+const reservationReadLua = `
+if rebalance and redis.call('HGET', KEYS[1], 'quota_fence') ~= quota_epoch() then
     return {'stock_fenced', ''}
 end
 local previous = redis.call('HGET', KEYS[2], ARGV[1])
@@ -86,37 +109,68 @@ if not activity[1] then
 end
 local t = redis.call('TIME')
 local now = t[1] * 1000 + math.floor(t[2] / 1000)
+`
+
+const reservationWriteLua = reservationLimitsLua + reservationCommitLua
+
+const reservationLimitsLua = reservationAvailabilityLua + reservationHardLimitsLua
+
+const reservationAvailabilityLua = `
 if now < tonumber(activity[2]) or now >= tonumber(activity[3]) then
     return {'closed', ''}
 end
 if tonumber(activity[1]) <= 0 then
-    if ARGV[8] and (tonumber(redis.call('HGET', KEYS[1], 'sold_out_until')) or 0) <= now then
+    if rebalance and (tonumber(redis.call('HGET', KEYS[1], 'sold_out_until')) or 0) <= now then
         request_rebalance(KEYS[1], now)
         return {'stock_rebalancing', ''}
     end
     return {'sold_out', ''}
 end
+`
+
+const reservationHardLimitsLua = `
 local limit = tonumber(ARGV[5]) or 0
-if limit > 0 and redis.call('ZCARD', KEYS[4]) >= limit then
+local outbox = limit > 0 and redis.call('ZCARD', KEYS[4])
+if outbox and outbox >= limit then
     return {'overloaded', ''}
 end
 local pending_limit = tonumber(ARGV[6]) or 0
-if pending_limit > 0 and redis.call('ZCARD', KEYS[5]) >= pending_limit then
+local pending = pending_limit > 0 and redis.call('ZCARD', KEYS[5])
+if pending and pending >= pending_limit then
     return {'pending_overloaded', ''}
 end
 local max_pending_age = tonumber(ARGV[7]) or 0
+local pending_age
 if max_pending_age > 0 then
     -- Until expiration, the score is reservation time plus the pending timeout.
     local oldest = redis.call('ZRANGE', KEYS[5], 0, 0, 'WITHSCORES')
-    if oldest[2] and now + tonumber(ARGV[4]) - tonumber(oldest[2]) >= max_pending_age then
+    pending_age = oldest[2] and now + tonumber(ARGV[4]) - tonumber(oldest[2])
+    if pending_age and pending_age >= max_pending_age then
         return {'pending_age_overloaded', ''}
     end
 end
+`
+
+// Only overloads carry a private marker instead of an empty second field.
+// All hard checks run first, even when a different soft limit has been hit.
+const hotLimitsLua = `
+if outbox >= tonumber(ARGV[8]) then
+    return {'overloaded', 'hot'}
+end
+if pending >= hot_pending then
+    return {'pending_overloaded', 'hot'}
+end
+if pending_age and pending_age >= tonumber(ARGV[10]) then
+    return {'pending_age_overloaded', 'hot'}
+end
+`
+
+const reservationCommitLua = `
 local payload = string.sub(ARGV[3], 1, -2) .. ',"accepted_at_ms":' .. string.format('%.0f', now) .. '}'
 if redis.call('EXISTS', KEYS[3]) == 1 then
     return redis.error_reply('order ID collision')
 end
-if ARGV[8] then
+if rebalance then
     local quota = tonumber(activity[4])
     if not quota then return redis.error_reply('Redis activity quota is invalid') end
     if tonumber(activity[1]) - 1 <= rebalance_watermark(quota) then
@@ -129,7 +183,7 @@ redis.call('ZADD', KEYS[4], now, ARGV[2])
 redis.call('ZADD', KEYS[5], now + tonumber(ARGV[4]), ARGV[2])
 redis.call('MSET', KEYS[3], payload, KEYS[6], payload)
 return {'accepted', ARGV[2]}
-`)
+`
 
 var claimDue = redis.NewScript(`
 local t = redis.call('TIME')
@@ -227,6 +281,9 @@ func orderKey(id string) string { return orderShard(id).prefix() + "order:" + id
 func reservationBackupKey(id string) string { return orderShard(id).prefix() + "reservation:" + id }
 
 func (s *Service) reservation(ctx context.Context, id string) (orderEvent, []byte, error) {
+	if experimentMarker(id) != 0 {
+		return s.checkedReservation(ctx, id)
+	}
 	if orderShard(id) >= subShardStart && s.shardRedis == nil {
 		return orderEvent{}, nil, errRedisSubShardUnavailable
 	}

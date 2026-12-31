@@ -27,8 +27,8 @@ func removeChannelCheck(tx *gorm.DB, id string) error {
 	return tx.Exec("DELETE FROM payment_channel_checks WHERE payment_id = ?", id).Error
 }
 
-func applyCapture(tx *gorm.DB, payment *Payment, reference string, occurred ...time.Time) error {
-	if err := recordMovement(tx, payment.PaymentID, "capture", reference, payment.Amount, occurred...); err != nil {
+func applyCapture(tx *gorm.DB, payment *Payment, reference string, occurred time.Time) error {
+	if err := recordMovement(tx, payment.PaymentID, "capture", reference, payment.Amount, occurred); err != nil {
 		return err
 	}
 	if err := setPaymentStatus(tx, payment.PaymentID, captured); err != nil {
@@ -86,7 +86,7 @@ func (s *Service) reconcileChannel(ctx context.Context, id string) error {
 		case err != nil:
 			applicationErr = err
 		case result.Status == captured:
-			applicationErr = applyCapture(tx, &payment, result.CaptureReference)
+			applicationErr = applyCapture(tx, &payment, result.CaptureReference, result.CapturedAt.Time)
 		case task.CloseRequested:
 			applicationErr = channel.ClosePayment(id, result)
 			if applicationErr == nil {

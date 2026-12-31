@@ -42,6 +42,10 @@ func (s *Service) RequestRefund(ctx context.Context, paymentID, key string, amou
 		if err != nil {
 			return err
 		}
+		// Pilot orders can only be refunded by Trade's full cancellation command.
+		if payment.RedemptionPolicy != "" {
+			return ErrRefundState
+		}
 		err = tx.Table("refunds").Take(&refund, "payment_id = ? AND purpose = 'partial' AND idempotency_key = ?", paymentID, key).Error
 		if err == nil {
 			if refund.Amount != amount {

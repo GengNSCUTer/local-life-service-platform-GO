@@ -2,13 +2,12 @@
 import concurrent.futures as cf
 import http.client
 import json
-import math
 import os
 import random
 import sys
 import threading
 import time
-from collections import defaultdict
+from collections import Counter
 from datetime import datetime
 from urllib.parse import urlencode
 
@@ -18,14 +17,21 @@ INBOX_READ_COUNTS = (10, 100, 500, 2000)
 INBOX_AUTHOR_START = 2300
 
 
-def seed(blogs, comments):
+def seed(blogs, comments, domain="shared"):
     from catalog_seed import insert
 
     print("SET SESSION sql_log_bin = 0;")
     print("START TRANSACTION;")
-    print("INSERT INTO tb_shop_type (id,name) VALUES (1,'Food');")
-    print("INSERT INTO tb_shop (id,name,type_id,images,address,x,y) VALUES (1,'Fixture',1,'','address',0,0);")
-    insert("tb_user", "id,phone,nick_name", (f"({i},'199{i:08d}','user {i}')" for i in range(1, 12001)))
+    if domain != "social":
+        print("INSERT INTO tb_shop_type (id,name) VALUES (1,'Food');")
+        print("INSERT INTO tb_shop (id,name,type_id,images,address,x,y) VALUES (1,'Fixture',1,'','address',0,0);")
+        insert("tb_user", "id,phone,nick_name", (f"({i},'199{i:08d}','user {i}')" for i in range(1, 12001)))
+    if domain == "accounts":
+        print("COMMIT;")
+        return
+    if domain == "social":
+        insert("social_user_profiles", "id,nick_name,icon,profile_version",
+               (f"({i},'user {i}','',1)" for i in range(1, 12001)))
     insert("tb_blog", "id,shop_id,user_id,title,images,content",
            (f"({i},1,{i % 2001 + 100},'Post {i}','','fixture')" for i in range(1, blogs + 1)))
     insert("social_blog_comments", "id,blog_id,author_id,parent_id,content",
@@ -92,6 +98,7 @@ def seed_inbox(viewers):
 
 
 local = threading.local()
+INVALID_RESPONSE = object()
 
 
 def request(port, method, path, user=0, body=None, key=""):
@@ -110,7 +117,13 @@ def request(port, method, path, user=0, body=None, key=""):
         conn.request(method, path, body, headers)
         res = conn.getresponse()
         raw = res.read()
-        return res.status, json.loads(raw).get("data")
+        try:
+            payload = json.loads(raw)
+        except ValueError:
+            return res.status, INVALID_RESPONSE
+        if not isinstance(payload, dict) or (200 <= res.status < 300 and payload.get("success") is not True):
+            return res.status, INVALID_RESPONSE
+        return res.status, payload.get("data")
     except (OSError, ValueError, http.client.HTTPException):
         conn.close()
         return 0, None
@@ -297,6 +310,44 @@ def warm_inbox(viewers, ports):
     assert warmed == viewers
 
 
+def positive_id(value):
+    return type(value) is int and value > 0
+
+
+def valid_response(action, status, data, user):
+    if action == "comment":
+        return status == 201 and isinstance(data, dict) and positive_id(data.get("id"))
+    if status != 200:
+        return False
+    if action in ("like", "comment_delete"):
+        # Both APIs return success without a data field.
+        return data is None
+    if action == "publish":
+        return positive_id(data)
+    if action == "detail":
+        return isinstance(data, dict) and positive_id(data.get("id"))
+    if not isinstance(data, dict) or not isinstance(data.get("list"), list):
+        return False
+    rows = data["list"]
+    if not all(isinstance(row, dict) and positive_id(row.get("id")) for row in rows):
+        return False
+    if action.startswith("messages_"):
+        return (len(rows) == 20 and isinstance(data.get("nextCursor"), str) and bool(data["nextCursor"])
+                and all(row.get("receiverId") == user for row in rows))
+    if action.startswith("feed_"):
+        return len(rows) <= 10
+    return action in ("comment_read", "comment_depth") and len(rows) <= 20
+
+
+def drop_reason(active, clients, now, scheduled):
+    # Count a full client pool first if both conditions hold.
+    if active >= clients:
+        return "slotFull"
+    if now > scheduled + 250_000_000:
+        return "schedulerLate"
+    return None
+
+
 def run_load(rate, duration, mode, first_user, ports, started, process_index, process_count):
     rng = random.Random(43 + process_index)
     clients = int(os.getenv("SOCIAL_LOAD_CLIENTS", "64"))
@@ -309,30 +360,28 @@ def run_load(rate, duration, mode, first_user, ports, started, process_index, pr
     results = {}
     pending = set()
     attempted = 0
-    dropped = 0
+    misses = Counter()
     seen_viewers = set()
-    dropped_by_action = defaultdict(int)
 
     def perform(port, action, method, path, user, body, sent):
         status, data = request(port, method, path, user, body)
-        if action.startswith("messages_") and status == 200:
-            if not isinstance(data, dict) or len(data.get("list") or []) != 20 or not data.get("nextCursor"):
-                raise AssertionError((action, user, data))
-        if action == "comment" and status == 201:
-            status, _ = request(port, "DELETE", f"{path}/{data['id']}", user)
-            if status == 200:
+        valid = valid_response(action, status, data, user)
+        if action == "comment" and valid:
+            status, deleted = request(port, "DELETE", f"{path}/{data['id']}", user)
+            valid = valid_response("comment_delete", status, deleted, user)
+            if valid:
                 status = 201
-        return action, status, (time.monotonic() - sent) * 1000
+        return action, status, valid, time.monotonic_ns() - sent
 
     def collect(futures):
         for f in futures:
-            action, code, elapsed = f.result()
-            results.setdefault(action, {}).setdefault(code, []).append(elapsed)
+            action, code, valid, elapsed = f.result()
+            results.setdefault(action, {}).setdefault((code, valid), []).append(elapsed)
 
     with cf.ThreadPoolExecutor(clients) as executor:
         for i in range(process_index, rate * duration, process_count):
-            scheduled = started + i / rate
-            time.sleep(max(0, scheduled - time.monotonic()))
+            scheduled = started + i * 1_000_000_000 // rate
+            time.sleep(max(0, scheduled - time.monotonic_ns()) / 1e9)
             done = {f for f in pending if f.done()}
             collect(done)
             pending -= done
@@ -391,9 +440,9 @@ def run_load(rate, duration, mode, first_user, ports, started, process_index, pr
                     args = ("comment_read", "GET", f"/blog/{blog}/comments", 0, None)
             else:
                 args = ("detail", "GET", f"/blog/{blog}", 0 if i % 2 else user, None)
-            if len(pending) >= clients or time.monotonic() > scheduled + .25:
-                dropped += 1
-                dropped_by_action[args[0]] += 1
+            reason = drop_reason(len(pending), clients, time.monotonic_ns(), scheduled)
+            if reason:
+                misses[args[0], reason] += 1
                 continue
             if args[0].startswith(("feed_", "messages_")):
                 seen_viewers.add(args[3])
@@ -401,47 +450,77 @@ def run_load(rate, duration, mode, first_user, ports, started, process_index, pr
             pending.add(executor.submit(perform, ports[target], *args, scheduled))
             attempted += 1
             if i >= rate * 60 and i % (rate * 60) < process_count:
-                print(f"elapsed={i // rate}s process={process_index} dispatched={attempted} dropped={dropped}",
+                print(f"elapsed={i // rate}s process={process_index} dispatched={attempted} dropped={sum(misses.values())}",
                       file=sys.stderr, flush=True)
         collect(pending)
-    return results, attempted, dropped, seen_viewers, dropped_by_action
+    return results, seen_viewers, misses
+
+
+def summarize_load(parts, planned):
+    results, misses, seen = {}, Counter(), set()
+    for groups, viewers, lost in parts:
+        seen.update(viewers)
+        misses.update(lost)
+        for action, statuses in groups.items():
+            for status, elapsed in statuses.items():
+                results.setdefault(action, {}).setdefault(status, []).extend(elapsed)
+
+    report = {}
+    totals = Counter()
+    for action in sorted(set(results) | {a for a, _ in misses}):
+        statuses, ok = Counter(), []
+        errors = Counter()
+        for (code, valid), times in results.get(action, {}).items():
+            statuses[code] += len(times)
+            if valid:
+                if code != (201 if action == "comment" else 200):
+                    raise ValueError(f"unexpected success status {code} for {action}")
+                ok.extend(times)
+            else:
+                if code == 0:
+                    errors["transportErrors"] += len(times)
+                elif 200 <= code < 300:
+                    errors["invalidResponses"] += len(times)
+                else:
+                    errors["httpErrors"] += len(times)
+        ok.sort()
+        counts = {key: misses[action, key] for key in ("slotFull", "schedulerLate")}
+        counts.update({key: errors[key] for key in ("httpErrors", "transportErrors", "invalidResponses")})
+        counts.update(attempted=sum(statuses.values()), dropped=counts["slotFull"] + counts["schedulerLate"],
+                      success=len(ok), sentErrors=sum(errors.values()))
+        counts["planned"] = counts["attempted"] + counts["dropped"]
+        counts["failures"] = counts["dropped"] + counts["sentErrors"]
+        totals.update(counts)
+        p99 = ok[(99 * len(ok) - 1) // 100] if ok else None
+        report[action] = {**counts, "statuses": dict(statuses), "p99_ns": p99,
+                          "p99_ms": p99 / 1_000_000 if ok else None}
+    if planned <= 0 or totals["planned"] != planned or totals["success"] + totals["failures"] != planned:
+        raise ValueError(f"planned {planned} operations but counted {totals['planned']}")
+    return {**totals, "failureRate": totals["failures"] / planned, "distinct_viewers": len(seen),
+            "droppedByGroup": {key: row["dropped"] for key, row in report.items()}, "requestGroups": report}
 
 
 def load(rate, duration, mode, first_user, ports):
     processes = int(os.getenv("SOCIAL_LOAD_PROCESSES", "1"))
     assert 1 <= processes <= 8
-    args = rate, duration, mode, first_user, ports, time.monotonic() + (1 if processes > 1 else 0)
+    started = time.monotonic_ns() + (1_000_000_000 if processes > 1 else 0)
+    if "SOCIAL_HOT_START_NS" in os.environ:
+        started = time.monotonic_ns() + int(os.environ["SOCIAL_HOT_START_NS"]) - time.time_ns()
+    args = rate, duration, mode, first_user, ports, started
     if processes == 1:
-        results, attempted, dropped, seen_viewers, dropped_by_action = run_load(*args, 0, 1)
+        report = summarize_load([run_load(*args, 0, 1)], rate * duration)
     else:
-        results, attempted, dropped = {}, 0, 0
-        seen_viewers, dropped_by_action = set(), defaultdict(int)
         with cf.ProcessPoolExecutor(processes) as executor:
             futures = [executor.submit(run_load, *args, index, processes) for index in range(processes)]
-            for future in futures:
-                groups, sent, missed, viewers, missed_groups = future.result()
-                attempted += sent
-                dropped += missed
-                seen_viewers.update(viewers)
-                for action, count in missed_groups.items():
-                    dropped_by_action[action] += count
-                for action, statuses in groups.items():
-                    for status, elapsed in statuses.items():
-                        results.setdefault(action, {}).setdefault(status, []).extend(elapsed)
-    report = {}
-    for action, groups in results.items():
-        ok = sorted(v for code, times in groups.items() if code in (200, 201) for v in times)
-        report[action] = {"statuses": {k: len(v) for k, v in groups.items()}, "success": len(ok),
-                          "dropped": dropped_by_action[action],
-                          "p99_ms": round(ok[math.ceil(.99 * len(ok)) - 1], 3) if ok else None}
-    print(json.dumps({"mode": mode, "seconds": duration, "offered_rps": rate, "attempted": attempted, "dropped": dropped,
-                      "load_processes": processes, "distinct_viewers": len(seen_viewers),
-                      "droppedByGroup": dropped_by_action, "requestGroups": report}))
+            report = summarize_load((future.result() for future in futures), rate * duration)
+    print(json.dumps({"mode": mode, "seconds": duration, "offered_rps": rate, "load_processes": processes, **report}))
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "seed":
         seed(*map(int, sys.argv[2:]))
+    elif sys.argv[1] in ("seed-accounts", "seed-social"):
+        seed(*map(int, sys.argv[2:]), domain=sys.argv[1][5:])
     elif sys.argv[1] == "seed-sparse-feed":
         seed_sparse_feed()
     elif sys.argv[1] == "seed-messages":

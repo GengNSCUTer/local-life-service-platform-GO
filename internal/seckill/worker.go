@@ -2,6 +2,7 @@ package seckill
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,7 +16,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
-	"gorm.io/gorm"
 )
 
 const (
@@ -41,13 +41,16 @@ func CreateTopics(ctx context.Context, client *kafka.Client) error {
 
 // RunWorkers returns after all loops and their Kafka clients have stopped.
 func (s *Service) RunWorkers(ctx context.Context, brokers []string, client *kafka.Client, transport *kafka.Transport,
-	relayWorkers, consumerWorkers, relayBatch, commitBatch, orderConcurrency int, mysqlBatch bool, started func()) error {
+	relayWorkers, consumerWorkers, relayBatch, commitBatch, orderConcurrency, orderWindowSize int, mysqlBatch bool, started func()) error {
 	var workers sync.WaitGroup
 	s.refreshRoutes(ctx)
 	workers.Go(func() { s.watchRoutes(ctx) })
 	var relayCursor, timeoutCursor atomic.Uint64
 	workers.Go(func() { s.measuredWorker("expiration", func() { s.expireReservations(ctx, &timeoutCursor) }) })
 	workers.Go(func() { s.measuredWorker("compensation", func() { s.reconcileResolutions(ctx) }) })
+	if s.restockEnabled {
+		workers.Go(func() { s.measuredWorker("restock", func() { s.runRestock(ctx) }) })
+	}
 	if s.shardRedis != nil {
 		workers.Go(func() { s.measuredWorker("redis_rebalance", func() { s.rebalanceStock(ctx) }) })
 	}
@@ -72,10 +75,16 @@ func (s *Service) RunWorkers(ctx context.Context, brokers []string, client *kafk
 	for i := 0; i < relayWorkers; i++ {
 		workers.Go(func() { s.measuredWorker("relay", func() { s.relay(ctx, writer, &relayCursor, max(relayBatch, 1)) }) })
 	}
+	var pendingFeedback []confirmationSample
+	if s.feedback != nil {
+		workers.Go(func() { s.measuredWorker("admission", func() { pendingFeedback = s.runAdmission(ctx) }) })
+	}
+	window := orderWindow(orderConcurrency, orderWindowSize, mysqlBatch)
+	s.metrics.observeOrderConfig(orderConcurrency, window, mysqlBatch)
 	for i := 0; i < consumerWorkers; i++ {
 		if orderConcurrency > 0 {
 			workers.Go(func() {
-				s.measuredWorker("consumer", func() { s.consumeOrderGroup(ctx, brokers, writer, orderConcurrency, mysqlBatch) })
+				s.measuredWorker("consumer", func() { s.consumeOrderGroup(ctx, brokers, writer, orderConcurrency, window, mysqlBatch) })
 			})
 			continue
 		}
@@ -93,6 +102,9 @@ func (s *Service) RunWorkers(ctx context.Context, brokers []string, client *kafk
 	workers.Go(func() { s.measuredWorker("dlq", func() { s.reconcile(ctx, dlqReader) }) })
 	started()
 	workers.Wait()
+	if s.feedback != nil {
+		s.finishAdmission(ctx, pendingFeedback)
+	}
 	closeErrs := []error{dlqReader.Close(), writer.Close()}
 	for _, reader := range readers {
 		closeErrs = append(closeErrs, reader.Close())
@@ -158,6 +170,8 @@ func (s *Service) publishOnShard(ctx context.Context, writer *kafka.Writer, shar
 	outcome := operationOutcome(err)
 	if errors.Is(err, redis.Nil) {
 		outcome = "empty"
+	} else if err != nil && s.metrics != nil {
+		s.metrics.claimErrors.WithLabelValues(claimErrorReason(err)).Inc()
 	}
 	s.metrics.observeStep(started, "relay_claim", outcome)
 	if err != nil {
@@ -187,7 +201,7 @@ func (s *Service) publishOnShard(ctx context.Context, writer *kafka.Writer, shar
 		var event orderEvent
 		value, _ := values[i].(string)
 		payload := []byte(value)
-		if json.Unmarshal(payload, &event) != nil || !event.valid(id) {
+		if experimentMarker(id) != 0 || json.Unmarshal(payload, &event) != nil || !event.valid(id) {
 			event, payload, err = s.reservation(ctx, id)
 			if errors.Is(err, errUnreadableReservation) {
 				err = s.retireUnreadableReservation(ctx, shard, id)
@@ -312,6 +326,34 @@ func (s *Service) retireUnreadableReservation(ctx context.Context, shard redisSh
 	return s.finalizeOnShard(ctx, shard, id)
 }
 
+func (s *Service) runRestock(ctx context.Context) {
+	for ctx.Err() == nil {
+		operation, cancel := context.WithTimeout(ctx, 5*time.Second)
+		claimed, err := s.DispatchRestock(operation)
+		cancel()
+		if err != nil {
+			s.logger.Warn("restock dispatch will retry", "error", err)
+		}
+		if !claimed || err != nil {
+			wait(ctx, 500*time.Millisecond)
+		}
+	}
+}
+
+func (s *Service) retryPendingResolution(ctx context.Context, event orderEvent) error {
+	_, err := s.syncResolution(ctx, event)
+	if !errors.Is(err, errPendingRestock) {
+		return err
+	}
+	// Rotate a blocked resolution behind older work, even when last_error
+	// has not changed. Match the queue's CURRENT_TIMESTAMP(3) clock. No
+	// Redis attempt was made, so leave attempts and the frozen cutoff intact.
+	update := s.db.WithContext(ctx).Exec(`UPDATE seckill_order_resolutions
+        SET updated_at=CURRENT_TIMESTAMP(3), last_error=?
+        WHERE order_id=? AND redis_synced=FALSE`, errPendingRestock.Error(), event.ID)
+	return errors.Join(err, update.Error)
+}
+
 func (s *Service) reconcileResolutions(ctx context.Context) {
 	for ctx.Err() == nil {
 		operation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -331,7 +373,7 @@ func (s *Service) reconcileResolutions(ctx context.Context) {
 				return
 			}
 			operation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-			_, err := s.syncResolution(operation, event)
+			err := s.retryPendingResolution(operation, event)
 			cancel()
 			if err != nil {
 				s.logger.Warn("seckill Redis compensation will retry", "order_id", event.ID, "error", err)
@@ -430,7 +472,7 @@ func (s *Service) processMessage(ctx context.Context, writer *kafka.Writer, mess
 	}()
 	var event orderEvent
 	reason := reasonInvalidEvent
-	if err := json.Unmarshal(message.Value, &event); err == nil && event.valid(string(message.Key)) {
+	if err := json.Unmarshal(message.Value, &event); err == nil && event.validIdentity(string(message.Key)) {
 		started := time.Now()
 		if span.IsRecording() {
 			span.SetAttributes(attribute.String("order.id", event.ID))
@@ -456,6 +498,8 @@ func (s *Service) processMessage(ctx context.Context, writer *kafka.Writer, mess
 			reason = reasonOrderConflict
 		case errors.Is(err, errInventoryMismatch):
 			reason = reasonInventoryMismatch
+		case errors.Is(err, errUnsafeReservation):
+			reason = reasonInvalidEvent
 		default:
 			return err
 		}
@@ -465,7 +509,7 @@ func (s *Service) processMessage(ctx context.Context, writer *kafka.Writer, mess
 	err := writer.WriteMessages(ctx, kafka.Message{
 		Topic:   deadLetterTopic,
 		Key:     []byte(fmt.Sprintf("%s/%d/%d", message.Topic, message.Partition, message.Offset)),
-		Value:   message.Value,
+		Value:   deadLetterPayload(message.Value, event, reason),
 		Headers: []kafka.Header{{Key: "reason", Value: []byte(reason)}},
 	})
 	outcome := reason
@@ -520,7 +564,7 @@ func (s *Service) reconcileDeadLetter(ctx context.Context, message kafka.Message
 	}
 	var event orderEvent
 	outcome := "manual_review"
-	if err := json.Unmarshal(message.Value, &event); err == nil && event.valid(event.ID) && reason != reasonInvalidEvent {
+	if err := json.Unmarshal(message.Value, &event); err == nil && event.validIdentity(event.ID) && reason != reasonInvalidEvent {
 		var err error
 		outcome, err = s.resolveDeadLetterOrder(ctx, event, reason)
 		if err != nil {
@@ -537,16 +581,9 @@ func (s *Service) reconcileDeadLetter(ctx context.Context, message kafka.Message
 }
 
 func (s *Service) resolveDeadLetterOrder(ctx context.Context, event orderEvent, reason string) (string, error) {
-	var activity Activity
-	err := s.db.WithContext(ctx).Table("seckill_activities").Select("id").Take(&activity, "id = ?", event.VoucherID).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return "manual_review", nil
-	}
-	if err != nil {
-		return "", err
-	}
+	// cancelOrder authenticates marked identities before any activity lookup.
 	order, err := s.cancelOrder(ctx, event, reason)
-	if errors.Is(err, ErrOrderNotFound) || errors.Is(err, ErrOrderState) {
+	if errors.Is(err, ErrOrderNotFound) || errors.Is(err, ErrOrderState) || errors.Is(err, errUnsafeReservation) {
 		return "manual_review", nil
 	}
 	if err != nil {
@@ -583,7 +620,7 @@ func (s *Service) recordDeadLetter(ctx context.Context, message kafka.Message, e
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON DUPLICATE KEY UPDATE id = id
 	`, message.Partition, message.Offset, string(message.Key[:min(len(message.Key), 255)]), orderID, nullableID(event.VoucherID),
-		nullableID(event.UserID), reason, outcome, string(message.Value)).Error
+		nullableID(event.UserID), reason, outcome, string(deadLetterPayload(message.Value, event, reason))).Error
 }
 
 func nullableID(value uint64) any {
@@ -618,4 +655,19 @@ func wait(ctx context.Context, duration time.Duration) bool {
 	case <-timer.C:
 		return true
 	}
+}
+
+// The operational order topic and Redis carry the offer reference. Neither
+// the DLQ nor its long-lived SQL audit needs it to reconcile stock.
+func deadLetterPayload(raw []byte, e orderEvent, reason string) []byte {
+	if reason == reasonInvalidEvent && !e.validIdentity(e.ID) {
+		return []byte(fmt.Sprintf(`{"sha256":"%x"}`, sha256.Sum256(raw)))
+	}
+	if reason != reasonInvalidEvent && e.Version == 1 && e.OfferID == "" && e.RuleVersion == 0 {
+		return raw
+	}
+	e.OfferID = ""
+	e.TraceHeaders = nil
+	data, _ := json.Marshal(e)
+	return data
 }

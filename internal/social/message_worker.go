@@ -113,6 +113,14 @@ func (s *Service) handleMessage(ctx context.Context, raw []byte) error {
 	}
 	payload.ReceiverID = *payload.Receiver
 	err := s.deliverMessage(ctx, payload.messageEvent)
+	if s.messageFanoutWorkers > 0 && payload.Type == "special_post" {
+		// Only a confirmed payload conflict is permanent. Keep storage and
+		// job-state failures on the retry path, including SQL conversion errors.
+		if err == errMessageFanoutConflict {
+			return errInvalidSocialEvent
+		}
+		return err
+	}
 	var dbErr *mysql.MySQLError
 	if errors.As(err, &dbErr) {
 		switch dbErr.Number {
@@ -127,19 +135,31 @@ func (s *Service) deliverMessage(ctx context.Context, event messageEvent) error 
 	if !event.valid() {
 		return errInvalidSocialEvent
 	}
+	if s.messageFanoutWorkers > 0 && event.Type == "special_post" {
+		op, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		err := s.EnqueueMessageFanout(op, event)
+		traceMessageFanoutEnqueue(ctx, event.EventID, err)
+		return err
+	}
 	// Give each page its own deadline. A large audience can take longer than
 	// a single SQL timeout. Replays after a crash use the same receiver/event key.
 	var after uint64
 	for {
 		operation, cancel := context.WithTimeout(ctx, 5*time.Second)
+		page := startMessageBenchPage(ctx, after)
 		viewers, inserted, err := s.insertMessageBatch(operation, event, after)
+		page.sqlDone()
 		cancel()
 		if err != nil {
+			page.finish(viewers, false, err)
 			return err
 		}
 		if inserted {
+			page.startCache()
 			s.invalidateDeliveredMessages(ctx, viewers)
 		}
+		page.finish(viewers, inserted, nil)
 		if len(viewers) < messageBatchSize {
 			return nil
 		}
@@ -147,26 +167,34 @@ func (s *Service) deliverMessage(ctx context.Context, event messageEvent) error 
 	}
 }
 
-func (s *Service) insertMessageBatch(ctx context.Context, event messageEvent, after uint64) ([]uint64, bool, error) {
-	const insert = "INSERT INTO social_notifications (receiver_id, sender_id, target_id, type, event_id) "
+const (
+	insertMessageSQL = "INSERT INTO social_notifications (receiver_id, sender_id, target_id, type, event_id) "
 	// A duplicate must preserve id, created_at and is_read.
-	const duplicate = " ON DUPLICATE KEY UPDATE id = social_notifications.id"
+	keepMessageSQL     = " ON DUPLICATE KEY UPDATE id = social_notifications.id"
+	eligibleSpecialSQL = "follow_user_id = ? AND since_blog_id < ? AND user_id <> ?"
+)
+
+func (s *Service) insertMessageBatch(ctx context.Context, event messageEvent, after uint64) ([]uint64, bool, error) {
 	db := s.db.WithContext(ctx)
 	if event.Type != "special_post" {
-		result := db.Exec(insert+"VALUES (?, ?, ?, ?, ?)"+duplicate, event.ReceiverID, event.SenderID, event.TargetID, event.Type, event.EventID)
+		result := db.Exec(insertMessageSQL+"VALUES (?, ?, ?, ?, ?)"+keepMessageSQL, event.ReceiverID, event.SenderID, event.TargetID, event.Type, event.EventID)
 		return []uint64{event.ReceiverID}, result.RowsAffected > 0, result.Error
 	}
-	const eligible = "follow_user_id = ? AND since_blog_id < ? AND user_id <> ?"
 	var viewers []uint64
-	if err := db.Table("social_special_follows").Where(eligible+" AND user_id > ?", event.SenderID, event.TargetID, event.SenderID, after).
+	if err := db.Table("social_special_follows").Where(eligibleSpecialSQL+" AND user_id > ?", event.SenderID, event.TargetID, event.SenderID, after).
 		Order("user_id").Limit(messageBatchSize).Pluck("user_id", &viewers).Error; err != nil || len(viewers) == 0 {
 		return nil, false, err
 	}
+	inserted, err := insertSpecialMessages(db, event, viewers)
+	return viewers, inserted, err
+}
+
+func insertSpecialMessages(db *gorm.DB, event messageEvent, viewers []uint64) (bool, error) {
 	// Recheck subscription eligibility at insertion in case a viewer unsubscribed
 	// or resubscribed after the cursor query.
-	result := db.Exec(insert+"SELECT user_id, follow_user_id, ?, ?, ? FROM social_special_follows WHERE "+eligible+
-		" AND user_id IN ? ORDER BY user_id"+duplicate, event.TargetID, event.Type, event.EventID, event.SenderID, event.TargetID, event.SenderID, viewers)
-	return viewers, result.RowsAffected > 0, result.Error
+	result := db.Exec(insertMessageSQL+"SELECT user_id, follow_user_id, ?, ?, ? FROM social_special_follows WHERE "+eligibleSpecialSQL+
+		" AND user_id IN ? ORDER BY user_id"+keepMessageSQL, event.TargetID, event.Type, event.EventID, event.SenderID, event.TargetID, event.SenderID, viewers)
+	return result.RowsAffected > 0, result.Error
 }
 
 func (s *Service) invalidateDeliveredMessages(ctx context.Context, viewers []uint64) {

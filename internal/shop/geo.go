@@ -84,7 +84,11 @@ func (s *Service) Nearby(ctx context.Context, kind uint64, x, y float64, page in
 
 func (s *Service) nearbyLocations(ctx context.Context, kind uint64, x, y float64, offset int) ([]redis.GeoLocation, error) {
 	for range 2 {
-		key, err := s.geoIndex(ctx, kind)
+		revision, err := s.geoRevision(ctx, kind)
+		if err != nil {
+			return nil, err
+		}
+		key, err := s.geoIndex(ctx, kind, revision)
 		if err != nil {
 			return nil, err
 		}
@@ -157,11 +161,13 @@ if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) 
 return 0
 `)
 
-func (s *Service) geoIndex(ctx context.Context, kind uint64) (string, error) {
+func (s *Service) geoRevision(ctx context.Context, kind uint64) (uint64, error) {
 	var revision uint64
-	if err := s.shops.db.WithContext(ctx).Raw("SELECT COALESCE(MAX(revision), 0) FROM shop_geo_versions WHERE type_id = ?", kind).Scan(&revision).Error; err != nil {
-		return "", err
-	}
+	err := s.shops.db.WithContext(ctx).Raw("SELECT COALESCE(MAX(revision), 0) FROM shop_geo_versions WHERE type_id = ?", kind).Scan(&revision).Error
+	return revision, err
+}
+
+func (s *Service) geoIndex(ctx context.Context, kind, revision uint64) (string, error) {
 	key := fmt.Sprintf("shop:geo:{%d}:%d", kind, revision)
 	ready, lease := key+":ready", key+":build"
 	present, err := geoReady.Run(ctx, s.cache, []string{key, ready}).Int()

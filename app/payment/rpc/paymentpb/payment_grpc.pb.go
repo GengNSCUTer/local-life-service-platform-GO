@@ -24,6 +24,7 @@ const (
 	Payment_FailPayment_FullMethodName       = "/hmdp.payment.v1.Payment/FailPayment"
 	Payment_RequestRefund_FullMethodName     = "/hmdp.payment.v1.Payment/RequestRefund"
 	Payment_ApplyRefundResult_FullMethodName = "/hmdp.payment.v1.Payment/ApplyRefundResult"
+	Payment_BatchGetJournals_FullMethodName  = "/hmdp.payment.v1.Payment/BatchGetJournals"
 )
 
 // PaymentClient is the client API for Payment service.
@@ -35,6 +36,8 @@ type PaymentClient interface {
 	FailPayment(ctx context.Context, in *FailPaymentRequest, opts ...grpc.CallOption) (*PaymentRecord, error)
 	RequestRefund(ctx context.Context, in *RefundRequest, opts ...grpc.CallOption) (*RefundRecord, error)
 	ApplyRefundResult(ctx context.Context, in *RefundResultRequest, opts ...grpc.CallOption) (*RefundRecord, error)
+	// Available only on the separate, mutually authenticated journal listener.
+	BatchGetJournals(ctx context.Context, in *BatchGetJournalsRequest, opts ...grpc.CallOption) (*BatchGetJournalsResponse, error)
 }
 
 type paymentClient struct {
@@ -95,6 +98,16 @@ func (c *paymentClient) ApplyRefundResult(ctx context.Context, in *RefundResultR
 	return out, nil
 }
 
+func (c *paymentClient) BatchGetJournals(ctx context.Context, in *BatchGetJournalsRequest, opts ...grpc.CallOption) (*BatchGetJournalsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BatchGetJournalsResponse)
+	err := c.cc.Invoke(ctx, Payment_BatchGetJournals_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PaymentServer is the server API for Payment service.
 // All implementations must embed UnimplementedPaymentServer
 // for forward compatibility.
@@ -104,6 +117,8 @@ type PaymentServer interface {
 	FailPayment(context.Context, *FailPaymentRequest) (*PaymentRecord, error)
 	RequestRefund(context.Context, *RefundRequest) (*RefundRecord, error)
 	ApplyRefundResult(context.Context, *RefundResultRequest) (*RefundRecord, error)
+	// Available only on the separate, mutually authenticated journal listener.
+	BatchGetJournals(context.Context, *BatchGetJournalsRequest) (*BatchGetJournalsResponse, error)
 	mustEmbedUnimplementedPaymentServer()
 }
 
@@ -128,6 +143,9 @@ func (UnimplementedPaymentServer) RequestRefund(context.Context, *RefundRequest)
 }
 func (UnimplementedPaymentServer) ApplyRefundResult(context.Context, *RefundResultRequest) (*RefundRecord, error) {
 	return nil, status.Error(codes.Unimplemented, "method ApplyRefundResult not implemented")
+}
+func (UnimplementedPaymentServer) BatchGetJournals(context.Context, *BatchGetJournalsRequest) (*BatchGetJournalsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method BatchGetJournals not implemented")
 }
 func (UnimplementedPaymentServer) mustEmbedUnimplementedPaymentServer() {}
 func (UnimplementedPaymentServer) testEmbeddedByValue()                 {}
@@ -240,6 +258,24 @@ func _Payment_ApplyRefundResult_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Payment_BatchGetJournals_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(BatchGetJournalsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PaymentServer).BatchGetJournals(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Payment_BatchGetJournals_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PaymentServer).BatchGetJournals(ctx, req.(*BatchGetJournalsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Payment_ServiceDesc is the grpc.ServiceDesc for Payment service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -266,6 +302,10 @@ var Payment_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ApplyRefundResult",
 			Handler:    _Payment_ApplyRefundResult_Handler,
+		},
+		{
+			MethodName: "BatchGetJournals",
+			Handler:    _Payment_BatchGetJournals_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

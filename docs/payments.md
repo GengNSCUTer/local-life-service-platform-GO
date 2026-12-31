@@ -1,6 +1,6 @@
 # 支付、退款与账务
 
-Trade 维护订单与库存，Payment 维护渠道尝试和资金流水。订单 `confirmed` 后可发起付款，通过 `GET /voucher-order/:id` 查看独立的 `paymentStatus`。买家调用 `POST /voucher-order/:id/cancel` 时，已扣款和迟到的成功扣款都需要退款。库存补偿和资金退款分别核对。
+Trade 维护订单与库存，Payment 维护渠道尝试和资金流水。订单 `confirmed` 后可发起付款，通过 `GET /voucher-order/:id` 查看独立的 `paymentStatus`。买家调用 `POST /voucher-order/:id/cancel` 且取消成功时，已扣款和迟到的成功扣款都需要退款。库存补偿和资金退款分别核对。
 
 ## 接入与升级
 
@@ -8,6 +8,79 @@ Trade 维护订单与库存，Payment 维护渠道尝试和资金流水。订单
 2. 按 [初始化脚本](../deploy/kubernetes/stage10-init.sh) 中的清单准备支付命令、交易结果的 v1、v2 主题及两个 DLQ。保留旧消费组位点。同一订单用 order_id 作为分区键。
 3. 更新 Gateway、Trade 与 Payment 的 RPC 和 Worker。Trade RPC 和 Worker 设置 `TRADE_SIMULATED_PAYMENT=true`。启用重付和到期处理时同步设置 `TRADE_PAYMENT_EXPIRY=true` 和相同的 `TRADE_PAYMENT_TIMEOUT`。模拟方通过 [Payment RPC](../app/payment/rpc/payment.proto) 调用 GetPayment 与 Capture，使用独立的 HMDP_PAYMENT_RPC_CALLER_TOKEN。
 4. 回退时先关新付款入口，保留能处理在途消息的 Worker 与回调。核对两域 Inbox、Outbox、DLQ、查单、退款、库存补偿及资金流水后再切换。发生过多次付款或部分退款的库须保留对应表结构。
+
+## 核销试点的支付与停售
+
+试点仅支持模拟渠道。完成[分库迁移与授权](data.md#核销迁移与授权)后，先更新 Payment RPC 和 Worker，再更新 Trade RPC、Trade Worker 和 Gateway。确认所有实例都支持新策略后，按下表配置两类 Trade 进程并重启。集群另见[发布配置](../deploy/kubernetes/README.md#发布配置)。
+
+| 环境变量 | 进程默认值 | 试点用途 |
+| --- | --- | --- |
+| `TRADE_SIMULATED_PAYMENT` | `false` | 设为 `true`，保留支付命令、结果消费和退款处理 |
+| `TRADE_PAYMENT_CHANNEL` | `simulated` | 保持模拟渠道，启用核销时其他值会阻止启动 |
+| `TRADE_REDEMPTION_ENABLED` | `false` | 设为 `true` 才能发起试点新付款尝试、取码、验券、核销、查回执、管理店员和查询日结 |
+| `TRADE_REDEMPTION_SALES` | `false` | 上述配置就绪后才设为 `true`，允许新建和抢购试点券。单独开启会阻止启动 |
+
+试点付款与关单命令携带 `redemption_policy=single_shop_v1`，Payment 在创建尝试时固化策略，拒绝独立的 `RequestRefund`，包括部分退款。旧尝试默认空策略，继续按下节处理。Trade 应用当前有效的模拟扣款结果时，在同一事务更新付款状态并发放一份权益。重复扣款事件不重复发放，旧尝试晚扣或取消后到达的扣款走原付款单全额补偿。使用期满后禁止新付款尝试，当前尝试首次成功结果到达 Trade 时若已过使用期，则取消订单并退款，不发权益。
+
+买家已付款但未核销时，即使权益已过期仍可取消全退。取消先提交则权益作废。取消响应 202 表示库存补偿仍在处理中，退款进度以 `paymentStatus` 为准，从 `refunding` 到 `refunded`，另查[库存补偿](orders.md#库存对账)。[核销](orders.md#单店付费券核销)先提交则普通取消返回 409，例外售后转人工。
+
+**停售只关闭 `TRADE_REDEMPTION_SALES`**，重启两类 Trade 进程并确认所有副本生效。试点新抢券应返回 409，已受理的重复请求仍可取原单号。保留 `TRADE_REDEMPTION_ENABLED=true`、模拟支付、两域 Worker 和只读查账通道，继续处理在途订单、核销、回执查询、退款与日结。核对旧券购买、支付、取消以及两域消息积压。未结订单、权益或回执仍需服务时，禁止切回不识别试点的版本或删除增量表。
+
+启用退券提醒时，停售也会暂停派发，但仍可产生新的回补事件。需要撤下提醒时，按[退券提醒迁移与回退](data.md#退券提醒迁移与回退)先阻断入口并排空。
+
+## 只读查账通道
+
+[Payment RPC](../app/payment/rpc/journals.go) 在同一进程另开监听，仅接受 `BatchGetJournals`。普通支付端口拒绝该方法，查账端口拒绝模拟扣款、退款等其他方法。Trade RPC 不持有模拟器的 `HMDP_PAYMENT_RPC_CALLER_TOKEN`，也不应加入模拟器白名单。共享库和 Trade Worker 无需查账凭据。
+
+| 进程 | 环境变量 | 用途 |
+| --- | --- | --- |
+| Payment RPC | `HMDP_JOURNAL_RPC_LISTEN` | 绑定独立的内部地址和端口，留空不监听 |
+| Trade RPC | `HMDP_JOURNAL_RPC_TARGET` | 指向上述 `host:port`，启用核销时读取，留空无查账客户端 |
+| 两端 | `HMDP_JOURNAL_RPC_SERVER_NAME`、`HMDP_JOURNAL_RPC_TRADE_NAME` | 双方约定相同的一对不同 DNS 名，分别指定 Payment 服务端和唯一允许的 Trade 客户端 |
+| 两端 | `HMDP_JOURNAL_RPC_TLS_DIR` | 各自只读挂载专用 `ca.crt`、本端 `tls.crt` 和 `tls.key` |
+
+[双向 TLS](../common/journalrpc/tls.go) 最低版本 1.3，使用独立信任库，普通 RPC 的明文开关对它无效。两端证书各有且只有一个 DNS SAN，须精确匹配本端配置，拒绝 IP 名、通配符及共享 DNS 身份。Payment 证书用于 `serverAuth`，Trade 用于 `clientAuth`。迁移后先启动 Payment RPC，再启动 Trade RPC。确认出现 `starting read-only Payment journal RPC`，用有试点付款的门店查询下方日报，核对 `journalStatus=available`。启动失败检查 [012 索引与 013 列](data.md#核销迁移与授权)、监听地址、专用证书与信任链，禁止降级明文或改走模拟端口。
+
+## 门店日结
+
+当前有效的店主登录后请求 `GET /merchant/shops/1/daily?date=2026-12-30`，将 1 换成本店 ID。无请求体，只接受一个 `date=YYYY-MM-DD`。未登录返回 401，日期或门店参数错误 400。Trade 在查账前后核验店主和门店版本，越店、店员访问或期间授权变更返回 403。
+
+[日结](../internal/seckill/reconcile.go)按 `Asia/Shanghai` 当日零点到次日零点之前统计，币种 CNY，金额单位分。Trade 一次读取本店所有试点券的历史付款尝试，包括旧尝试和失败尝试。每批查询 1–100 个不同的 `payment_id`，按 ID 匹配结果。两库分开读取，无跨库事务。**单店累计上限为 2,000 次支付尝试、6,000 条查账分录**。超过任一上限或汇总金额溢出返回 422，转线下核账。改日期或反复重试无法缩小历史范围。
+
+| 200 响应中的字段 | 统计口径 |
+| --- | --- |
+| `captured`、`refunded`、`netCents` | 当日实收、成功退款的 `count` 与 `amountCents`，净额为实收减成功退款。退款中不冲减实收 |
+| `redeemed` | 按回执核销时间计当日笔数和原尝试金额，跨日付款与使用各归发生日 |
+| `paidUnused`、`refundPending` | 查询时的已付未用和退款中存量。前者包含尚未到使用期或已过期但未作废的未用权益。回查历史日期也显示当前存量 |
+| `entries`、`differences` | 用 `orderId`、`paymentId` 关联明细与差异，按需追查 `journalId`、`receiptId`、`reversalOf`。`expectedCents` 或 `actualCents` 为 `null` 表示该侧金额未知 |
+
+模拟渠道首次扣款时保存 `captured_at`，再记资金流水和凭证。漏回调后补查或重放沿用首次时间。按 `occurredAt` 归日，`recordedAt` 用于查入账延迟，迟到后重查原日。旧扣款没有可靠渠道时间时标记 `occurred_at_unknown`，不按补查时间计入某天。
+
+[核对逻辑](../internal/seckill/reconcile_journals.go)按渠道、商户、币种、来源、动作和动作 ID 去重。仅计 `operational` 的收款与退款，借贷平衡且为正时只累加借方。金额不符列 `amount_mismatch`，可确定的实际金额仍参与汇总。金额未知列 `amount_unknown`，明细 `amountKnown=false` 时不计笔数和金额。业务冲正列 `reversal` 并关联原凭证，保留原交易，不计作退款。资金账单及其冲正不纳入本表。
+
+只有 `journalStatus=available` 且无差异才有 `complete=true`。成功读取但缺少应有分录时列 `missing_capture` 或 `missing_refund`，已知汇总可为零。差异核对覆盖历史尝试，可能涉及其他日期。未配置客户端或任一批查账失败时，`journalStatus=unavailable`，逐笔标记 `journal_unavailable`，丢弃已读批次，`captured`、`refunded`、`netCents` 均为 `null`，保留 Trade 核销和存量。遇到 `complete=false` 先恢复通道或逐笔核对差异，再查原日，不能按完整报表结算。
+
+## 经营看板口径
+
+[启用经营看板](data.md#经营看板迁移与回退)后，本店有效店主登录请求 `GET /merchant/shops/1/dashboard?date=2026-12-30`。门店、日期、请求体与鉴权规则同[门店日结](#门店日结)，店员不能查看。读取前后复核店主和门店版本。单店累计上限为 **2,000 张试点订单、2,000 次支付尝试和 6,000 条查账分录**。超过任一上限或汇总溢出返回 422，须线下核账。接口未启用或看板响应校验失败返回 503。
+
+[Trade](../internal/seckill/dashboard.go) 在只读可重复读事务中取本店快照和 `cutoff`，释放连接再调 Payment，不跨库加锁。仅用截止时已入账的分录，重查时按原发生时间重新归日。两种口径都按上海时间自然日，含起点不含终点，金额单位分。同一阶段按事件标识去重，`count` 计笔数、`users` 计不同用户，曝光和领取的 `amountCents` 为 `null`。
+
+| 字段 | 如何解读 |
+| --- | --- |
+| `observedExposure`、`occurred` | 前者是当日已收到的曝光。后者按各事件实际发生日统计。仅在截止前已有封账且应有笔数与观测笔数相符时，`exposure` 与 `denominatorUsers` 才给出曝光指标和曝光去重人数。否则两者为 `null`，差异标记 `exposure_unsealed` 或 `exposure_count_mismatch`。 |
+| `cohort` | 按原订单创建日选取已确认的订单，跟踪到截止时的付款、核销、退款与冲销。分母为这批订单去重领取人数，曝光无法关联原单，始终为 `null`。各阶段用户可能不同，不能将跨日发生人数相除当作同一批人的转化率。 |
+| `captured`、`refunded`、`netCents` | 实收减成功退款得到净额。退款中不扣减。`financialReversal` 单列资金凭证冲正，须核对原凭证。 |
+| `redeemed`、`reversed`、`netRedemptions` | 核销笔数减业务冲销笔数。业务冲销按冲销时间和原核销金额展示，不改动原回执、日结收退款或资金凭证。 |
+| `reviews` | 截止时全店累计评价，回查历史日也显示同一口径。`total` 含已冲销评价，`afterSale`、`reversed` 可重叠。仅扣除已冲销评价得到 `valid`，`stars` 按 1 至 5 星列有效数量，无有效评价时 `average=null`。 |
+
+[差异核对](../internal/seckill/dashboard_metrics.go)覆盖本店历史订单。缺确认时间会使可能受影响日期的领取未知，有确认证据仍可按原单归因。若连确认事实也无法判定，相应归因分母也未知。支付尝试错配、结果事件未应用、分录缺失或金额与时间不可信时，受影响阶段及依赖它的净值为 `null`，不可当成零。查账中断时可以返回 200 和 `journal_unavailable`，保留可核实的本域数据。先恢复通道、按[消息重放流程](#人工处理与重放)核查事件，再重查相关日期，勿手填汇总。
+
+`differences` 仅提供类型、预期与实际金额和可选的脱敏 `orderRef`（订单摘要前 8 字节的十六进制表示）。不返回明文订单号、支付号、用户标识或评价正文。按授权在日结与内部审计中核对，禁止把差异引用当作取单凭据。当前响应固定为 `simulated=true`、`posAvailable=false`、`interviewed=false`，仅表示模拟样本。
+
+## 低峰实验订单金额
+
+[实验订单](orders.md#低峰实验资格与下单)确认时，原价单按当时的正数券价写入原价和应付价，优惠单按已校验的冻结原价减 500 分，必须仍为正数。[首次付款](../internal/seckill/payment.go)有快照就读 `payable_cents`，两列缺一、应付为零或高于原价均拒绝。两列均空的旧单仍按旧逻辑在首次付款时读取 `tb_voucher.pay_value`。重付沿用前次金额，退款与日结按实际付款尝试核对，保留[单店全额退款限制](#核销试点的支付与停售)。 交易净额与店主查看的[净核销和补贴](data.md#低峰实验报告)口径不同。
 
 ## 付款重试与部分退款
 
@@ -20,7 +93,7 @@ Trade 维护订单与库存，Payment 维护渠道尝试和资金流水。订单
 
 ## 付款超时、主动查单与关单
 
-`TRADE_PAYMENT_TIMEOUT` 默认为 `15m`。开启付款超时后，Trade 在单笔或批量确认订单时持久化付款截止时间。已有 `pending` 付款在首次开启扫描时获得 15 分钟宽限，旧 `unpaid` 订单在第一次发起付款时建立窗口。秒杀 Redis 预占的 `SECKILL_PENDING_TIMEOUT` 继续负责尚未确认的订单。
+`TRADE_PAYMENT_EXPIRY` 默认为 `false`，`TRADE_PAYMENT_TIMEOUT` 默认为 `15m`。开启付款超时后，Trade 在单笔或批量确认订单时持久化付款截止时间。已有 `pending` 付款在首次开启扫描时获得 15 分钟宽限，旧 `unpaid` 订单在第一次发起付款时建立窗口。秒杀 Redis 预占的 `SECKILL_PENDING_TIMEOUT` 继续负责尚未确认的订单。
 
 | 到期时的状态 | 处理 |
 | --- | --- |
@@ -60,7 +133,7 @@ Payment Worker 用稳定的商户付款单号和退款单号调用渠道。传�
 
 ### 测试商户部署
 
-1. 先执行 Payment `008_channel_delivery.sql` 和 Trade `031_payment_checkout.sql`，更新 Gateway、Trade RPC、Trade Worker、Payment RPC 和 Payment Worker。迁移新增字段与表，既有付款保留自己的渠道。
+1. 微信测试商户使用独立环境，保持核销试点关闭。核对 Payment `008_channel_delivery.sql` 和 Trade `031_payment_checkout.sql`，按序补齐账务迁移和[新版启动所需的迁移](data.md#核销迁移与授权)，再更新 Payment、Trade 和 Gateway。既有付款保留自己的渠道。
 2. 准备直连测试商户的 Native 和退款权限、绑定的 AppID、商户证书序列号和私钥、API v3 密钥以及微信支付平台证书或公钥。签名 Secret 的键名为 `merchant-key.pem`，验证 Secret 的键名为 `api-v3-key` 和 `<Wechatpay-Serial>.pem`，文件名序列号与渠道头一致。只给 Payment Worker 挂载商户私钥。
 3. 配置 Helm 的 `wechatpay` 节点，包括 `enabled`、`appID`、`merchantID`、`merchantSerial`、`platformSerial`、`verificationSecret`、`signingSecret`、`callbackHost` 及 `callbackTLSSecret`。待独立回调和 Payment Worker 就绪后，在 Trade RPC 和 Trade Worker 的 `env` 中设置 `TRADE_PAYMENT_CHANNEL=wechatpay`、`TRADE_PAYMENT_EXPIRY=true` 以及相同的 `TRADE_PAYMENT_TIMEOUT`。启用前用测试商户核对回调域名和出网权限，使用测试交易验证下单、查单、关单、部分退款及回调。
 4. 轮换平台公钥或证书时先向验证 Secret 添加新文件，两把有效密钥可同时验签。确认更新已同步到 Worker 与回调 Pod 后再切换 `platformSerial`，待渠道签名切换及重复通知窗口结束后移除旧文件。API v3 密钥或商户私钥更新后重启对应进程。
@@ -99,7 +172,7 @@ hmdp accounting reverse -journal '<journal-id>' -operator finance -reason '冲�
 
 ### 部署、回退与真实资金前验收
 
-1. 备份两域数据库，记录 Kafka 消费位点、待发 Outbox、在途查单和在途退款。在 Payment 库使用迁移账号执行 `009_accounting.sql`、`010_reconciliation.sql`。已经运行过微信交易的库，先绑定原商户号再导入旧流水。生产库在完整导入后检查每张凭证都有借贷双方且金额相等。开启真实渠道前，由财务确认期初余额、科目归属、手续费和清结算口径，以及日终账户余额、银行到账和账单权限。
+1. 备份两域数据库，记录 Kafka 消费位点、待发 Outbox、在途查单和在途退款。在 Payment 库使用迁移账号按序补齐 `009_accounting.sql`、`010_reconciliation.sql` 以及[后续迁移](data.md#核销迁移与授权)。已经运行过微信交易的库，先绑定原商户号再导入旧流水。生产库在完整导入后检查每张凭证都有借贷双方且金额相等。开启真实渠道前，由财务确认期初余额、科目归属、手续费和清结算口径，以及日终账户余额、银行到账和账单权限。
 2. 先部署并验证新版本，原支付、消息和回调入口继续使用已有位点与任务。在关单、退款、对账差异演练中复核到期支付的库存、回调缺失后的查单、退款额度和审计记录。微信实际商户的测试交易、账单下载和银行到账验收需在商户权限与 HTTPS 回调环境就绪后执行。
 
 ### 本地验收命令

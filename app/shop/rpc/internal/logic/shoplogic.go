@@ -37,6 +37,9 @@ func NewListLogic(ctx context.Context, svc *svc.ServiceContext) *ShopLogic {
 func NewNearbyLogic(ctx context.Context, svc *svc.ServiceContext) *ShopLogic {
 	return &ShopLogic{ctx: ctx, service: svc}
 }
+func NewNearbyCandidatesLogic(ctx context.Context, svc *svc.ServiceContext) *ShopLogic {
+	return &ShopLogic{ctx: ctx, service: svc}
+}
 func NewCreateLogic(ctx context.Context, svc *svc.ServiceContext) *ShopLogic {
 	return &ShopLogic{ctx: ctx, service: svc}
 }
@@ -104,6 +107,23 @@ func (l *ShopLogic) Nearby(in *shoppb.NearbyRequest) (*shoppb.NearbyResponse, er
 	out := &shoppb.NearbyResponse{}
 	for _, item := range items {
 		out.Items = append(out.Items, &shoppb.NearbyItem{Shop: codec.EncodeRecord(item.Record), Distance: item.Distance})
+	}
+	return out, nil
+}
+
+func (l *ShopLogic) NearbyCandidates(in *shoppb.NearbyCandidatesRequest) (*shoppb.NearbyCandidatesResponse, error) {
+	page, err := l.service.Shops.NearbyCandidates(l.ctx, shop.CandidateQuery{
+		TypeID: in.TypeId, X: in.X, Y: in.Y, MinPrice: in.MinPrice, MaxPrice: in.MaxPrice,
+		UseFrom: in.UseFrom, UseUntil: in.UseUntil,
+	}, in.Cursor)
+	if err != nil {
+		return nil, l.rpcError(err)
+	}
+	out := &shoppb.NearbyCandidatesResponse{NextCursor: page.NextCursor}
+	for _, item := range page.Items {
+		out.Items = append(out.Items, &shoppb.NearbyCandidate{
+			Shop: codec.EncodeRecord(item.Record), Distance: item.Distance, Cursor: item.Cursor,
+		})
 	}
 	return out, nil
 }
@@ -209,7 +229,9 @@ func (l *ShopLogic) rpcError(err error) error {
 		return nil
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		return status.Error(codes.NotFound, "shop not found")
-	case errors.Is(err, shop.ErrUnknownType):
+	case errors.Is(err, shop.ErrGeoChanged):
+		return status.Error(codes.Aborted, err.Error())
+	case errors.Is(err, shop.ErrUnknownType), errors.Is(err, shop.ErrCandidateQuery), errors.Is(err, shop.ErrCandidateCursor):
 		return invalid(err.Error())
 	default:
 		logx.WithContext(l.ctx).Errorf("Shop operation: %v", err)

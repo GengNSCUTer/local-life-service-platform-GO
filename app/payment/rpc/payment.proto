@@ -9,6 +9,8 @@ service Payment {
   rpc FailPayment(FailPaymentRequest) returns (PaymentRecord);
   rpc RequestRefund(RefundRequest) returns (RefundRecord);
   rpc ApplyRefundResult(RefundResultRequest) returns (RefundRecord);
+  // Available only on the separate, mutually authenticated journal listener.
+  rpc BatchGetJournals(BatchGetJournalsRequest) returns (BatchGetJournalsResponse);
 }
 
 message PaymentID { string id = 1; }
@@ -44,4 +46,31 @@ message RefundRecord {
   string payment_id = 2;
   uint64 amount = 3;
   string status = 4;
+}
+
+message BatchGetJournalsRequest {
+  repeated string payment_ids = 1;
+}
+
+message BatchGetJournalsResponse {
+  // An absent payment_id has no journal. Entry order is unspecified.
+  repeated Journal journals = 1;
+}
+
+message Journal {
+  uint64 id = 1;
+  string payment_id = 2;
+  string channel = 3;
+  string merchant_id = 4;
+  string currency = 5;
+  string source = 6;
+  string action = 7;
+  string action_id = 8;
+  uint64 reversal_of = 9;
+  int64 occurred_at_unix_ms = 10;
+  int64 recorded_at_unix_ms = 11;
+  uint64 debit_amount = 12;
+  bool amount_valid = 13;
+  // The legacy occurred_at is an estimate and cannot determine the sale day.
+  bool occurred_at_unknown = 14;
 }

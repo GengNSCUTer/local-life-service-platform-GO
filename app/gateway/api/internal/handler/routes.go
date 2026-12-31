@@ -107,6 +107,86 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 		[]rest.Route{
 			{
 				Method:  http.MethodPost,
+				Path:    "/experiments/:id/claim",
+				Handler: ClaimOfferHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/merchant/receipts/:requestId",
+				Handler: GetRedemptionReceiptHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/merchant/redeem",
+				Handler: RedeemVoucherHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/merchant/shops/:id/campaigns/:experimentId/draft",
+				Handler: DraftCampaignHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/merchant/shops/:id/campaigns/:experimentId/preview",
+				Handler: PreviewCampaignHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/merchant/shops/:id/campaigns/:experimentId/publish",
+				Handler: PublishCampaignHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/merchant/shops/:id/campaigns/:experimentId/rules",
+				Handler: GetCampaignRulesHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/merchant/shops/:id/daily",
+				Handler: GetMerchantDailyReportHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/merchant/shops/:id/dashboard",
+				Handler: GetShopDashboardHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/merchant/shops/:id/experiments/:experimentId/report",
+				Handler: GetExperimentReportHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPut,
+				Path:    "/merchant/shops/:id/staff/:uid",
+				Handler: GrantMerchantStaffHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodDelete,
+				Path:    "/merchant/shops/:id/staff/:uid",
+				Handler: RevokeMerchantStaffHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/merchant/verify",
+				Handler: VerifyVoucherHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/nearby-vouchers",
+				Handler: NearbyVouchersHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/restock-alerts",
+				Handler: ListRestockAlertsHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/restock-alerts/:id/click",
+				Handler: ClickRestockAlertHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
 				Path:    "/voucher",
 				Handler: CreateVoucherHandler(serverCtx),
 			},
@@ -127,13 +207,43 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 			},
 			{
 				Method:  http.MethodPost,
+				Path:    "/voucher-order/:id/code",
+				Handler: IssueVoucherCodeHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
 				Path:    "/voucher-order/:id/payment",
 				Handler: StartPaymentHandler(serverCtx),
 			},
 			{
 				Method:  http.MethodPost,
+				Path:    "/voucher-order/:id/review",
+				Handler: CreateReviewHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
 				Path:    "/voucher-order/seckill/:id",
 				Handler: SubmitSeckillHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/voucher/:id/exposure",
+				Handler: RecordExposureHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPut,
+				Path:    "/voucher/:id/restock",
+				Handler: SubscribeRestockHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodDelete,
+				Path:    "/voucher/:id/restock",
+				Handler: UnsubscribeRestockHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/voucher/:id/restock",
+				Handler: GetRestockSubscriptionHandler(serverCtx),
 			},
 			{
 				Method:  http.MethodGet,

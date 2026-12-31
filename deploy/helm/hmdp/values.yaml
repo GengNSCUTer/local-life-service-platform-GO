@@ -18,6 +18,12 @@ rpcTransport:
   mode: mtls
   secretPrefix: hmdp-rpc-tls
   paymentClientDNSNames: [hmdp-payment-simulator]
+# Isolated redemption pilot only. Pre-create separate mTLS Secrets with
+# ca.crt, tls.crt and tls.key. Never supply certificate material in values.
+journalRPC:
+  enabled: false
+  paymentTLSSecret: ""
+  tradeTLSSecret: ""
 redis:
   address: redis:6379
   sessionUsername: hmdp-gateway

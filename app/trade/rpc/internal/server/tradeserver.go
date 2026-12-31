@@ -62,3 +62,125 @@ func (s *TradeServer) StartPayment(ctx context.Context, in *tradepb.StartPayment
 	l := logic.NewStartPaymentLogic(ctx, s.svcCtx)
 	return l.StartPayment(in)
 }
+
+// Older Trade servers must reject pilot creation instead of ignoring its window.
+func (s *TradeServer) CreateRedemptionVoucher(ctx context.Context, in *tradepb.CreateVoucherRequest) (*tradepb.VoucherID, error) {
+	l := logic.NewCreateRedemptionVoucherLogic(ctx, s.svcCtx)
+	return l.CreateRedemptionVoucher(in)
+}
+
+func (s *TradeServer) IssueVoucherCode(ctx context.Context, in *tradepb.OrderID) (*tradepb.VoucherCode, error) {
+	l := logic.NewIssueVoucherCodeLogic(ctx, s.svcCtx)
+	return l.IssueVoucherCode(in)
+}
+
+func (s *TradeServer) VerifyVoucher(ctx context.Context, in *tradepb.VerifyVoucherRequest) (*tradepb.VoucherVerification, error) {
+	l := logic.NewVerifyVoucherLogic(ctx, s.svcCtx)
+	return l.VerifyVoucher(in)
+}
+
+func (s *TradeServer) RedeemVoucher(ctx context.Context, in *tradepb.RedeemVoucherRequest) (*tradepb.RedemptionReceipt, error) {
+	l := logic.NewRedeemVoucherLogic(ctx, s.svcCtx)
+	return l.RedeemVoucher(in)
+}
+
+func (s *TradeServer) GetRedemptionReceipt(ctx context.Context, in *tradepb.RedemptionReceiptRequest) (*tradepb.RedemptionReceipt, error) {
+	l := logic.NewGetRedemptionReceiptLogic(ctx, s.svcCtx)
+	return l.GetRedemptionReceipt(in)
+}
+
+func (s *TradeServer) GrantMerchantStaff(ctx context.Context, in *tradepb.MerchantStaffRequest) (*tradepb.StaffAuthorization, error) {
+	l := logic.NewGrantMerchantStaffLogic(ctx, s.svcCtx)
+	return l.GrantMerchantStaff(in)
+}
+
+func (s *TradeServer) RevokeMerchantStaff(ctx context.Context, in *tradepb.MerchantStaffRequest) (*tradepb.StaffAuthorization, error) {
+	l := logic.NewRevokeMerchantStaffLogic(ctx, s.svcCtx)
+	return l.RevokeMerchantStaff(in)
+}
+
+func (s *TradeServer) GetMerchantDailyReport(ctx context.Context, in *tradepb.MerchantDailyRequest) (*tradepb.DailyReport, error) {
+	l := logic.NewGetMerchantDailyReportLogic(ctx, s.svcCtx)
+	return l.GetMerchantDailyReport(in)
+}
+
+func (s *TradeServer) SubscribeRestock(ctx context.Context, in *tradepb.VoucherID) (*tradepb.RestockSubscription, error) {
+	l := logic.NewSubscribeRestockLogic(ctx, s.svcCtx)
+	return l.SubscribeRestock(in)
+}
+
+func (s *TradeServer) UnsubscribeRestock(ctx context.Context, in *tradepb.VoucherID) (*tradepb.RestockSubscription, error) {
+	l := logic.NewUnsubscribeRestockLogic(ctx, s.svcCtx)
+	return l.UnsubscribeRestock(in)
+}
+
+func (s *TradeServer) GetRestockSubscription(ctx context.Context, in *tradepb.VoucherID) (*tradepb.RestockSubscription, error) {
+	l := logic.NewGetRestockSubscriptionLogic(ctx, s.svcCtx)
+	return l.GetRestockSubscription(in)
+}
+
+func (s *TradeServer) ListRestockAlerts(ctx context.Context, in *tradepb.RestockAlertListRequest) (*tradepb.RestockAlertPage, error) {
+	l := logic.NewListRestockAlertsLogic(ctx, s.svcCtx)
+	return l.ListRestockAlerts(in)
+}
+
+func (s *TradeServer) ClickRestockAlert(ctx context.Context, in *tradepb.RestockAlertID) (*tradepb.RestockAlert, error) {
+	l := logic.NewClickRestockAlertLogic(ctx, s.svcCtx)
+	return l.ClickRestockAlert(in)
+}
+
+func (s *TradeServer) BatchAvailableVouchers(ctx context.Context, in *tradepb.BatchAvailableVouchersRequest) (*tradepb.BatchAvailableVouchersResponse, error) {
+	l := logic.NewBatchAvailableVouchersLogic(ctx, s.svcCtx)
+	return l.BatchAvailableVouchers(in)
+}
+
+func (s *TradeServer) CreateReview(ctx context.Context, in *tradepb.CreateReviewRequest) (*tradepb.Review, error) {
+	l := logic.NewCreateReviewLogic(ctx, s.svcCtx)
+	return l.CreateReview(in)
+}
+
+func (s *TradeServer) RecordExposure(ctx context.Context, in *tradepb.RecordExposureRequest) (*tradepb.Exposure, error) {
+	l := logic.NewRecordExposureLogic(ctx, s.svcCtx)
+	return l.RecordExposure(in)
+}
+
+func (s *TradeServer) GetShopDashboard(ctx context.Context, in *tradepb.MerchantDailyRequest) (*tradepb.ShopDashboard, error) {
+	l := logic.NewGetShopDashboardLogic(ctx, s.svcCtx)
+	return l.GetShopDashboard(in)
+}
+
+func (s *TradeServer) ClaimOffer(ctx context.Context, in *tradepb.ClaimOfferRequest) (*tradepb.Offer, error) {
+	l := logic.NewClaimOfferLogic(ctx, s.svcCtx)
+	return l.ClaimOffer(in)
+}
+
+// A separate method prevents older servers from silently charging full price.
+func (s *TradeServer) SubmitWithOffer(ctx context.Context, in *tradepb.SubmitWithOfferRequest) (*tradepb.Submission, error) {
+	l := logic.NewSubmitWithOfferLogic(ctx, s.svcCtx)
+	return l.SubmitWithOffer(in)
+}
+
+func (s *TradeServer) GetExperimentReport(ctx context.Context, in *tradepb.ExperimentReportRequest) (*tradepb.ExperimentReport, error) {
+	l := logic.NewGetExperimentReportLogic(ctx, s.svcCtx)
+	return l.GetExperimentReport(in)
+}
+
+func (s *TradeServer) GetCampaignRules(ctx context.Context, in *tradepb.CampaignRulesRequest) (*tradepb.CampaignRules, error) {
+	l := logic.NewGetCampaignRulesLogic(ctx, s.svcCtx)
+	return l.GetCampaignRules(in)
+}
+
+func (s *TradeServer) DraftCampaign(ctx context.Context, in *tradepb.DraftCampaignRequest) (*tradepb.CampaignDraft, error) {
+	l := logic.NewDraftCampaignLogic(ctx, s.svcCtx)
+	return l.DraftCampaign(in)
+}
+
+func (s *TradeServer) PreviewCampaign(ctx context.Context, in *tradepb.PreviewCampaignRequest) (*tradepb.CampaignPreview, error) {
+	l := logic.NewPreviewCampaignLogic(ctx, s.svcCtx)
+	return l.PreviewCampaign(in)
+}
+
+func (s *TradeServer) PublishCampaign(ctx context.Context, in *tradepb.PublishCampaignRequest) (*tradepb.CampaignReceipt, error) {
+	l := logic.NewPublishCampaignLogic(ctx, s.svcCtx)
+	return l.PublishCampaign(in)
+}

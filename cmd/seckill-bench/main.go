@@ -2,7 +2,6 @@
 package main
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -13,6 +12,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -33,6 +34,16 @@ func main() {
 	target := flag.String("target", "http://127.0.0.1:8080", "base URL of the local test API")
 	voucher := flag.Uint64("voucher-id", 0, "activity ID")
 	vouchers := flag.Int("vouchers", 1, "activities starting at voucher-id")
+	var weights string
+	flag.Func("voucher-weights", "up to 100 comma-separated id:weight pairs overriding voucher-id and vouchers in schedule or plan-only mode", func(value string) error {
+		if value == "" {
+			return errors.New("empty voucher weights")
+		}
+		weights = value
+		return nil
+	})
+	planOnly := flag.Bool("plan-only", false, "print voucher ID and planned demand as TSV without sending requests")
+	requestLog := flag.String("request-log", "", "optional TSV of all scheduled requests and outcomes")
 	schedule := flag.String("schedule", "", "comma-separated rate@seconds stages, e.g. 250@20,500@20")
 	rate := flag.Int("rate", 0, "offered requests per second, zero for unlimited")
 	requests := flag.Int("requests", 1_000_000, "total requests")
@@ -48,41 +59,72 @@ func main() {
 	if ip := net.ParseIP(base.Hostname()); ip == nil || !ip.IsLoopback() {
 		log.Fatal("target must use a loopback IP")
 	}
-	if *voucher == 0 || *requests < 1 || *workers < 1 || *users < 1 || *workers > *requests || *vouchers < 1 || *vouchers > *requests || *rate < 0 || *rate > 1_000_000 || uint64(*vouchers-1) > ^uint64(0)-*voucher {
-		log.Fatal("provide a positive activity ID and positive requests, workers, and users")
+	if *requests < 1 || *workers < 1 || *users < 1 || (!*planOnly && *workers > *requests) || *rate < 0 || *rate > 1_000_000 {
+		log.Fatal("invalid requests, workers, users or rate")
+	}
+	if *schedule == "" && !*planOnly && weights != "" {
+		log.Fatal("voucher-weights requires schedule or plan-only mode")
+	}
+	if (*orderIDsPath != "" || *requestLog != "") && (*schedule == "" || *planOnly) {
+		log.Fatal("accepted-ids and request-log require a scheduled run")
+	}
+	if *orderIDsPath != "" && *requestLog != "" && filepath.Clean(*orderIDsPath) == filepath.Clean(*requestLog) {
+		log.Fatal("accepted-ids and request-log require distinct paths")
+	}
+	if (*schedule != "" || *planOnly) && *requests > maxPlannedRequests {
+		log.Fatalf("scheduled requests must not exceed %d", maxPlannedRequests)
+	}
+	activities, err := parseVouchers(*voucher, *vouchers, *requests, weights)
+	if err != nil {
+		log.Fatal(err)
+	}
+	var plan *requestPlan
+	if *schedule != "" || *planOnly {
+		if *rate != 0 {
+			log.Fatal("schedule and plan-only are incompatible with rate")
+		}
+		plan, err = buildPlan(*schedule, *requests, *users, activities)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if *planOnly {
+			if err := plan.writeDemand(os.Stdout); err != nil {
+				log.Fatal(err)
+			}
+			return
+		}
 	}
 
 	transport := &http.Transport{MaxIdleConns: *workers, MaxIdleConnsPerHost: *workers, MaxConnsPerHost: *workers}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	endpoints := make([]string, *vouchers)
+	endpoints := make([]string, len(activities))
 	for i := range endpoints {
-		endpoints[i] = base.String() + "/voucher-order/seckill/" + strconv.FormatUint(*voucher+uint64(i), 10)
+		endpoints[i] = base.String() + "/voucher-order/seckill/" + strconv.FormatUint(activities[i].id, 10)
 	}
-	tokens := make([]string, *users)
+	sessionCount := min(*users, *requests)
+	if plan != nil {
+		sessionCount = slices.Max(plan.demand)
+	}
+	tokens := make([]string, sessionCount)
 	for i := range tokens {
 		tokens[i] = "Bearer " + *prefix + strconv.Itoa(i+1)
 	}
 
-	if *schedule != "" {
-		stages, err := parseSchedule(*schedule, *requests)
-		if err != nil {
-			log.Fatal(err)
+	if plan != nil {
+		var results []requestResult
+		if *orderIDsPath != "" || *requestLog != "" {
+			results = make([]requestResult, len(plan.slots))
 		}
-		if *rate != 0 {
-			log.Fatal("schedule and rate are mutually exclusive")
+		report := runSchedule(client, plan, endpoints, tokens, *workers, results)
+		if *requestLog != "" {
+			if err := plan.writeLog(*requestLog, results, false); err != nil {
+				log.Fatal(err)
+			}
 		}
-		if (*requests-1)/len(endpoints) >= len(tokens) {
-			log.Fatal("scheduled runs require a unique user/activity pair for every request")
-		}
-		var ids []string
 		if *orderIDsPath != "" {
-			ids = make([]string, *requests)
-		}
-		report := runSchedule(client, stages, endpoints, tokens, *workers, ids)
-		if *orderIDsPath != "" {
-			if err := writeAcceptedIDs(*orderIDsPath, ids, *voucher, len(endpoints)); err != nil {
+			if err := plan.writeLog(*orderIDsPath, results, true); err != nil {
 				log.Fatal(err)
 			}
 		}
@@ -92,9 +134,6 @@ func main() {
 		return
 	}
 
-	if *orderIDsPath != "" {
-		log.Fatal("accepted-ids requires schedule mode")
-	}
 	started := time.Now()
 	partials := make(chan counts, *workers)
 	var active sync.WaitGroup
@@ -151,24 +190,6 @@ func main() {
 	}
 }
 
-func writeAcceptedIDs(path string, ids []string, firstVoucher uint64, vouchers int) error {
-	file, err := os.Create(path)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	out := bufio.NewWriter(file)
-	for index, id := range ids {
-		if id == "" {
-			continue
-		}
-		if _, err := fmt.Fprintf(out, "%s\t%d\t%d\n", id, firstVoucher+uint64(index%vouchers), index/vouchers+1); err != nil {
-			return err
-		}
-	}
-	return out.Flush()
-}
-
 func (c *counts) send(client *http.Client, endpoint, token string) {
 	outcome, message := send(client, endpoint, token)
 	switch outcome {
@@ -183,10 +204,11 @@ func (c *counts) send(client *http.Client, endpoint, token string) {
 	}
 }
 
-type responseOutcome int
+type responseOutcome uint8
 
 const (
-	accepted responseOutcome = iota
+	dropped responseOutcome = iota // Unsent slots retain the zero value.
+	accepted
 	soldOut
 	duplicate
 	backpressure
@@ -195,6 +217,10 @@ const (
 	systemError
 	outcomeCount
 )
+
+func (outcome responseOutcome) hasOrderID() bool {
+	return outcome == accepted || outcome == duplicate
+}
 
 func send(client *http.Client, endpoint, token string) (responseOutcome, string) {
 	request, err := http.NewRequest(http.MethodPost, endpoint, nil)
@@ -217,15 +243,21 @@ func send(client *http.Client, endpoint, token string) (responseOutcome, string)
 	if err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&body); err != nil {
 		return requestFailure(err)
 	}
-	if response.StatusCode == http.StatusAccepted && body.Success && body.Data.OrderID != "" {
+	if response.StatusCode == http.StatusAccepted && body.Success {
+		if !safeOrderID(body.Data.OrderID) {
+			return systemError, "invalid accepted order ID"
+		}
 		return accepted, body.Data.OrderID
 	}
 	message := fmt.Sprintf("unexpected HTTP %d %q", response.StatusCode, body.Message)
 	switch {
 	case response.StatusCode == http.StatusConflict && body.Message == "sold out":
 		return soldOut, message
-	case response.StatusCode == http.StatusConflict && body.Message == "already submitted" && body.Data.OrderID != "":
-		return duplicate, message
+	case response.StatusCode == http.StatusConflict && body.Message == "already submitted":
+		if !safeOrderID(body.Data.OrderID) {
+			return systemError, "invalid order ID in HTTP 409 already submitted response"
+		}
+		return duplicate, body.Data.OrderID
 	case response.StatusCode == http.StatusServiceUnavailable && body.Message == "seckill temporarily overloaded" && response.Header.Get("Retry-After") == "1":
 		return backpressure, message
 	case response.StatusCode >= 400 && response.StatusCode < 500:
@@ -233,6 +265,21 @@ func send(client *http.Client, endpoint, token string) (responseOutcome, string)
 	default:
 		return systemError, message
 	}
+}
+
+// Order IDs are ASCII tokens. Exclude separators, control characters and
+// oversized values before counting an acceptance or recording its ID.
+func safeOrderID(id string) bool {
+	if len(id) == 0 || len(id) > len(requestResult{}.orderID) {
+		return false
+	}
+	for i := range len(id) {
+		c := id[i]
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 func requestFailure(err error) (responseOutcome, string) {

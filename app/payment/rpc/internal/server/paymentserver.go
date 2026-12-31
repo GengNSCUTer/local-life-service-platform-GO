@@ -47,3 +47,9 @@ func (s *PaymentServer) ApplyRefundResult(ctx context.Context, in *paymentpb.Ref
 	l := logic.NewApplyRefundResultLogic(ctx, s.svcCtx)
 	return l.ApplyRefundResult(in)
 }
+
+// Available only on the separate, mutually authenticated journal listener.
+func (s *PaymentServer) BatchGetJournals(ctx context.Context, in *paymentpb.BatchGetJournalsRequest) (*paymentpb.BatchGetJournalsResponse, error) {
+	l := logic.NewBatchGetJournalsLogic(ctx, s.svcCtx)
+	return l.BatchGetJournals(in)
+}

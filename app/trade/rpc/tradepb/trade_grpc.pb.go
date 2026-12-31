@@ -19,14 +19,38 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Trade_ListVouchers_FullMethodName      = "/hmdp.trade.v1.Trade/ListVouchers"
-	Trade_CreateVoucher_FullMethodName     = "/hmdp.trade.v1.Trade/CreateVoucher"
-	Trade_InitializeVoucher_FullMethodName = "/hmdp.trade.v1.Trade/InitializeVoucher"
-	Trade_Submit_FullMethodName            = "/hmdp.trade.v1.Trade/Submit"
-	Trade_GetOrder_FullMethodName          = "/hmdp.trade.v1.Trade/GetOrder"
-	Trade_ListOrders_FullMethodName        = "/hmdp.trade.v1.Trade/ListOrders"
-	Trade_CancelOrder_FullMethodName       = "/hmdp.trade.v1.Trade/CancelOrder"
-	Trade_StartPayment_FullMethodName      = "/hmdp.trade.v1.Trade/StartPayment"
+	Trade_ListVouchers_FullMethodName            = "/hmdp.trade.v1.Trade/ListVouchers"
+	Trade_CreateVoucher_FullMethodName           = "/hmdp.trade.v1.Trade/CreateVoucher"
+	Trade_InitializeVoucher_FullMethodName       = "/hmdp.trade.v1.Trade/InitializeVoucher"
+	Trade_Submit_FullMethodName                  = "/hmdp.trade.v1.Trade/Submit"
+	Trade_GetOrder_FullMethodName                = "/hmdp.trade.v1.Trade/GetOrder"
+	Trade_ListOrders_FullMethodName              = "/hmdp.trade.v1.Trade/ListOrders"
+	Trade_CancelOrder_FullMethodName             = "/hmdp.trade.v1.Trade/CancelOrder"
+	Trade_StartPayment_FullMethodName            = "/hmdp.trade.v1.Trade/StartPayment"
+	Trade_CreateRedemptionVoucher_FullMethodName = "/hmdp.trade.v1.Trade/CreateRedemptionVoucher"
+	Trade_IssueVoucherCode_FullMethodName        = "/hmdp.trade.v1.Trade/IssueVoucherCode"
+	Trade_VerifyVoucher_FullMethodName           = "/hmdp.trade.v1.Trade/VerifyVoucher"
+	Trade_RedeemVoucher_FullMethodName           = "/hmdp.trade.v1.Trade/RedeemVoucher"
+	Trade_GetRedemptionReceipt_FullMethodName    = "/hmdp.trade.v1.Trade/GetRedemptionReceipt"
+	Trade_GrantMerchantStaff_FullMethodName      = "/hmdp.trade.v1.Trade/GrantMerchantStaff"
+	Trade_RevokeMerchantStaff_FullMethodName     = "/hmdp.trade.v1.Trade/RevokeMerchantStaff"
+	Trade_GetMerchantDailyReport_FullMethodName  = "/hmdp.trade.v1.Trade/GetMerchantDailyReport"
+	Trade_SubscribeRestock_FullMethodName        = "/hmdp.trade.v1.Trade/SubscribeRestock"
+	Trade_UnsubscribeRestock_FullMethodName      = "/hmdp.trade.v1.Trade/UnsubscribeRestock"
+	Trade_GetRestockSubscription_FullMethodName  = "/hmdp.trade.v1.Trade/GetRestockSubscription"
+	Trade_ListRestockAlerts_FullMethodName       = "/hmdp.trade.v1.Trade/ListRestockAlerts"
+	Trade_ClickRestockAlert_FullMethodName       = "/hmdp.trade.v1.Trade/ClickRestockAlert"
+	Trade_BatchAvailableVouchers_FullMethodName  = "/hmdp.trade.v1.Trade/BatchAvailableVouchers"
+	Trade_CreateReview_FullMethodName            = "/hmdp.trade.v1.Trade/CreateReview"
+	Trade_RecordExposure_FullMethodName          = "/hmdp.trade.v1.Trade/RecordExposure"
+	Trade_GetShopDashboard_FullMethodName        = "/hmdp.trade.v1.Trade/GetShopDashboard"
+	Trade_ClaimOffer_FullMethodName              = "/hmdp.trade.v1.Trade/ClaimOffer"
+	Trade_SubmitWithOffer_FullMethodName         = "/hmdp.trade.v1.Trade/SubmitWithOffer"
+	Trade_GetExperimentReport_FullMethodName     = "/hmdp.trade.v1.Trade/GetExperimentReport"
+	Trade_GetCampaignRules_FullMethodName        = "/hmdp.trade.v1.Trade/GetCampaignRules"
+	Trade_DraftCampaign_FullMethodName           = "/hmdp.trade.v1.Trade/DraftCampaign"
+	Trade_PreviewCampaign_FullMethodName         = "/hmdp.trade.v1.Trade/PreviewCampaign"
+	Trade_PublishCampaign_FullMethodName         = "/hmdp.trade.v1.Trade/PublishCampaign"
 )
 
 // TradeClient is the client API for Trade service.
@@ -41,6 +65,32 @@ type TradeClient interface {
 	ListOrders(ctx context.Context, in *OrderListRequest, opts ...grpc.CallOption) (*OrderList, error)
 	CancelOrder(ctx context.Context, in *OrderID, opts ...grpc.CallOption) (*Cancellation, error)
 	StartPayment(ctx context.Context, in *StartPaymentRequest, opts ...grpc.CallOption) (*OrderPayment, error)
+	// Older Trade servers must reject pilot creation instead of ignoring its window.
+	CreateRedemptionVoucher(ctx context.Context, in *CreateVoucherRequest, opts ...grpc.CallOption) (*VoucherID, error)
+	IssueVoucherCode(ctx context.Context, in *OrderID, opts ...grpc.CallOption) (*VoucherCode, error)
+	VerifyVoucher(ctx context.Context, in *VerifyVoucherRequest, opts ...grpc.CallOption) (*VoucherVerification, error)
+	RedeemVoucher(ctx context.Context, in *RedeemVoucherRequest, opts ...grpc.CallOption) (*RedemptionReceipt, error)
+	GetRedemptionReceipt(ctx context.Context, in *RedemptionReceiptRequest, opts ...grpc.CallOption) (*RedemptionReceipt, error)
+	GrantMerchantStaff(ctx context.Context, in *MerchantStaffRequest, opts ...grpc.CallOption) (*StaffAuthorization, error)
+	RevokeMerchantStaff(ctx context.Context, in *MerchantStaffRequest, opts ...grpc.CallOption) (*StaffAuthorization, error)
+	GetMerchantDailyReport(ctx context.Context, in *MerchantDailyRequest, opts ...grpc.CallOption) (*DailyReport, error)
+	SubscribeRestock(ctx context.Context, in *VoucherID, opts ...grpc.CallOption) (*RestockSubscription, error)
+	UnsubscribeRestock(ctx context.Context, in *VoucherID, opts ...grpc.CallOption) (*RestockSubscription, error)
+	GetRestockSubscription(ctx context.Context, in *VoucherID, opts ...grpc.CallOption) (*RestockSubscription, error)
+	ListRestockAlerts(ctx context.Context, in *RestockAlertListRequest, opts ...grpc.CallOption) (*RestockAlertPage, error)
+	ClickRestockAlert(ctx context.Context, in *RestockAlertID, opts ...grpc.CallOption) (*RestockAlert, error)
+	BatchAvailableVouchers(ctx context.Context, in *BatchAvailableVouchersRequest, opts ...grpc.CallOption) (*BatchAvailableVouchersResponse, error)
+	CreateReview(ctx context.Context, in *CreateReviewRequest, opts ...grpc.CallOption) (*Review, error)
+	RecordExposure(ctx context.Context, in *RecordExposureRequest, opts ...grpc.CallOption) (*Exposure, error)
+	GetShopDashboard(ctx context.Context, in *MerchantDailyRequest, opts ...grpc.CallOption) (*ShopDashboard, error)
+	ClaimOffer(ctx context.Context, in *ClaimOfferRequest, opts ...grpc.CallOption) (*Offer, error)
+	// A separate method prevents older servers from silently charging full price.
+	SubmitWithOffer(ctx context.Context, in *SubmitWithOfferRequest, opts ...grpc.CallOption) (*Submission, error)
+	GetExperimentReport(ctx context.Context, in *ExperimentReportRequest, opts ...grpc.CallOption) (*ExperimentReport, error)
+	GetCampaignRules(ctx context.Context, in *CampaignRulesRequest, opts ...grpc.CallOption) (*CampaignRules, error)
+	DraftCampaign(ctx context.Context, in *DraftCampaignRequest, opts ...grpc.CallOption) (*CampaignDraft, error)
+	PreviewCampaign(ctx context.Context, in *PreviewCampaignRequest, opts ...grpc.CallOption) (*CampaignPreview, error)
+	PublishCampaign(ctx context.Context, in *PublishCampaignRequest, opts ...grpc.CallOption) (*CampaignReceipt, error)
 }
 
 type tradeClient struct {
@@ -131,6 +181,246 @@ func (c *tradeClient) StartPayment(ctx context.Context, in *StartPaymentRequest,
 	return out, nil
 }
 
+func (c *tradeClient) CreateRedemptionVoucher(ctx context.Context, in *CreateVoucherRequest, opts ...grpc.CallOption) (*VoucherID, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(VoucherID)
+	err := c.cc.Invoke(ctx, Trade_CreateRedemptionVoucher_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) IssueVoucherCode(ctx context.Context, in *OrderID, opts ...grpc.CallOption) (*VoucherCode, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(VoucherCode)
+	err := c.cc.Invoke(ctx, Trade_IssueVoucherCode_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) VerifyVoucher(ctx context.Context, in *VerifyVoucherRequest, opts ...grpc.CallOption) (*VoucherVerification, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(VoucherVerification)
+	err := c.cc.Invoke(ctx, Trade_VerifyVoucher_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) RedeemVoucher(ctx context.Context, in *RedeemVoucherRequest, opts ...grpc.CallOption) (*RedemptionReceipt, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RedemptionReceipt)
+	err := c.cc.Invoke(ctx, Trade_RedeemVoucher_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) GetRedemptionReceipt(ctx context.Context, in *RedemptionReceiptRequest, opts ...grpc.CallOption) (*RedemptionReceipt, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RedemptionReceipt)
+	err := c.cc.Invoke(ctx, Trade_GetRedemptionReceipt_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) GrantMerchantStaff(ctx context.Context, in *MerchantStaffRequest, opts ...grpc.CallOption) (*StaffAuthorization, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StaffAuthorization)
+	err := c.cc.Invoke(ctx, Trade_GrantMerchantStaff_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) RevokeMerchantStaff(ctx context.Context, in *MerchantStaffRequest, opts ...grpc.CallOption) (*StaffAuthorization, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StaffAuthorization)
+	err := c.cc.Invoke(ctx, Trade_RevokeMerchantStaff_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) GetMerchantDailyReport(ctx context.Context, in *MerchantDailyRequest, opts ...grpc.CallOption) (*DailyReport, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DailyReport)
+	err := c.cc.Invoke(ctx, Trade_GetMerchantDailyReport_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) SubscribeRestock(ctx context.Context, in *VoucherID, opts ...grpc.CallOption) (*RestockSubscription, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RestockSubscription)
+	err := c.cc.Invoke(ctx, Trade_SubscribeRestock_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) UnsubscribeRestock(ctx context.Context, in *VoucherID, opts ...grpc.CallOption) (*RestockSubscription, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RestockSubscription)
+	err := c.cc.Invoke(ctx, Trade_UnsubscribeRestock_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) GetRestockSubscription(ctx context.Context, in *VoucherID, opts ...grpc.CallOption) (*RestockSubscription, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RestockSubscription)
+	err := c.cc.Invoke(ctx, Trade_GetRestockSubscription_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) ListRestockAlerts(ctx context.Context, in *RestockAlertListRequest, opts ...grpc.CallOption) (*RestockAlertPage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RestockAlertPage)
+	err := c.cc.Invoke(ctx, Trade_ListRestockAlerts_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) ClickRestockAlert(ctx context.Context, in *RestockAlertID, opts ...grpc.CallOption) (*RestockAlert, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RestockAlert)
+	err := c.cc.Invoke(ctx, Trade_ClickRestockAlert_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) BatchAvailableVouchers(ctx context.Context, in *BatchAvailableVouchersRequest, opts ...grpc.CallOption) (*BatchAvailableVouchersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BatchAvailableVouchersResponse)
+	err := c.cc.Invoke(ctx, Trade_BatchAvailableVouchers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) CreateReview(ctx context.Context, in *CreateReviewRequest, opts ...grpc.CallOption) (*Review, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Review)
+	err := c.cc.Invoke(ctx, Trade_CreateReview_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) RecordExposure(ctx context.Context, in *RecordExposureRequest, opts ...grpc.CallOption) (*Exposure, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Exposure)
+	err := c.cc.Invoke(ctx, Trade_RecordExposure_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) GetShopDashboard(ctx context.Context, in *MerchantDailyRequest, opts ...grpc.CallOption) (*ShopDashboard, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ShopDashboard)
+	err := c.cc.Invoke(ctx, Trade_GetShopDashboard_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) ClaimOffer(ctx context.Context, in *ClaimOfferRequest, opts ...grpc.CallOption) (*Offer, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Offer)
+	err := c.cc.Invoke(ctx, Trade_ClaimOffer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) SubmitWithOffer(ctx context.Context, in *SubmitWithOfferRequest, opts ...grpc.CallOption) (*Submission, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Submission)
+	err := c.cc.Invoke(ctx, Trade_SubmitWithOffer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) GetExperimentReport(ctx context.Context, in *ExperimentReportRequest, opts ...grpc.CallOption) (*ExperimentReport, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExperimentReport)
+	err := c.cc.Invoke(ctx, Trade_GetExperimentReport_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) GetCampaignRules(ctx context.Context, in *CampaignRulesRequest, opts ...grpc.CallOption) (*CampaignRules, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CampaignRules)
+	err := c.cc.Invoke(ctx, Trade_GetCampaignRules_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) DraftCampaign(ctx context.Context, in *DraftCampaignRequest, opts ...grpc.CallOption) (*CampaignDraft, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CampaignDraft)
+	err := c.cc.Invoke(ctx, Trade_DraftCampaign_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) PreviewCampaign(ctx context.Context, in *PreviewCampaignRequest, opts ...grpc.CallOption) (*CampaignPreview, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CampaignPreview)
+	err := c.cc.Invoke(ctx, Trade_PreviewCampaign_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) PublishCampaign(ctx context.Context, in *PublishCampaignRequest, opts ...grpc.CallOption) (*CampaignReceipt, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CampaignReceipt)
+	err := c.cc.Invoke(ctx, Trade_PublishCampaign_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // TradeServer is the server API for Trade service.
 // All implementations must embed UnimplementedTradeServer
 // for forward compatibility.
@@ -143,6 +433,32 @@ type TradeServer interface {
 	ListOrders(context.Context, *OrderListRequest) (*OrderList, error)
 	CancelOrder(context.Context, *OrderID) (*Cancellation, error)
 	StartPayment(context.Context, *StartPaymentRequest) (*OrderPayment, error)
+	// Older Trade servers must reject pilot creation instead of ignoring its window.
+	CreateRedemptionVoucher(context.Context, *CreateVoucherRequest) (*VoucherID, error)
+	IssueVoucherCode(context.Context, *OrderID) (*VoucherCode, error)
+	VerifyVoucher(context.Context, *VerifyVoucherRequest) (*VoucherVerification, error)
+	RedeemVoucher(context.Context, *RedeemVoucherRequest) (*RedemptionReceipt, error)
+	GetRedemptionReceipt(context.Context, *RedemptionReceiptRequest) (*RedemptionReceipt, error)
+	GrantMerchantStaff(context.Context, *MerchantStaffRequest) (*StaffAuthorization, error)
+	RevokeMerchantStaff(context.Context, *MerchantStaffRequest) (*StaffAuthorization, error)
+	GetMerchantDailyReport(context.Context, *MerchantDailyRequest) (*DailyReport, error)
+	SubscribeRestock(context.Context, *VoucherID) (*RestockSubscription, error)
+	UnsubscribeRestock(context.Context, *VoucherID) (*RestockSubscription, error)
+	GetRestockSubscription(context.Context, *VoucherID) (*RestockSubscription, error)
+	ListRestockAlerts(context.Context, *RestockAlertListRequest) (*RestockAlertPage, error)
+	ClickRestockAlert(context.Context, *RestockAlertID) (*RestockAlert, error)
+	BatchAvailableVouchers(context.Context, *BatchAvailableVouchersRequest) (*BatchAvailableVouchersResponse, error)
+	CreateReview(context.Context, *CreateReviewRequest) (*Review, error)
+	RecordExposure(context.Context, *RecordExposureRequest) (*Exposure, error)
+	GetShopDashboard(context.Context, *MerchantDailyRequest) (*ShopDashboard, error)
+	ClaimOffer(context.Context, *ClaimOfferRequest) (*Offer, error)
+	// A separate method prevents older servers from silently charging full price.
+	SubmitWithOffer(context.Context, *SubmitWithOfferRequest) (*Submission, error)
+	GetExperimentReport(context.Context, *ExperimentReportRequest) (*ExperimentReport, error)
+	GetCampaignRules(context.Context, *CampaignRulesRequest) (*CampaignRules, error)
+	DraftCampaign(context.Context, *DraftCampaignRequest) (*CampaignDraft, error)
+	PreviewCampaign(context.Context, *PreviewCampaignRequest) (*CampaignPreview, error)
+	PublishCampaign(context.Context, *PublishCampaignRequest) (*CampaignReceipt, error)
 	mustEmbedUnimplementedTradeServer()
 }
 
@@ -176,6 +492,78 @@ func (UnimplementedTradeServer) CancelOrder(context.Context, *OrderID) (*Cancell
 }
 func (UnimplementedTradeServer) StartPayment(context.Context, *StartPaymentRequest) (*OrderPayment, error) {
 	return nil, status.Error(codes.Unimplemented, "method StartPayment not implemented")
+}
+func (UnimplementedTradeServer) CreateRedemptionVoucher(context.Context, *CreateVoucherRequest) (*VoucherID, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateRedemptionVoucher not implemented")
+}
+func (UnimplementedTradeServer) IssueVoucherCode(context.Context, *OrderID) (*VoucherCode, error) {
+	return nil, status.Error(codes.Unimplemented, "method IssueVoucherCode not implemented")
+}
+func (UnimplementedTradeServer) VerifyVoucher(context.Context, *VerifyVoucherRequest) (*VoucherVerification, error) {
+	return nil, status.Error(codes.Unimplemented, "method VerifyVoucher not implemented")
+}
+func (UnimplementedTradeServer) RedeemVoucher(context.Context, *RedeemVoucherRequest) (*RedemptionReceipt, error) {
+	return nil, status.Error(codes.Unimplemented, "method RedeemVoucher not implemented")
+}
+func (UnimplementedTradeServer) GetRedemptionReceipt(context.Context, *RedemptionReceiptRequest) (*RedemptionReceipt, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetRedemptionReceipt not implemented")
+}
+func (UnimplementedTradeServer) GrantMerchantStaff(context.Context, *MerchantStaffRequest) (*StaffAuthorization, error) {
+	return nil, status.Error(codes.Unimplemented, "method GrantMerchantStaff not implemented")
+}
+func (UnimplementedTradeServer) RevokeMerchantStaff(context.Context, *MerchantStaffRequest) (*StaffAuthorization, error) {
+	return nil, status.Error(codes.Unimplemented, "method RevokeMerchantStaff not implemented")
+}
+func (UnimplementedTradeServer) GetMerchantDailyReport(context.Context, *MerchantDailyRequest) (*DailyReport, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMerchantDailyReport not implemented")
+}
+func (UnimplementedTradeServer) SubscribeRestock(context.Context, *VoucherID) (*RestockSubscription, error) {
+	return nil, status.Error(codes.Unimplemented, "method SubscribeRestock not implemented")
+}
+func (UnimplementedTradeServer) UnsubscribeRestock(context.Context, *VoucherID) (*RestockSubscription, error) {
+	return nil, status.Error(codes.Unimplemented, "method UnsubscribeRestock not implemented")
+}
+func (UnimplementedTradeServer) GetRestockSubscription(context.Context, *VoucherID) (*RestockSubscription, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetRestockSubscription not implemented")
+}
+func (UnimplementedTradeServer) ListRestockAlerts(context.Context, *RestockAlertListRequest) (*RestockAlertPage, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListRestockAlerts not implemented")
+}
+func (UnimplementedTradeServer) ClickRestockAlert(context.Context, *RestockAlertID) (*RestockAlert, error) {
+	return nil, status.Error(codes.Unimplemented, "method ClickRestockAlert not implemented")
+}
+func (UnimplementedTradeServer) BatchAvailableVouchers(context.Context, *BatchAvailableVouchersRequest) (*BatchAvailableVouchersResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method BatchAvailableVouchers not implemented")
+}
+func (UnimplementedTradeServer) CreateReview(context.Context, *CreateReviewRequest) (*Review, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateReview not implemented")
+}
+func (UnimplementedTradeServer) RecordExposure(context.Context, *RecordExposureRequest) (*Exposure, error) {
+	return nil, status.Error(codes.Unimplemented, "method RecordExposure not implemented")
+}
+func (UnimplementedTradeServer) GetShopDashboard(context.Context, *MerchantDailyRequest) (*ShopDashboard, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetShopDashboard not implemented")
+}
+func (UnimplementedTradeServer) ClaimOffer(context.Context, *ClaimOfferRequest) (*Offer, error) {
+	return nil, status.Error(codes.Unimplemented, "method ClaimOffer not implemented")
+}
+func (UnimplementedTradeServer) SubmitWithOffer(context.Context, *SubmitWithOfferRequest) (*Submission, error) {
+	return nil, status.Error(codes.Unimplemented, "method SubmitWithOffer not implemented")
+}
+func (UnimplementedTradeServer) GetExperimentReport(context.Context, *ExperimentReportRequest) (*ExperimentReport, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetExperimentReport not implemented")
+}
+func (UnimplementedTradeServer) GetCampaignRules(context.Context, *CampaignRulesRequest) (*CampaignRules, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetCampaignRules not implemented")
+}
+func (UnimplementedTradeServer) DraftCampaign(context.Context, *DraftCampaignRequest) (*CampaignDraft, error) {
+	return nil, status.Error(codes.Unimplemented, "method DraftCampaign not implemented")
+}
+func (UnimplementedTradeServer) PreviewCampaign(context.Context, *PreviewCampaignRequest) (*CampaignPreview, error) {
+	return nil, status.Error(codes.Unimplemented, "method PreviewCampaign not implemented")
+}
+func (UnimplementedTradeServer) PublishCampaign(context.Context, *PublishCampaignRequest) (*CampaignReceipt, error) {
+	return nil, status.Error(codes.Unimplemented, "method PublishCampaign not implemented")
 }
 func (UnimplementedTradeServer) mustEmbedUnimplementedTradeServer() {}
 func (UnimplementedTradeServer) testEmbeddedByValue()               {}
@@ -342,6 +730,438 @@ func _Trade_StartPayment_Handler(srv interface{}, ctx context.Context, dec func(
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Trade_CreateRedemptionVoucher_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateVoucherRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).CreateRedemptionVoucher(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_CreateRedemptionVoucher_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).CreateRedemptionVoucher(ctx, req.(*CreateVoucherRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_IssueVoucherCode_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OrderID)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).IssueVoucherCode(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_IssueVoucherCode_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).IssueVoucherCode(ctx, req.(*OrderID))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_VerifyVoucher_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(VerifyVoucherRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).VerifyVoucher(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_VerifyVoucher_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).VerifyVoucher(ctx, req.(*VerifyVoucherRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_RedeemVoucher_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RedeemVoucherRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).RedeemVoucher(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_RedeemVoucher_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).RedeemVoucher(ctx, req.(*RedeemVoucherRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_GetRedemptionReceipt_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RedemptionReceiptRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).GetRedemptionReceipt(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_GetRedemptionReceipt_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).GetRedemptionReceipt(ctx, req.(*RedemptionReceiptRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_GrantMerchantStaff_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MerchantStaffRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).GrantMerchantStaff(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_GrantMerchantStaff_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).GrantMerchantStaff(ctx, req.(*MerchantStaffRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_RevokeMerchantStaff_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MerchantStaffRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).RevokeMerchantStaff(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_RevokeMerchantStaff_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).RevokeMerchantStaff(ctx, req.(*MerchantStaffRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_GetMerchantDailyReport_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MerchantDailyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).GetMerchantDailyReport(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_GetMerchantDailyReport_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).GetMerchantDailyReport(ctx, req.(*MerchantDailyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_SubscribeRestock_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(VoucherID)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).SubscribeRestock(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_SubscribeRestock_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).SubscribeRestock(ctx, req.(*VoucherID))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_UnsubscribeRestock_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(VoucherID)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).UnsubscribeRestock(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_UnsubscribeRestock_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).UnsubscribeRestock(ctx, req.(*VoucherID))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_GetRestockSubscription_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(VoucherID)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).GetRestockSubscription(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_GetRestockSubscription_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).GetRestockSubscription(ctx, req.(*VoucherID))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_ListRestockAlerts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RestockAlertListRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).ListRestockAlerts(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_ListRestockAlerts_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).ListRestockAlerts(ctx, req.(*RestockAlertListRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_ClickRestockAlert_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RestockAlertID)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).ClickRestockAlert(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_ClickRestockAlert_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).ClickRestockAlert(ctx, req.(*RestockAlertID))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_BatchAvailableVouchers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(BatchAvailableVouchersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).BatchAvailableVouchers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_BatchAvailableVouchers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).BatchAvailableVouchers(ctx, req.(*BatchAvailableVouchersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_CreateReview_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateReviewRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).CreateReview(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_CreateReview_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).CreateReview(ctx, req.(*CreateReviewRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_RecordExposure_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RecordExposureRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).RecordExposure(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_RecordExposure_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).RecordExposure(ctx, req.(*RecordExposureRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_GetShopDashboard_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MerchantDailyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).GetShopDashboard(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_GetShopDashboard_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).GetShopDashboard(ctx, req.(*MerchantDailyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_ClaimOffer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ClaimOfferRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).ClaimOffer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_ClaimOffer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).ClaimOffer(ctx, req.(*ClaimOfferRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_SubmitWithOffer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SubmitWithOfferRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).SubmitWithOffer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_SubmitWithOffer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).SubmitWithOffer(ctx, req.(*SubmitWithOfferRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_GetExperimentReport_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ExperimentReportRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).GetExperimentReport(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_GetExperimentReport_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).GetExperimentReport(ctx, req.(*ExperimentReportRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_GetCampaignRules_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CampaignRulesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).GetCampaignRules(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_GetCampaignRules_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).GetCampaignRules(ctx, req.(*CampaignRulesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_DraftCampaign_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DraftCampaignRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).DraftCampaign(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_DraftCampaign_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).DraftCampaign(ctx, req.(*DraftCampaignRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_PreviewCampaign_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PreviewCampaignRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).PreviewCampaign(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_PreviewCampaign_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).PreviewCampaign(ctx, req.(*PreviewCampaignRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_PublishCampaign_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PublishCampaignRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).PublishCampaign(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_PublishCampaign_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).PublishCampaign(ctx, req.(*PublishCampaignRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Trade_ServiceDesc is the grpc.ServiceDesc for Trade service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -380,6 +1200,102 @@ var Trade_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "StartPayment",
 			Handler:    _Trade_StartPayment_Handler,
+		},
+		{
+			MethodName: "CreateRedemptionVoucher",
+			Handler:    _Trade_CreateRedemptionVoucher_Handler,
+		},
+		{
+			MethodName: "IssueVoucherCode",
+			Handler:    _Trade_IssueVoucherCode_Handler,
+		},
+		{
+			MethodName: "VerifyVoucher",
+			Handler:    _Trade_VerifyVoucher_Handler,
+		},
+		{
+			MethodName: "RedeemVoucher",
+			Handler:    _Trade_RedeemVoucher_Handler,
+		},
+		{
+			MethodName: "GetRedemptionReceipt",
+			Handler:    _Trade_GetRedemptionReceipt_Handler,
+		},
+		{
+			MethodName: "GrantMerchantStaff",
+			Handler:    _Trade_GrantMerchantStaff_Handler,
+		},
+		{
+			MethodName: "RevokeMerchantStaff",
+			Handler:    _Trade_RevokeMerchantStaff_Handler,
+		},
+		{
+			MethodName: "GetMerchantDailyReport",
+			Handler:    _Trade_GetMerchantDailyReport_Handler,
+		},
+		{
+			MethodName: "SubscribeRestock",
+			Handler:    _Trade_SubscribeRestock_Handler,
+		},
+		{
+			MethodName: "UnsubscribeRestock",
+			Handler:    _Trade_UnsubscribeRestock_Handler,
+		},
+		{
+			MethodName: "GetRestockSubscription",
+			Handler:    _Trade_GetRestockSubscription_Handler,
+		},
+		{
+			MethodName: "ListRestockAlerts",
+			Handler:    _Trade_ListRestockAlerts_Handler,
+		},
+		{
+			MethodName: "ClickRestockAlert",
+			Handler:    _Trade_ClickRestockAlert_Handler,
+		},
+		{
+			MethodName: "BatchAvailableVouchers",
+			Handler:    _Trade_BatchAvailableVouchers_Handler,
+		},
+		{
+			MethodName: "CreateReview",
+			Handler:    _Trade_CreateReview_Handler,
+		},
+		{
+			MethodName: "RecordExposure",
+			Handler:    _Trade_RecordExposure_Handler,
+		},
+		{
+			MethodName: "GetShopDashboard",
+			Handler:    _Trade_GetShopDashboard_Handler,
+		},
+		{
+			MethodName: "ClaimOffer",
+			Handler:    _Trade_ClaimOffer_Handler,
+		},
+		{
+			MethodName: "SubmitWithOffer",
+			Handler:    _Trade_SubmitWithOffer_Handler,
+		},
+		{
+			MethodName: "GetExperimentReport",
+			Handler:    _Trade_GetExperimentReport_Handler,
+		},
+		{
+			MethodName: "GetCampaignRules",
+			Handler:    _Trade_GetCampaignRules_Handler,
+		},
+		{
+			MethodName: "DraftCampaign",
+			Handler:    _Trade_DraftCampaign_Handler,
+		},
+		{
+			MethodName: "PreviewCampaign",
+			Handler:    _Trade_PreviewCampaign_Handler,
+		},
+		{
+			MethodName: "PublishCampaign",
+			Handler:    _Trade_PublishCampaign_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

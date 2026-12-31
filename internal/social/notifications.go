@@ -38,6 +38,9 @@ func (s *Service) RunWorkers(ctx context.Context, brokers []string, client *kafk
 	workers.Go(func() { s.counterWorker(local) })
 	workers.Go(func() { s.rankWorker(local) })
 	workers.Go(func() { s.pruneFanout(local) })
+	for i := range s.messageFanoutWorkers {
+		workers.Go(func() { s.messageFanoutWorker(local, i) })
+	}
 	for range s.fanoutWorkers {
 		workers.Go(func() { s.fanoutWorker(local) })
 	}
@@ -118,6 +121,11 @@ func (s *Service) relay(ctx context.Context, writer *kafka.Writer, stream social
 }
 
 func (s *Service) consume(ctx context.Context, reader *kafka.Reader, stream socialStream) {
+	var bench *messageBench
+	if messageBenchEnabled {
+		bench = startMessageBench(stream.topic)
+		defer bench.stop()
+	}
 	for ctx.Err() == nil {
 		message, err := reader.FetchMessage(ctx)
 		if err != nil {
@@ -127,8 +135,10 @@ func (s *Service) consume(ctx context.Context, reader *kafka.Reader, stream soci
 			wait(ctx, time.Second)
 			continue
 		}
+		trace := bench.fetched(&message)
 		for ctx.Err() == nil {
-			err = stream.handle(ctx, message.Value)
+			err = stream.handle(trace.startHandle(ctx), message.Value)
+			trace.endHandle(err)
 			if err == nil {
 				break
 			}
@@ -141,7 +151,9 @@ func (s *Service) consume(ctx context.Context, reader *kafka.Reader, stream soci
 		}
 		for ctx.Err() == nil {
 			operation, cancel := context.WithTimeout(ctx, 5*time.Second)
+			trace.startCommit()
 			err := reader.CommitMessages(operation, message)
+			trace.endCommit(err)
 			cancel()
 			if err == nil {
 				break

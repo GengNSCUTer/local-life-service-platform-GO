@@ -43,6 +43,11 @@ func (s *ShopServer) Nearby(ctx context.Context, in *shoppb.NearbyRequest) (*sho
 	return l.Nearby(in)
 }
 
+func (s *ShopServer) NearbyCandidates(ctx context.Context, in *shoppb.NearbyCandidatesRequest) (*shoppb.NearbyCandidatesResponse, error) {
+	l := logic.NewNearbyCandidatesLogic(ctx, s.svcCtx)
+	return l.NearbyCandidates(in)
+}
+
 func (s *ShopServer) Create(ctx context.Context, in *shoppb.WriteRequest) (*shoppb.ShopID, error) {
 	l := logic.NewCreateLogic(ctx, s.svcCtx)
 	return l.Create(in)

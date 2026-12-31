@@ -14,13 +14,16 @@ import (
 )
 
 type (
-	CaptureRequest      = paymentpb.CaptureRequest
-	FailPaymentRequest  = paymentpb.FailPaymentRequest
-	PaymentID           = paymentpb.PaymentID
-	PaymentRecord       = paymentpb.PaymentRecord
-	RefundRecord        = paymentpb.RefundRecord
-	RefundRequest       = paymentpb.RefundRequest
-	RefundResultRequest = paymentpb.RefundResultRequest
+	BatchGetJournalsRequest  = paymentpb.BatchGetJournalsRequest
+	BatchGetJournalsResponse = paymentpb.BatchGetJournalsResponse
+	CaptureRequest           = paymentpb.CaptureRequest
+	FailPaymentRequest       = paymentpb.FailPaymentRequest
+	Journal                  = paymentpb.Journal
+	PaymentID                = paymentpb.PaymentID
+	PaymentRecord            = paymentpb.PaymentRecord
+	RefundRecord             = paymentpb.RefundRecord
+	RefundRequest            = paymentpb.RefundRequest
+	RefundResultRequest      = paymentpb.RefundResultRequest
 
 	Payment interface {
 		GetPayment(ctx context.Context, in *PaymentID, opts ...grpc.CallOption) (*PaymentRecord, error)
@@ -28,6 +31,8 @@ type (
 		FailPayment(ctx context.Context, in *FailPaymentRequest, opts ...grpc.CallOption) (*PaymentRecord, error)
 		RequestRefund(ctx context.Context, in *RefundRequest, opts ...grpc.CallOption) (*RefundRecord, error)
 		ApplyRefundResult(ctx context.Context, in *RefundResultRequest, opts ...grpc.CallOption) (*RefundRecord, error)
+		// Available only on the separate, mutually authenticated journal listener.
+		BatchGetJournals(ctx context.Context, in *BatchGetJournalsRequest, opts ...grpc.CallOption) (*BatchGetJournalsResponse, error)
 	}
 
 	defaultPayment struct {
@@ -64,4 +69,10 @@ func (m *defaultPayment) RequestRefund(ctx context.Context, in *RefundRequest, o
 func (m *defaultPayment) ApplyRefundResult(ctx context.Context, in *RefundResultRequest, opts ...grpc.CallOption) (*RefundRecord, error) {
 	client := paymentpb.NewPaymentClient(m.cli.Conn())
 	return client.ApplyRefundResult(ctx, in, opts...)
+}
+
+// Available only on the separate, mutually authenticated journal listener.
+func (m *defaultPayment) BatchGetJournals(ctx context.Context, in *BatchGetJournalsRequest, opts ...grpc.CallOption) (*BatchGetJournalsResponse, error) {
+	client := paymentpb.NewPaymentClient(m.cli.Conn())
+	return client.BatchGetJournals(ctx, in, opts...)
 }

@@ -48,6 +48,48 @@ type SuccessResponse {
 	Success bool `json:"success"`
 }
 
+type ClaimOfferRequest {
+    VoucherId uint64 `json:"voucherId"`
+    RuleVersion uint64 `json:"ruleVersion"`
+}
+
+// Send both fields together or omit the body for the original price.
+type SubmitSeckillRequest {
+    OfferId string `json:"offerId,optional"`
+    RuleVersion uint64 `json:"ruleVersion,optional"`
+}
+
+type DraftCampaignRequest {
+    Date string `json:"date"`
+}
+
+type CampaignFormInput {
+    ShopId uint64 `json:"shopId"`
+    ExperimentId uint64 `json:"experimentId"`
+    VoucherId uint64 `json:"voucherId"`
+    RuleVersion uint64 `json:"ruleVersion"`
+    Segment string `json:"segment"`
+    StartsAt string `json:"startsAt"`
+    ClaimUntil string `json:"claimUntil"`
+    ObserveUntil string `json:"observeUntil"`
+    BudgetCents uint64 `json:"budgetCents"`
+    DiscountCents uint64 `json:"discountCents"`
+    QuotaCount uint64 `json:"quotaCount"`
+}
+
+type PreviewCampaignRequest {
+    RequestId string `json:"requestId"`
+    Form CampaignFormInput `json:"form"`
+}
+
+type PublishCampaignRequest {
+    RequestId string `json:"requestId"`
+    ApprovalId string `json:"approvalId"`
+    Digest string `json:"digest"`
+    Form CampaignFormInput `json:"form"`
+    Confirmed bool `json:"confirmed"`
+}
+
 service gateway-api {
 	@handler SendCode
 	post /user/code returns (SuccessResponse)
@@ -102,6 +144,9 @@ service gateway-api {
 
 @server(timeout: 11s)
 service gateway-api {
+    @handler NearbyVouchers
+    get /nearby-vouchers
+
     @handler ListVouchers
     get /voucher/list/:shopId
 
@@ -114,8 +159,26 @@ service gateway-api {
     @handler InitializeVoucher
     post /voucher/seckill/:id/initialize
 
+    @handler SubscribeRestock
+    put /voucher/:id/restock
+
+    @handler UnsubscribeRestock
+    delete /voucher/:id/restock
+
+    @handler GetRestockSubscription
+    get /voucher/:id/restock
+
+    @handler ListRestockAlerts
+    get /restock-alerts
+
+    @handler ClickRestockAlert
+    post /restock-alerts/:id/click
+
+    @handler ClaimOffer
+    post /experiments/:id/claim (ClaimOfferRequest)
+
     @handler SubmitSeckill
-    post /voucher-order/seckill/:id
+    post /voucher-order/seckill/:id (SubmitSeckillRequest)
 
     @handler GetOrder
     get /voucher-order/:id
@@ -128,6 +191,51 @@ service gateway-api {
 
     @handler StartPayment
     post /voucher-order/:id/payment
+
+    @handler IssueVoucherCode
+    post /voucher-order/:id/code
+
+    @handler CreateReview
+    post /voucher-order/:id/review
+
+    @handler RecordExposure
+    post /voucher/:id/exposure
+
+    @handler VerifyVoucher
+    post /merchant/verify
+
+    @handler RedeemVoucher
+    post /merchant/redeem
+
+    @handler GetRedemptionReceipt
+    get /merchant/receipts/:requestId
+
+    @handler GrantMerchantStaff
+    put /merchant/shops/:id/staff/:uid
+
+    @handler RevokeMerchantStaff
+    delete /merchant/shops/:id/staff/:uid
+
+    @handler GetMerchantDailyReport
+    get /merchant/shops/:id/daily
+
+    @handler GetShopDashboard
+    get /merchant/shops/:id/dashboard
+
+    @handler GetExperimentReport
+    get /merchant/shops/:id/experiments/:experimentId/report
+
+    @handler GetCampaignRules
+    get /merchant/shops/:id/campaigns/:experimentId/rules
+
+    @handler DraftCampaign
+    post /merchant/shops/:id/campaigns/:experimentId/draft (DraftCampaignRequest)
+
+    @handler PreviewCampaign
+    post /merchant/shops/:id/campaigns/:experimentId/preview (PreviewCampaignRequest)
+
+    @handler PublishCampaign
+    post /merchant/shops/:id/campaigns/:experimentId/publish (PublishCampaignRequest)
 }
 
 service gateway-api {

@@ -24,11 +24,20 @@ var ErrInvalidActivity = errors.New("positive stock and a valid activity window 
 
 var ErrInvalidWindow = errors.New("activity start must be in the future and before its end")
 
+var ErrInvalidRedemption = errors.New("redemption requires an enabled single-shop paid flash sale and a valid use window")
+
+// RedemptionWindow is the use interval [From, Until), independent of the sale.
+type RedemptionWindow struct {
+	From  time.Time `json:"from"`
+	Until time.Time `json:"until"`
+}
+
 type Service struct {
-	repo    repository
-	logger  *slog.Logger
-	adminID uint64
-	seckill *seckill.Service
+	repo              repository
+	logger            *slog.Logger
+	adminID           uint64
+	seckill           *seckill.Service
+	redemptionEnabled bool
 }
 
 func New(db *gorm.DB, logger *slog.Logger, adminID uint64, activities *seckill.Service) *Service {
@@ -37,23 +46,44 @@ func New(db *gorm.DB, logger *slog.Logger, adminID uint64, activities *seckill.S
 
 type ShopLookup func(context.Context, uint64) (bool, error)
 
-func (s *Service) create(ctx context.Context, item Voucher, activity *seckill.Activity, key string, findShop ShopLookup) (uint64, error) {
+// EnableRedemption is called once at startup in split Trade after simulated
+// payment has been enabled. Shared deployments leave it off.
+func (s *Service) EnableRedemption() {
+	s.redemptionEnabled = true
+}
+
+type creation struct {
+	item       Voucher
+	activity   *seckill.Activity
+	redemption *RedemptionWindow
+}
+
+func (c creation) fingerprint() ([32]byte, error) {
+	var subShards uint8
+	if c.activity != nil {
+		subShards = c.activity.RedisSubShards
+	}
+	// Keep field order and omit absent extensions for pre-upgrade retries.
+	payload, err := json.Marshal(struct {
+		Voucher        Voucher
+		Activity       *seckill.Activity
+		RedisSubShards uint8             `json:",omitempty"`
+		Redemption     *RedemptionWindow `json:",omitempty"`
+	}{c.item, c.activity, subShards, c.redemption})
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return sha256.Sum256(payload), nil
+}
+
+func (s *Service) create(ctx context.Context, draft creation, key string, findShop ShopLookup) (uint64, error) {
 	var fingerprint [32]byte
 	if key != "" {
-		var subShards uint8
-		if activity != nil {
-			subShards = activity.RedisSubShards
-		}
-		// Omitting the optional layout preserves fingerprints from earlier versions.
-		payload, err := json.Marshal(struct {
-			Voucher        Voucher
-			Activity       *seckill.Activity
-			RedisSubShards uint8 `json:",omitempty"`
-		}{item, activity, subShards})
+		var err error
+		fingerprint, err = draft.fingerprint()
 		if err != nil {
 			return 0, err
 		}
-		fingerprint = sha256.Sum256(payload)
 	}
 	if findShop != nil {
 		if key != "" {
@@ -69,10 +99,10 @@ func (s *Service) create(ctx context.Context, item Voucher, activity *seckill.Ac
 				return *previous.VoucherID, nil
 			}
 		}
-		if err := validateNewActivity(activity, s.seckill.ValidateRedisSubShards); err != nil {
+		if err := validateNewActivity(draft.activity, s.seckill.ValidateRedisSubShards); err != nil {
 			return 0, err
 		}
-		exists, err := findShop(ctx, item.ShopID)
+		exists, err := findShop(ctx, draft.item.ShopID)
 		if err != nil {
 			return 0, err
 		}
@@ -80,7 +110,7 @@ func (s *Service) create(ctx context.Context, item Voucher, activity *seckill.Ac
 			return 0, ErrUnknownShop
 		}
 	}
-	return s.repo.create(ctx, item, activity, key, fingerprint, s.seckill.ConfigureActivity, s.seckill.ValidateRedisSubShards, findShop == nil)
+	return s.repo.create(ctx, draft, key, fingerprint, s.seckill.ConfigureActivity, s.seckill.ValidateRedisSubShards, findShop == nil)
 }
 
 // Create persists a voucher and attempts to finish its durable stock initialization task.
@@ -98,7 +128,18 @@ func (s *Service) Create(ctx context.Context, request WriteRequest, flash bool, 
 	}
 	item := Voucher{ShopID: request.ShopID, Title: strings.TrimSpace(request.Title), SubTitle: request.SubTitle,
 		Rules: request.Rules, PayValue: request.PayValue, ActualValue: request.ActualValue, Type: kind, Status: activeStatus}
-	id, err := s.create(ctx, item, activity, key, findShop)
+	draft := creation{item: item, activity: activity}
+	if request.Redemption != nil {
+		if !s.redemptionEnabled || findShop == nil || !flash || item.ShopID == 0 || item.PayValue == 0 {
+			return 0, ErrInvalidRedemption
+		}
+		window, err := request.Redemption.normalized(activity.EndsAt)
+		if err != nil {
+			return 0, err
+		}
+		draft.redemption = &window
+	}
+	id, err := s.create(ctx, draft, key, findShop)
 	if err == nil && flash {
 		if key == "" {
 			err = s.Initialize(ctx, id)
@@ -160,4 +201,14 @@ func activityFor(stock uint32, begin, end time.Time) (seckill.Activity, error) {
 		return seckill.Activity{}, ErrInvalidActivity
 	}
 	return seckill.Activity{TotalStock: stock, RemainingStock: stock, StartsAt: begin, EndsAt: end}, nil
+}
+
+// Normalize before hashing so the fingerprint matches the stored millisecond values.
+func (w RedemptionWindow) normalized(saleEnd time.Time) (RedemptionWindow, error) {
+	w.From = w.From.UTC().Truncate(time.Millisecond)
+	w.Until = w.Until.UTC().Truncate(time.Millisecond)
+	if w.From.Year() < 1000 || w.Until.Year() > 9999 || !w.From.Before(w.Until) || saleEnd.After(w.Until) {
+		return RedemptionWindow{}, ErrInvalidRedemption
+	}
+	return w, nil
 }

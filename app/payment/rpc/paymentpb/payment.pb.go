@@ -441,6 +441,244 @@ func (x *RefundRecord) GetStatus() string {
 	return ""
 }
 
+type BatchGetJournalsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PaymentIds    []string               `protobuf:"bytes,1,rep,name=payment_ids,json=paymentIds,proto3" json:"payment_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BatchGetJournalsRequest) Reset() {
+	*x = BatchGetJournalsRequest{}
+	mi := &file_app_payment_rpc_payment_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BatchGetJournalsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BatchGetJournalsRequest) ProtoMessage() {}
+
+func (x *BatchGetJournalsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_payment_rpc_payment_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BatchGetJournalsRequest.ProtoReflect.Descriptor instead.
+func (*BatchGetJournalsRequest) Descriptor() ([]byte, []int) {
+	return file_app_payment_rpc_payment_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *BatchGetJournalsRequest) GetPaymentIds() []string {
+	if x != nil {
+		return x.PaymentIds
+	}
+	return nil
+}
+
+type BatchGetJournalsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// An absent payment_id has no journal. Entry order is unspecified.
+	Journals      []*Journal `protobuf:"bytes,1,rep,name=journals,proto3" json:"journals,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BatchGetJournalsResponse) Reset() {
+	*x = BatchGetJournalsResponse{}
+	mi := &file_app_payment_rpc_payment_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BatchGetJournalsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BatchGetJournalsResponse) ProtoMessage() {}
+
+func (x *BatchGetJournalsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_app_payment_rpc_payment_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BatchGetJournalsResponse.ProtoReflect.Descriptor instead.
+func (*BatchGetJournalsResponse) Descriptor() ([]byte, []int) {
+	return file_app_payment_rpc_payment_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *BatchGetJournalsResponse) GetJournals() []*Journal {
+	if x != nil {
+		return x.Journals
+	}
+	return nil
+}
+
+type Journal struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Id               uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	PaymentId        string                 `protobuf:"bytes,2,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
+	Channel          string                 `protobuf:"bytes,3,opt,name=channel,proto3" json:"channel,omitempty"`
+	MerchantId       string                 `protobuf:"bytes,4,opt,name=merchant_id,json=merchantId,proto3" json:"merchant_id,omitempty"`
+	Currency         string                 `protobuf:"bytes,5,opt,name=currency,proto3" json:"currency,omitempty"`
+	Source           string                 `protobuf:"bytes,6,opt,name=source,proto3" json:"source,omitempty"`
+	Action           string                 `protobuf:"bytes,7,opt,name=action,proto3" json:"action,omitempty"`
+	ActionId         string                 `protobuf:"bytes,8,opt,name=action_id,json=actionId,proto3" json:"action_id,omitempty"`
+	ReversalOf       uint64                 `protobuf:"varint,9,opt,name=reversal_of,json=reversalOf,proto3" json:"reversal_of,omitempty"`
+	OccurredAtUnixMs int64                  `protobuf:"varint,10,opt,name=occurred_at_unix_ms,json=occurredAtUnixMs,proto3" json:"occurred_at_unix_ms,omitempty"`
+	RecordedAtUnixMs int64                  `protobuf:"varint,11,opt,name=recorded_at_unix_ms,json=recordedAtUnixMs,proto3" json:"recorded_at_unix_ms,omitempty"`
+	DebitAmount      uint64                 `protobuf:"varint,12,opt,name=debit_amount,json=debitAmount,proto3" json:"debit_amount,omitempty"`
+	AmountValid      bool                   `protobuf:"varint,13,opt,name=amount_valid,json=amountValid,proto3" json:"amount_valid,omitempty"`
+	// The legacy occurred_at is an estimate and cannot determine the sale day.
+	OccurredAtUnknown bool `protobuf:"varint,14,opt,name=occurred_at_unknown,json=occurredAtUnknown,proto3" json:"occurred_at_unknown,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *Journal) Reset() {
+	*x = Journal{}
+	mi := &file_app_payment_rpc_payment_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Journal) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Journal) ProtoMessage() {}
+
+func (x *Journal) ProtoReflect() protoreflect.Message {
+	mi := &file_app_payment_rpc_payment_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Journal.ProtoReflect.Descriptor instead.
+func (*Journal) Descriptor() ([]byte, []int) {
+	return file_app_payment_rpc_payment_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *Journal) GetId() uint64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *Journal) GetPaymentId() string {
+	if x != nil {
+		return x.PaymentId
+	}
+	return ""
+}
+
+func (x *Journal) GetChannel() string {
+	if x != nil {
+		return x.Channel
+	}
+	return ""
+}
+
+func (x *Journal) GetMerchantId() string {
+	if x != nil {
+		return x.MerchantId
+	}
+	return ""
+}
+
+func (x *Journal) GetCurrency() string {
+	if x != nil {
+		return x.Currency
+	}
+	return ""
+}
+
+func (x *Journal) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *Journal) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+func (x *Journal) GetActionId() string {
+	if x != nil {
+		return x.ActionId
+	}
+	return ""
+}
+
+func (x *Journal) GetReversalOf() uint64 {
+	if x != nil {
+		return x.ReversalOf
+	}
+	return 0
+}
+
+func (x *Journal) GetOccurredAtUnixMs() int64 {
+	if x != nil {
+		return x.OccurredAtUnixMs
+	}
+	return 0
+}
+
+func (x *Journal) GetRecordedAtUnixMs() int64 {
+	if x != nil {
+		return x.RecordedAtUnixMs
+	}
+	return 0
+}
+
+func (x *Journal) GetDebitAmount() uint64 {
+	if x != nil {
+		return x.DebitAmount
+	}
+	return 0
+}
+
+func (x *Journal) GetAmountValid() bool {
+	if x != nil {
+		return x.AmountValid
+	}
+	return false
+}
+
+func (x *Journal) GetOccurredAtUnknown() bool {
+	if x != nil {
+		return x.OccurredAtUnknown
+	}
+	return false
+}
+
 var File_app_payment_rpc_payment_proto protoreflect.FileDescriptor
 
 const file_app_payment_rpc_payment_proto_rawDesc = "" +
@@ -479,14 +717,39 @@ const file_app_payment_rpc_payment_proto_rawDesc = "" +
 	"\n" +
 	"payment_id\x18\x02 \x01(\tR\tpaymentId\x12\x16\n" +
 	"\x06amount\x18\x03 \x01(\x04R\x06amount\x12\x16\n" +
-	"\x06status\x18\x04 \x01(\tR\x06status2\x9d\x03\n" +
+	"\x06status\x18\x04 \x01(\tR\x06status\":\n" +
+	"\x17BatchGetJournalsRequest\x12\x1f\n" +
+	"\vpayment_ids\x18\x01 \x03(\tR\n" +
+	"paymentIds\"P\n" +
+	"\x18BatchGetJournalsResponse\x124\n" +
+	"\bjournals\x18\x01 \x03(\v2\x18.hmdp.payment.v1.JournalR\bjournals\"\xd1\x03\n" +
+	"\aJournal\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x1d\n" +
+	"\n" +
+	"payment_id\x18\x02 \x01(\tR\tpaymentId\x12\x18\n" +
+	"\achannel\x18\x03 \x01(\tR\achannel\x12\x1f\n" +
+	"\vmerchant_id\x18\x04 \x01(\tR\n" +
+	"merchantId\x12\x1a\n" +
+	"\bcurrency\x18\x05 \x01(\tR\bcurrency\x12\x16\n" +
+	"\x06source\x18\x06 \x01(\tR\x06source\x12\x16\n" +
+	"\x06action\x18\a \x01(\tR\x06action\x12\x1b\n" +
+	"\taction_id\x18\b \x01(\tR\bactionId\x12\x1f\n" +
+	"\vreversal_of\x18\t \x01(\x04R\n" +
+	"reversalOf\x12-\n" +
+	"\x13occurred_at_unix_ms\x18\n" +
+	" \x01(\x03R\x10occurredAtUnixMs\x12-\n" +
+	"\x13recorded_at_unix_ms\x18\v \x01(\x03R\x10recordedAtUnixMs\x12!\n" +
+	"\fdebit_amount\x18\f \x01(\x04R\vdebitAmount\x12!\n" +
+	"\famount_valid\x18\r \x01(\bR\vamountValid\x12.\n" +
+	"\x13occurred_at_unknown\x18\x0e \x01(\bR\x11occurredAtUnknown2\x86\x04\n" +
 	"\aPayment\x12H\n" +
 	"\n" +
 	"GetPayment\x12\x1a.hmdp.payment.v1.PaymentID\x1a\x1e.hmdp.payment.v1.PaymentRecord\x12J\n" +
 	"\aCapture\x12\x1f.hmdp.payment.v1.CaptureRequest\x1a\x1e.hmdp.payment.v1.PaymentRecord\x12R\n" +
 	"\vFailPayment\x12#.hmdp.payment.v1.FailPaymentRequest\x1a\x1e.hmdp.payment.v1.PaymentRecord\x12N\n" +
 	"\rRequestRefund\x12\x1e.hmdp.payment.v1.RefundRequest\x1a\x1d.hmdp.payment.v1.RefundRecord\x12X\n" +
-	"\x11ApplyRefundResult\x12$.hmdp.payment.v1.RefundResultRequest\x1a\x1d.hmdp.payment.v1.RefundRecordB\rZ\v./paymentpbb\x06proto3"
+	"\x11ApplyRefundResult\x12$.hmdp.payment.v1.RefundResultRequest\x1a\x1d.hmdp.payment.v1.RefundRecord\x12g\n" +
+	"\x10BatchGetJournals\x12(.hmdp.payment.v1.BatchGetJournalsRequest\x1a).hmdp.payment.v1.BatchGetJournalsResponseB\rZ\v./paymentpbb\x06proto3"
 
 var (
 	file_app_payment_rpc_payment_proto_rawDescOnce sync.Once
@@ -500,32 +763,38 @@ func file_app_payment_rpc_payment_proto_rawDescGZIP() []byte {
 	return file_app_payment_rpc_payment_proto_rawDescData
 }
 
-var file_app_payment_rpc_payment_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_app_payment_rpc_payment_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_app_payment_rpc_payment_proto_goTypes = []any{
-	(*PaymentID)(nil),           // 0: hmdp.payment.v1.PaymentID
-	(*CaptureRequest)(nil),      // 1: hmdp.payment.v1.CaptureRequest
-	(*PaymentRecord)(nil),       // 2: hmdp.payment.v1.PaymentRecord
-	(*FailPaymentRequest)(nil),  // 3: hmdp.payment.v1.FailPaymentRequest
-	(*RefundRequest)(nil),       // 4: hmdp.payment.v1.RefundRequest
-	(*RefundResultRequest)(nil), // 5: hmdp.payment.v1.RefundResultRequest
-	(*RefundRecord)(nil),        // 6: hmdp.payment.v1.RefundRecord
+	(*PaymentID)(nil),                // 0: hmdp.payment.v1.PaymentID
+	(*CaptureRequest)(nil),           // 1: hmdp.payment.v1.CaptureRequest
+	(*PaymentRecord)(nil),            // 2: hmdp.payment.v1.PaymentRecord
+	(*FailPaymentRequest)(nil),       // 3: hmdp.payment.v1.FailPaymentRequest
+	(*RefundRequest)(nil),            // 4: hmdp.payment.v1.RefundRequest
+	(*RefundResultRequest)(nil),      // 5: hmdp.payment.v1.RefundResultRequest
+	(*RefundRecord)(nil),             // 6: hmdp.payment.v1.RefundRecord
+	(*BatchGetJournalsRequest)(nil),  // 7: hmdp.payment.v1.BatchGetJournalsRequest
+	(*BatchGetJournalsResponse)(nil), // 8: hmdp.payment.v1.BatchGetJournalsResponse
+	(*Journal)(nil),                  // 9: hmdp.payment.v1.Journal
 }
 var file_app_payment_rpc_payment_proto_depIdxs = []int32{
-	0, // 0: hmdp.payment.v1.Payment.GetPayment:input_type -> hmdp.payment.v1.PaymentID
-	1, // 1: hmdp.payment.v1.Payment.Capture:input_type -> hmdp.payment.v1.CaptureRequest
-	3, // 2: hmdp.payment.v1.Payment.FailPayment:input_type -> hmdp.payment.v1.FailPaymentRequest
-	4, // 3: hmdp.payment.v1.Payment.RequestRefund:input_type -> hmdp.payment.v1.RefundRequest
-	5, // 4: hmdp.payment.v1.Payment.ApplyRefundResult:input_type -> hmdp.payment.v1.RefundResultRequest
-	2, // 5: hmdp.payment.v1.Payment.GetPayment:output_type -> hmdp.payment.v1.PaymentRecord
-	2, // 6: hmdp.payment.v1.Payment.Capture:output_type -> hmdp.payment.v1.PaymentRecord
-	2, // 7: hmdp.payment.v1.Payment.FailPayment:output_type -> hmdp.payment.v1.PaymentRecord
-	6, // 8: hmdp.payment.v1.Payment.RequestRefund:output_type -> hmdp.payment.v1.RefundRecord
-	6, // 9: hmdp.payment.v1.Payment.ApplyRefundResult:output_type -> hmdp.payment.v1.RefundRecord
-	5, // [5:10] is the sub-list for method output_type
-	0, // [0:5] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	9, // 0: hmdp.payment.v1.BatchGetJournalsResponse.journals:type_name -> hmdp.payment.v1.Journal
+	0, // 1: hmdp.payment.v1.Payment.GetPayment:input_type -> hmdp.payment.v1.PaymentID
+	1, // 2: hmdp.payment.v1.Payment.Capture:input_type -> hmdp.payment.v1.CaptureRequest
+	3, // 3: hmdp.payment.v1.Payment.FailPayment:input_type -> hmdp.payment.v1.FailPaymentRequest
+	4, // 4: hmdp.payment.v1.Payment.RequestRefund:input_type -> hmdp.payment.v1.RefundRequest
+	5, // 5: hmdp.payment.v1.Payment.ApplyRefundResult:input_type -> hmdp.payment.v1.RefundResultRequest
+	7, // 6: hmdp.payment.v1.Payment.BatchGetJournals:input_type -> hmdp.payment.v1.BatchGetJournalsRequest
+	2, // 7: hmdp.payment.v1.Payment.GetPayment:output_type -> hmdp.payment.v1.PaymentRecord
+	2, // 8: hmdp.payment.v1.Payment.Capture:output_type -> hmdp.payment.v1.PaymentRecord
+	2, // 9: hmdp.payment.v1.Payment.FailPayment:output_type -> hmdp.payment.v1.PaymentRecord
+	6, // 10: hmdp.payment.v1.Payment.RequestRefund:output_type -> hmdp.payment.v1.RefundRecord
+	6, // 11: hmdp.payment.v1.Payment.ApplyRefundResult:output_type -> hmdp.payment.v1.RefundRecord
+	8, // 12: hmdp.payment.v1.Payment.BatchGetJournals:output_type -> hmdp.payment.v1.BatchGetJournalsResponse
+	7, // [7:13] is the sub-list for method output_type
+	1, // [1:7] is the sub-list for method input_type
+	1, // [1:1] is the sub-list for extension type_name
+	1, // [1:1] is the sub-list for extension extendee
+	0, // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_app_payment_rpc_payment_proto_init() }
@@ -539,7 +808,7 @@ func file_app_payment_rpc_payment_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_app_payment_rpc_payment_proto_rawDesc), len(file_app_payment_rpc_payment_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

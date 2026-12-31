@@ -8,6 +8,7 @@ import (
 
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/seckill"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -59,7 +60,8 @@ func (r repository) listByShop(ctx context.Context, shopID uint64) ([]Listing, e
 	return items, err
 }
 
-func (r repository) create(ctx context.Context, item Voucher, activity *seckill.Activity, key string, fingerprint [32]byte, configure func(seckill.Activity) seckill.Activity, validate func(seckill.Activity) error, checkLocalShop bool) (uint64, error) {
+func (r repository) create(ctx context.Context, draft creation, key string, fingerprint [32]byte, configure func(seckill.Activity) seckill.Activity, validate func(seckill.Activity) error, checkLocalShop bool) (uint64, error) {
+	item, activity := draft.item, draft.activity
 	var id uint64
 	for {
 		err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -85,12 +87,30 @@ func (r repository) create(ctx context.Context, item Voucher, activity *seckill.
 					return err
 				}
 			}
+			if draft.redemption != nil {
+				// Hold the binding through commit so revocation cannot race creation.
+				var binding struct{ ShopID uint64 }
+				err := tx.Table("merchant_shops").Select("shop_id").Clauses(clause.Locking{Strength: "SHARE"}).
+					Take(&binding, "shop_id = ? AND active = TRUE AND owner_id > 0", item.ShopID).Error
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrUnknownShop
+				}
+				if err != nil {
+					return err
+				}
+			}
 			item.ID = 0
 			if err := tx.Table(voucherTable).Create(&item).Error; err != nil {
 				return err
 			}
 			if err := attachActivity(tx, item.ID, activity, configure); err != nil {
 				return err
+			}
+			if window := draft.redemption; window != nil {
+				if err := tx.Exec(`INSERT INTO voucher_redemption_rules (voucher_id, shop_id, valid_from, valid_until)
+					VALUES (?, ?, ?, ?)`, item.ID, item.ShopID, window.From, window.Until).Error; err != nil {
+					return err
+				}
 			}
 			if key != "" {
 				if err := tx.Table(requestsTable).Where("request_key = ?", key).Update("voucher_id", item.ID).Error; err != nil {

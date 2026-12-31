@@ -76,10 +76,10 @@ type scheduleReport struct {
 	Seconds []secondStats `json:"perSecond"`
 }
 
-func runSchedule(client *http.Client, stages []stage, endpoints, tokens []string, workers int, orderIDs []string) scheduleReport {
+func runSchedule(client *http.Client, plan *requestPlan, endpoints, tokens []string, workers int, results []requestResult) scheduleReport {
 	var report scheduleReport
-	measurements := make([]stageMeasurements, len(stages))
-	for i, spec := range stages {
+	measurements := make([]stageMeasurements, len(plan.stages))
+	for i, spec := range plan.stages {
 		measurements[i].stats = stageStats{stage: spec, StartSecond: report.Results.Seconds, Scheduled: spec.Rate * spec.Seconds}
 		report.Results.Seconds += spec.Seconds
 		report.Results.Scheduled += spec.Rate * spec.Seconds
@@ -105,7 +105,7 @@ func runSchedule(client *http.Client, stages []stage, endpoints, tokens []string
 			if wait := time.Until(deadline); wait > 0 {
 				time.Sleep(max(wait, time.Millisecond))
 			}
-			requestIndex := index
+			entry := plan.slots[index]
 			index++
 			if time.Since(deadline) > maxScheduleDelay {
 				continue
@@ -122,12 +122,16 @@ func runSchedule(client *http.Client, stages []stage, endpoints, tokens []string
 						m.late.Add(1)
 					}
 					seconds[second(began)].sent.Add(1)
-					result, message := send(client, endpoints[requestIndex%len(endpoints)], tokens[requestIndex/len(endpoints)])
+					result, message := send(client, endpoints[entry.voucherIndex], tokens[entry.userID-1])
 					ended := time.Now()
-					if result == accepted {
-						if orderIDs != nil {
-							orderIDs[requestIndex] = message
+					if results != nil {
+						record := &results[entry.sequence-1]
+						record.outcome = result
+						if result.hasOrderID() {
+							copy(record.orderID[:], message)
 						}
+					}
+					if result == accepted {
 						seconds[second(ended)].accepted.Add(1)
 					} else if result == timedOut || result == systemError {
 						m.firstError.Do(func() { m.stats.FirstError = message })

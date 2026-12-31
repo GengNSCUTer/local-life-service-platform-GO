@@ -51,7 +51,9 @@ func TestOrderBatchRollbackAndIndividualRecovery(t *testing.T) {
 	event := func(user uint64) orderEvent {
 		return orderEvent{Version: 1, ID: activity.RedisShard.newOrderID(), VoucherID: activity.ID, UserID: user, CreatedAt: now}
 	}
-	s := &Service{db: db}
+	a := admissionFixture()
+	a.AdaptiveEnabled, a.HotVoucher = true, activity.ID
+	s := &Service{db: db, feedback: newAdmissionFeedback(a, time.Minute)}
 	if os.Getenv("HMDP_TEST_PAYMENT_DEADLINES") == "1" {
 		if err := s.EnablePayment(ctx, true, 15*time.Minute); err != nil {
 			t.Fatal(err)
@@ -75,6 +77,9 @@ func TestOrderBatchRollbackAndIndividualRecovery(t *testing.T) {
 		}
 		if orders != wantOrders || claims != wantOrders || stock != wantStock {
 			t.Fatalf("orders=%d claims=%d stock=%d, want %d/%d/%d", orders, claims, stock, wantOrders, wantOrders, wantStock)
+		}
+		if got := len(s.feedback.queue); int64(got) != wantOrders || s.feedback.loss.Load() {
+			t.Fatalf("feedback samples=%d, want %d, loss=%t", got, wantOrders, s.feedback.loss.Load())
 		}
 	}
 
@@ -100,6 +105,14 @@ func TestOrderBatchRollbackAndIndividualRecovery(t *testing.T) {
 		}
 	}
 	assertCounts(4, 0)
+	expected := map[string]bool{first.ID: true, second.ID: true, third.ID: true, fourth.ID: true}
+	for range 4 {
+		sample := <-s.feedback.queue
+		if !expected[sample.id] || sample.committed.IsZero() {
+			t.Fatal("duplicate, unexpected or untimed confirmation sample")
+		}
+		delete(expected, sample.id)
+	}
 	if s.paymentTimeout > 0 {
 		var deadlines int64
 		err := db.WithContext(ctx).Table("seckill_orders").

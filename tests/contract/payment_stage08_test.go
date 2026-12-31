@@ -115,7 +115,7 @@ func TestStage08PaymentSaga(t *testing.T) {
 		_, err := provider.Capture(trusted, &paymentpb.CaptureRequest{PaymentId: id, EventId: event})
 		return err
 	}
-	worker := func(binary, attempt string, environment ...string) (func(), string) {
+	worker := func(binary, attempt string, environment []string) (func(), string) {
 		t.Helper()
 		path := filepath.Join(work, binary+"-"+attempt+".log")
 		log, err := os.Create(path)
@@ -127,7 +127,7 @@ func TestStage08PaymentSaga(t *testing.T) {
 			binaryDir = rollback
 		}
 		cmd := exec.CommandContext(ctx, filepath.Join(binaryDir, binary))
-		cmd.Env = append(os.Environ(), environment...)
+		cmd.Env = environment
 		cmd.Stdout, cmd.Stderr = log, log
 		if err := cmd.Start(); err != nil {
 			log.Close()
@@ -146,7 +146,7 @@ func TestStage08PaymentSaga(t *testing.T) {
 		return stop, path
 	}
 	tradeWorker := func(attempt string) func() {
-		stop, _ := worker("trade-worker", attempt)
+		stop, _ := worker("trade-worker", attempt, stage08TradeEnv())
 		awaitStage08(t, ctx, "Trade worker ready", func() bool {
 			res, err := client.Get("http://" + os.Getenv("WORKER_HEALTH_ADDR") + "/health/ready")
 			if err != nil {
@@ -158,8 +158,7 @@ func TestStage08PaymentSaga(t *testing.T) {
 		return stop
 	}
 	paymentWorker := func(attempt string) (func(), string) {
-		return worker("payment-worker", attempt, "MYSQL_DATABASE="+os.Getenv("HMDP_STAGE08_PAYMENT_DB"),
-			"MYSQL_USER="+os.Getenv("HMDP_STAGE08_PAYMENT_USER"), "MYSQL_PASSWORD="+os.Getenv("HMDP_STAGE08_PAYMENT_PASSWORD"))
+		return worker("payment-worker", attempt, stage08PaymentEnv())
 	}
 	broker := kafka.TCP(strings.Split(os.Getenv("KAFKA_BROKERS"), ",")...)
 	publish := func(topic string, event paymentsaga.Event) {
@@ -276,10 +275,9 @@ func TestStage08PaymentSaga(t *testing.T) {
 		}
 		replay := exec.CommandContext(ctx, filepath.Join(work, "payment-worker"), "replay-payment", "-task", "refund",
 			"-id", payments[0], "-operator", "test-operator", "-reason", "removed refund fault")
-		replay.Env = append(os.Environ(), "MYSQL_DATABASE="+os.Getenv("HMDP_STAGE08_PAYMENT_DB"),
-			"MYSQL_USER="+os.Getenv("HMDP_STAGE08_PAYMENT_USER"), "MYSQL_PASSWORD="+os.Getenv("HMDP_STAGE08_PAYMENT_PASSWORD"))
-		if output, err := replay.CombinedOutput(); err != nil {
-			t.Fatalf("replay refund: %v %s", err, output)
+		replay.Env = stage08PaymentEnv()
+		if err := replay.Run(); err != nil {
+			t.Fatal("manual refund replay failed")
 		}
 		if number(paymentDB, "SELECT COUNT(*) FROM payment_retry_audit WHERE task='refund' AND task_id=? AND operator='test-operator'", payments[0]) != 1 {
 			t.Fatal("manual refund replay missing audit")

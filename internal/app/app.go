@@ -32,6 +32,11 @@ func RunAPI(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 }
 
 func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, startWorkers bool) (runErr error) {
+	if startWorkers {
+		if err := validateLegacySocialWorker(cfg); err != nil {
+			return err
+		}
+	}
 	stopTracing, err := observability.StartTracing(ctx, "hmdp-api", cfg.TraceEndpoint, cfg.TraceSampleRatio)
 	if err != nil {
 		return err
@@ -181,12 +186,25 @@ func AuditSeckill(ctx context.Context, cfg config.Config, logger *slog.Logger, v
 }
 
 func RepairSeckill(ctx context.Context, cfg config.Config, logger *slog.Logger, id string, apply bool) (_ seckill.RepairResult, repairErr error) {
+	restock := apply && cfg.TradeRestockEnabled
+	if restock {
+		if err := validateTradeRedemption(cfg); err != nil {
+			return seckill.RepairResult{}, err
+		}
+	}
 	deps, err := openClients(cfg, false)
 	if err != nil {
 		return seckill.RepairResult{}, err
 	}
 	defer func() { repairErr = errors.Join(repairErr, deps.close()) }()
-	return deps.seckillService(cfg, logger).RepairCompensation(ctx, id, apply)
+	orders := deps.seckillService(cfg, logger)
+	if restock {
+		vouchers := voucher.New(deps.mysql, logger, cfg.VoucherAdminUserID, orders)
+		if err := configureTradePayment(ctx, cfg, orders, vouchers); err != nil {
+			return seckill.RepairResult{}, err
+		}
+	}
+	return orders.RepairCompensation(ctx, id, apply)
 }
 
 func ReconcileSeckillTransfers(ctx context.Context, cfg config.Config, logger *slog.Logger, id uint64, apply bool) (_ seckill.StockTransferReconciliation, runErr error) {

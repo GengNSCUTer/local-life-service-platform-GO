@@ -63,16 +63,27 @@ func main() {
 	})
 	defer rpc.Stop()
 	logx.Must(deployment.ConfigureRPCServer(rpc))
-	rpc.AddUnaryInterceptors(registry.Server, func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+	rpc.AddUnaryInterceptors(registry.Server, simulationAuth(cfg.CallerToken))
+
+	stopJournals, err := startJournalServer(payments, registry)
+	logx.Must(err)
+	defer stopJournals()
+	logx.Infof("starting simulated Payment RPC at %s", cfg.ListenOn)
+	rpc.Start()
+}
+
+func simulationAuth(token string) grpc.UnaryServerInterceptor {
+	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+		if info.FullMethod == paymentpb.Payment_BatchGetJournals_FullMethodName {
+			return nil, status.Error(codes.PermissionDenied, "journal listener required")
+		}
 		if deployment.KubernetesHealthCheck(info.FullMethod) {
 			return next(ctx, req)
 		}
 		values := metadata.ValueFromIncomingContext(ctx, auth.CallerTokenMetadata)
-		if len(values) != 1 || subtle.ConstantTimeCompare([]byte(values[0]), []byte(cfg.CallerToken)) != 1 {
+		if len(values) != 1 || subtle.ConstantTimeCompare([]byte(values[0]), []byte(token)) != 1 {
 			return nil, status.Error(codes.PermissionDenied, "simulation caller required")
 		}
 		return next(ctx, req)
-	})
-	logx.Infof("starting simulated Payment RPC at %s", cfg.ListenOn)
-	rpc.Start()
+	}
 }

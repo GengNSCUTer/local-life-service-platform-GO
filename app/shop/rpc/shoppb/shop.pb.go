@@ -341,6 +341,218 @@ func (x *NearbyRequest) GetPage() uint32 {
 	return 0
 }
 
+type NearbyCandidatesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TypeId        uint64                 `protobuf:"varint,1,opt,name=type_id,json=typeId,proto3" json:"type_id,omitempty"`
+	X             float64                `protobuf:"fixed64,2,opt,name=x,proto3" json:"x,omitempty"`
+	Y             float64                `protobuf:"fixed64,3,opt,name=y,proto3" json:"y,omitempty"`
+	MinPrice      *uint64                `protobuf:"varint,4,opt,name=min_price,json=minPrice,proto3,oneof" json:"min_price,omitempty"`
+	MaxPrice      *uint64                `protobuf:"varint,5,opt,name=max_price,json=maxPrice,proto3,oneof" json:"max_price,omitempty"`
+	UseFrom       string                 `protobuf:"bytes,6,opt,name=use_from,json=useFrom,proto3" json:"use_from,omitempty"`
+	UseUntil      string                 `protobuf:"bytes,7,opt,name=use_until,json=useUntil,proto3" json:"use_until,omitempty"`
+	Cursor        string                 `protobuf:"bytes,8,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NearbyCandidatesRequest) Reset() {
+	*x = NearbyCandidatesRequest{}
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NearbyCandidatesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NearbyCandidatesRequest) ProtoMessage() {}
+
+func (x *NearbyCandidatesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NearbyCandidatesRequest.ProtoReflect.Descriptor instead.
+func (*NearbyCandidatesRequest) Descriptor() ([]byte, []int) {
+	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *NearbyCandidatesRequest) GetTypeId() uint64 {
+	if x != nil {
+		return x.TypeId
+	}
+	return 0
+}
+
+func (x *NearbyCandidatesRequest) GetX() float64 {
+	if x != nil {
+		return x.X
+	}
+	return 0
+}
+
+func (x *NearbyCandidatesRequest) GetY() float64 {
+	if x != nil {
+		return x.Y
+	}
+	return 0
+}
+
+func (x *NearbyCandidatesRequest) GetMinPrice() uint64 {
+	if x != nil && x.MinPrice != nil {
+		return *x.MinPrice
+	}
+	return 0
+}
+
+func (x *NearbyCandidatesRequest) GetMaxPrice() uint64 {
+	if x != nil && x.MaxPrice != nil {
+		return *x.MaxPrice
+	}
+	return 0
+}
+
+func (x *NearbyCandidatesRequest) GetUseFrom() string {
+	if x != nil {
+		return x.UseFrom
+	}
+	return ""
+}
+
+func (x *NearbyCandidatesRequest) GetUseUntil() string {
+	if x != nil {
+		return x.UseUntil
+	}
+	return ""
+}
+
+func (x *NearbyCandidatesRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+type NearbyCandidate struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Shop          *Record                `protobuf:"bytes,1,opt,name=shop,proto3" json:"shop,omitempty"`
+	Distance      float64                `protobuf:"fixed64,2,opt,name=distance,proto3" json:"distance,omitempty"` // Meters from the requested coordinates.
+	Cursor        string                 `protobuf:"bytes,3,opt,name=cursor,proto3" json:"cursor,omitempty"`       // Resume after this shop when the gateway fills a page early.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NearbyCandidate) Reset() {
+	*x = NearbyCandidate{}
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NearbyCandidate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NearbyCandidate) ProtoMessage() {}
+
+func (x *NearbyCandidate) ProtoReflect() protoreflect.Message {
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NearbyCandidate.ProtoReflect.Descriptor instead.
+func (*NearbyCandidate) Descriptor() ([]byte, []int) {
+	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *NearbyCandidate) GetShop() *Record {
+	if x != nil {
+		return x.Shop
+	}
+	return nil
+}
+
+func (x *NearbyCandidate) GetDistance() float64 {
+	if x != nil {
+		return x.Distance
+	}
+	return 0
+}
+
+func (x *NearbyCandidate) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+type NearbyCandidatesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*NearbyCandidate     `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	NextCursor    string                 `protobuf:"bytes,2,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"` // Resume after all scanned shops, even if items is empty.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NearbyCandidatesResponse) Reset() {
+	*x = NearbyCandidatesResponse{}
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NearbyCandidatesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NearbyCandidatesResponse) ProtoMessage() {}
+
+func (x *NearbyCandidatesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NearbyCandidatesResponse.ProtoReflect.Descriptor instead.
+func (*NearbyCandidatesResponse) Descriptor() ([]byte, []int) {
+	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *NearbyCandidatesResponse) GetItems() []*NearbyCandidate {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+func (x *NearbyCandidatesResponse) GetNextCursor() string {
+	if x != nil {
+		return x.NextCursor
+	}
+	return ""
+}
+
 type WriteRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -359,7 +571,7 @@ type WriteRequest struct {
 
 func (x *WriteRequest) Reset() {
 	*x = WriteRequest{}
-	mi := &file_app_shop_rpc_shop_proto_msgTypes[6]
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -371,7 +583,7 @@ func (x *WriteRequest) String() string {
 func (*WriteRequest) ProtoMessage() {}
 
 func (x *WriteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_app_shop_rpc_shop_proto_msgTypes[6]
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -384,7 +596,7 @@ func (x *WriteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteRequest.ProtoReflect.Descriptor instead.
 func (*WriteRequest) Descriptor() ([]byte, []int) {
-	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{6}
+	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *WriteRequest) GetId() uint64 {
@@ -480,7 +692,7 @@ type Record struct {
 
 func (x *Record) Reset() {
 	*x = Record{}
-	mi := &file_app_shop_rpc_shop_proto_msgTypes[7]
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -492,7 +704,7 @@ func (x *Record) String() string {
 func (*Record) ProtoMessage() {}
 
 func (x *Record) ProtoReflect() protoreflect.Message {
-	mi := &file_app_shop_rpc_shop_proto_msgTypes[7]
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -505,7 +717,7 @@ func (x *Record) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Record.ProtoReflect.Descriptor instead.
 func (*Record) Descriptor() ([]byte, []int) {
-	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{7}
+	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Record) GetId() uint64 {
@@ -625,7 +837,7 @@ type ShopType struct {
 
 func (x *ShopType) Reset() {
 	*x = ShopType{}
-	mi := &file_app_shop_rpc_shop_proto_msgTypes[8]
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -637,7 +849,7 @@ func (x *ShopType) String() string {
 func (*ShopType) ProtoMessage() {}
 
 func (x *ShopType) ProtoReflect() protoreflect.Message {
-	mi := &file_app_shop_rpc_shop_proto_msgTypes[8]
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -650,7 +862,7 @@ func (x *ShopType) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShopType.ProtoReflect.Descriptor instead.
 func (*ShopType) Descriptor() ([]byte, []int) {
-	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{8}
+	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ShopType) GetId() uint64 {
@@ -690,7 +902,7 @@ type TypesResponse struct {
 
 func (x *TypesResponse) Reset() {
 	*x = TypesResponse{}
-	mi := &file_app_shop_rpc_shop_proto_msgTypes[9]
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -702,7 +914,7 @@ func (x *TypesResponse) String() string {
 func (*TypesResponse) ProtoMessage() {}
 
 func (x *TypesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_app_shop_rpc_shop_proto_msgTypes[9]
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -715,7 +927,7 @@ func (x *TypesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TypesResponse.ProtoReflect.Descriptor instead.
 func (*TypesResponse) Descriptor() ([]byte, []int) {
-	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{9}
+	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *TypesResponse) GetItems() []*ShopType {
@@ -734,7 +946,7 @@ type RecordsResponse struct {
 
 func (x *RecordsResponse) Reset() {
 	*x = RecordsResponse{}
-	mi := &file_app_shop_rpc_shop_proto_msgTypes[10]
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -746,7 +958,7 @@ func (x *RecordsResponse) String() string {
 func (*RecordsResponse) ProtoMessage() {}
 
 func (x *RecordsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_app_shop_rpc_shop_proto_msgTypes[10]
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -759,7 +971,7 @@ func (x *RecordsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordsResponse.ProtoReflect.Descriptor instead.
 func (*RecordsResponse) Descriptor() ([]byte, []int) {
-	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{10}
+	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *RecordsResponse) GetItems() []*Record {
@@ -779,7 +991,7 @@ type NearbyItem struct {
 
 func (x *NearbyItem) Reset() {
 	*x = NearbyItem{}
-	mi := &file_app_shop_rpc_shop_proto_msgTypes[11]
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -791,7 +1003,7 @@ func (x *NearbyItem) String() string {
 func (*NearbyItem) ProtoMessage() {}
 
 func (x *NearbyItem) ProtoReflect() protoreflect.Message {
-	mi := &file_app_shop_rpc_shop_proto_msgTypes[11]
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -804,7 +1016,7 @@ func (x *NearbyItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NearbyItem.ProtoReflect.Descriptor instead.
 func (*NearbyItem) Descriptor() ([]byte, []int) {
-	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{11}
+	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *NearbyItem) GetShop() *Record {
@@ -830,7 +1042,7 @@ type NearbyResponse struct {
 
 func (x *NearbyResponse) Reset() {
 	*x = NearbyResponse{}
-	mi := &file_app_shop_rpc_shop_proto_msgTypes[12]
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -842,7 +1054,7 @@ func (x *NearbyResponse) String() string {
 func (*NearbyResponse) ProtoMessage() {}
 
 func (x *NearbyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_app_shop_rpc_shop_proto_msgTypes[12]
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -855,7 +1067,7 @@ func (x *NearbyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NearbyResponse.ProtoReflect.Descriptor instead.
 func (*NearbyResponse) Descriptor() ([]byte, []int) {
-	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{12}
+	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *NearbyResponse) GetItems() []*NearbyItem {
@@ -875,7 +1087,7 @@ type UVRequest struct {
 
 func (x *UVRequest) Reset() {
 	*x = UVRequest{}
-	mi := &file_app_shop_rpc_shop_proto_msgTypes[13]
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -887,7 +1099,7 @@ func (x *UVRequest) String() string {
 func (*UVRequest) ProtoMessage() {}
 
 func (x *UVRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_app_shop_rpc_shop_proto_msgTypes[13]
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -900,7 +1112,7 @@ func (x *UVRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UVRequest.ProtoReflect.Descriptor instead.
 func (*UVRequest) Descriptor() ([]byte, []int) {
-	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{13}
+	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *UVRequest) GetDate() string {
@@ -926,7 +1138,7 @@ type UVResponse struct {
 
 func (x *UVResponse) Reset() {
 	*x = UVResponse{}
-	mi := &file_app_shop_rpc_shop_proto_msgTypes[14]
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -938,7 +1150,7 @@ func (x *UVResponse) String() string {
 func (*UVResponse) ProtoMessage() {}
 
 func (x *UVResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_app_shop_rpc_shop_proto_msgTypes[14]
+	mi := &file_app_shop_rpc_shop_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -951,7 +1163,7 @@ func (x *UVResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UVResponse.ProtoReflect.Descriptor instead.
 func (*UVResponse) Descriptor() ([]byte, []int) {
-	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{14}
+	return file_app_shop_rpc_shop_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *UVResponse) GetCount() int64 {
@@ -984,7 +1196,28 @@ const file_app_shop_rpc_shop_proto_rawDesc = "" +
 	"\atype_id\x18\x01 \x01(\x04R\x06typeId\x12\f\n" +
 	"\x01x\x18\x02 \x01(\x01R\x01x\x12\f\n" +
 	"\x01y\x18\x03 \x01(\x01R\x01y\x12\x12\n" +
-	"\x04page\x18\x04 \x01(\rR\x04page\"\xf4\x02\n" +
+	"\x04page\x18\x04 \x01(\rR\x04page\"\xfe\x01\n" +
+	"\x17NearbyCandidatesRequest\x12\x17\n" +
+	"\atype_id\x18\x01 \x01(\x04R\x06typeId\x12\f\n" +
+	"\x01x\x18\x02 \x01(\x01R\x01x\x12\f\n" +
+	"\x01y\x18\x03 \x01(\x01R\x01y\x12 \n" +
+	"\tmin_price\x18\x04 \x01(\x04H\x00R\bminPrice\x88\x01\x01\x12 \n" +
+	"\tmax_price\x18\x05 \x01(\x04H\x01R\bmaxPrice\x88\x01\x01\x12\x19\n" +
+	"\buse_from\x18\x06 \x01(\tR\auseFrom\x12\x1b\n" +
+	"\tuse_until\x18\a \x01(\tR\buseUntil\x12\x16\n" +
+	"\x06cursor\x18\b \x01(\tR\x06cursorB\f\n" +
+	"\n" +
+	"_min_priceB\f\n" +
+	"\n" +
+	"_max_price\"o\n" +
+	"\x0fNearbyCandidate\x12(\n" +
+	"\x04shop\x18\x01 \x01(\v2\x14.hmdp.shop.v1.RecordR\x04shop\x12\x1a\n" +
+	"\bdistance\x18\x02 \x01(\x01R\bdistance\x12\x16\n" +
+	"\x06cursor\x18\x03 \x01(\tR\x06cursor\"p\n" +
+	"\x18NearbyCandidatesResponse\x123\n" +
+	"\x05items\x18\x01 \x03(\v2\x1d.hmdp.shop.v1.NearbyCandidateR\x05items\x12\x1f\n" +
+	"\vnext_cursor\x18\x02 \x01(\tR\n" +
+	"nextCursor\"\xf4\x02\n" +
 	"\fWriteRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x17\n" +
 	"\x04name\x18\x02 \x01(\tH\x00R\x04name\x88\x01\x01\x12\x1c\n" +
@@ -1059,12 +1292,13 @@ const file_app_shop_rpc_shop_proto_rawDesc = "" +
 	"\ashop_id\x18\x02 \x01(\x04R\x06shopId\"\"\n" +
 	"\n" +
 	"UVResponse\x12\x14\n" +
-	"\x05count\x18\x01 \x01(\x03R\x05count2\xf8\x03\n" +
+	"\x05count\x18\x01 \x01(\x03R\x05count2\xdb\x04\n" +
 	"\x04Shop\x12;\n" +
 	"\x06Detail\x12\x1b.hmdp.shop.v1.DetailRequest\x1a\x14.hmdp.shop.v1.Record\x129\n" +
 	"\x05Types\x12\x13.hmdp.shop.v1.Empty\x1a\x1b.hmdp.shop.v1.TypesResponse\x12@\n" +
 	"\x04List\x12\x19.hmdp.shop.v1.ListRequest\x1a\x1d.hmdp.shop.v1.RecordsResponse\x12C\n" +
-	"\x06Nearby\x12\x1b.hmdp.shop.v1.NearbyRequest\x1a\x1c.hmdp.shop.v1.NearbyResponse\x12:\n" +
+	"\x06Nearby\x12\x1b.hmdp.shop.v1.NearbyRequest\x1a\x1c.hmdp.shop.v1.NearbyResponse\x12a\n" +
+	"\x10NearbyCandidates\x12%.hmdp.shop.v1.NearbyCandidatesRequest\x1a&.hmdp.shop.v1.NearbyCandidatesResponse\x12:\n" +
 	"\x06Create\x12\x1a.hmdp.shop.v1.WriteRequest\x1a\x14.hmdp.shop.v1.ShopID\x129\n" +
 	"\x06Update\x12\x1a.hmdp.shop.v1.WriteRequest\x1a\x13.hmdp.shop.v1.Empty\x12<\n" +
 	"\aDailyUV\x12\x17.hmdp.shop.v1.UVRequest\x1a\x18.hmdp.shop.v1.UVResponse\x12<\n" +
@@ -1083,50 +1317,57 @@ func file_app_shop_rpc_shop_proto_rawDescGZIP() []byte {
 	return file_app_shop_rpc_shop_proto_rawDescData
 }
 
-var file_app_shop_rpc_shop_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_app_shop_rpc_shop_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_app_shop_rpc_shop_proto_goTypes = []any{
-	(*Empty)(nil),           // 0: hmdp.shop.v1.Empty
-	(*ShopID)(nil),          // 1: hmdp.shop.v1.ShopID
-	(*ExistsResponse)(nil),  // 2: hmdp.shop.v1.ExistsResponse
-	(*DetailRequest)(nil),   // 3: hmdp.shop.v1.DetailRequest
-	(*ListRequest)(nil),     // 4: hmdp.shop.v1.ListRequest
-	(*NearbyRequest)(nil),   // 5: hmdp.shop.v1.NearbyRequest
-	(*WriteRequest)(nil),    // 6: hmdp.shop.v1.WriteRequest
-	(*Record)(nil),          // 7: hmdp.shop.v1.Record
-	(*ShopType)(nil),        // 8: hmdp.shop.v1.ShopType
-	(*TypesResponse)(nil),   // 9: hmdp.shop.v1.TypesResponse
-	(*RecordsResponse)(nil), // 10: hmdp.shop.v1.RecordsResponse
-	(*NearbyItem)(nil),      // 11: hmdp.shop.v1.NearbyItem
-	(*NearbyResponse)(nil),  // 12: hmdp.shop.v1.NearbyResponse
-	(*UVRequest)(nil),       // 13: hmdp.shop.v1.UVRequest
-	(*UVResponse)(nil),      // 14: hmdp.shop.v1.UVResponse
+	(*Empty)(nil),                    // 0: hmdp.shop.v1.Empty
+	(*ShopID)(nil),                   // 1: hmdp.shop.v1.ShopID
+	(*ExistsResponse)(nil),           // 2: hmdp.shop.v1.ExistsResponse
+	(*DetailRequest)(nil),            // 3: hmdp.shop.v1.DetailRequest
+	(*ListRequest)(nil),              // 4: hmdp.shop.v1.ListRequest
+	(*NearbyRequest)(nil),            // 5: hmdp.shop.v1.NearbyRequest
+	(*NearbyCandidatesRequest)(nil),  // 6: hmdp.shop.v1.NearbyCandidatesRequest
+	(*NearbyCandidate)(nil),          // 7: hmdp.shop.v1.NearbyCandidate
+	(*NearbyCandidatesResponse)(nil), // 8: hmdp.shop.v1.NearbyCandidatesResponse
+	(*WriteRequest)(nil),             // 9: hmdp.shop.v1.WriteRequest
+	(*Record)(nil),                   // 10: hmdp.shop.v1.Record
+	(*ShopType)(nil),                 // 11: hmdp.shop.v1.ShopType
+	(*TypesResponse)(nil),            // 12: hmdp.shop.v1.TypesResponse
+	(*RecordsResponse)(nil),          // 13: hmdp.shop.v1.RecordsResponse
+	(*NearbyItem)(nil),               // 14: hmdp.shop.v1.NearbyItem
+	(*NearbyResponse)(nil),           // 15: hmdp.shop.v1.NearbyResponse
+	(*UVRequest)(nil),                // 16: hmdp.shop.v1.UVRequest
+	(*UVResponse)(nil),               // 17: hmdp.shop.v1.UVResponse
 }
 var file_app_shop_rpc_shop_proto_depIdxs = []int32{
-	8,  // 0: hmdp.shop.v1.TypesResponse.items:type_name -> hmdp.shop.v1.ShopType
-	7,  // 1: hmdp.shop.v1.RecordsResponse.items:type_name -> hmdp.shop.v1.Record
-	7,  // 2: hmdp.shop.v1.NearbyItem.shop:type_name -> hmdp.shop.v1.Record
-	11, // 3: hmdp.shop.v1.NearbyResponse.items:type_name -> hmdp.shop.v1.NearbyItem
-	3,  // 4: hmdp.shop.v1.Shop.Detail:input_type -> hmdp.shop.v1.DetailRequest
-	0,  // 5: hmdp.shop.v1.Shop.Types:input_type -> hmdp.shop.v1.Empty
-	4,  // 6: hmdp.shop.v1.Shop.List:input_type -> hmdp.shop.v1.ListRequest
-	5,  // 7: hmdp.shop.v1.Shop.Nearby:input_type -> hmdp.shop.v1.NearbyRequest
-	6,  // 8: hmdp.shop.v1.Shop.Create:input_type -> hmdp.shop.v1.WriteRequest
-	6,  // 9: hmdp.shop.v1.Shop.Update:input_type -> hmdp.shop.v1.WriteRequest
-	13, // 10: hmdp.shop.v1.Shop.DailyUV:input_type -> hmdp.shop.v1.UVRequest
-	1,  // 11: hmdp.shop.v1.Shop.Exists:input_type -> hmdp.shop.v1.ShopID
-	7,  // 12: hmdp.shop.v1.Shop.Detail:output_type -> hmdp.shop.v1.Record
-	9,  // 13: hmdp.shop.v1.Shop.Types:output_type -> hmdp.shop.v1.TypesResponse
-	10, // 14: hmdp.shop.v1.Shop.List:output_type -> hmdp.shop.v1.RecordsResponse
-	12, // 15: hmdp.shop.v1.Shop.Nearby:output_type -> hmdp.shop.v1.NearbyResponse
-	1,  // 16: hmdp.shop.v1.Shop.Create:output_type -> hmdp.shop.v1.ShopID
-	0,  // 17: hmdp.shop.v1.Shop.Update:output_type -> hmdp.shop.v1.Empty
-	14, // 18: hmdp.shop.v1.Shop.DailyUV:output_type -> hmdp.shop.v1.UVResponse
-	2,  // 19: hmdp.shop.v1.Shop.Exists:output_type -> hmdp.shop.v1.ExistsResponse
-	12, // [12:20] is the sub-list for method output_type
-	4,  // [4:12] is the sub-list for method input_type
-	4,  // [4:4] is the sub-list for extension type_name
-	4,  // [4:4] is the sub-list for extension extendee
-	0,  // [0:4] is the sub-list for field type_name
+	10, // 0: hmdp.shop.v1.NearbyCandidate.shop:type_name -> hmdp.shop.v1.Record
+	7,  // 1: hmdp.shop.v1.NearbyCandidatesResponse.items:type_name -> hmdp.shop.v1.NearbyCandidate
+	11, // 2: hmdp.shop.v1.TypesResponse.items:type_name -> hmdp.shop.v1.ShopType
+	10, // 3: hmdp.shop.v1.RecordsResponse.items:type_name -> hmdp.shop.v1.Record
+	10, // 4: hmdp.shop.v1.NearbyItem.shop:type_name -> hmdp.shop.v1.Record
+	14, // 5: hmdp.shop.v1.NearbyResponse.items:type_name -> hmdp.shop.v1.NearbyItem
+	3,  // 6: hmdp.shop.v1.Shop.Detail:input_type -> hmdp.shop.v1.DetailRequest
+	0,  // 7: hmdp.shop.v1.Shop.Types:input_type -> hmdp.shop.v1.Empty
+	4,  // 8: hmdp.shop.v1.Shop.List:input_type -> hmdp.shop.v1.ListRequest
+	5,  // 9: hmdp.shop.v1.Shop.Nearby:input_type -> hmdp.shop.v1.NearbyRequest
+	6,  // 10: hmdp.shop.v1.Shop.NearbyCandidates:input_type -> hmdp.shop.v1.NearbyCandidatesRequest
+	9,  // 11: hmdp.shop.v1.Shop.Create:input_type -> hmdp.shop.v1.WriteRequest
+	9,  // 12: hmdp.shop.v1.Shop.Update:input_type -> hmdp.shop.v1.WriteRequest
+	16, // 13: hmdp.shop.v1.Shop.DailyUV:input_type -> hmdp.shop.v1.UVRequest
+	1,  // 14: hmdp.shop.v1.Shop.Exists:input_type -> hmdp.shop.v1.ShopID
+	10, // 15: hmdp.shop.v1.Shop.Detail:output_type -> hmdp.shop.v1.Record
+	12, // 16: hmdp.shop.v1.Shop.Types:output_type -> hmdp.shop.v1.TypesResponse
+	13, // 17: hmdp.shop.v1.Shop.List:output_type -> hmdp.shop.v1.RecordsResponse
+	15, // 18: hmdp.shop.v1.Shop.Nearby:output_type -> hmdp.shop.v1.NearbyResponse
+	8,  // 19: hmdp.shop.v1.Shop.NearbyCandidates:output_type -> hmdp.shop.v1.NearbyCandidatesResponse
+	1,  // 20: hmdp.shop.v1.Shop.Create:output_type -> hmdp.shop.v1.ShopID
+	0,  // 21: hmdp.shop.v1.Shop.Update:output_type -> hmdp.shop.v1.Empty
+	17, // 22: hmdp.shop.v1.Shop.DailyUV:output_type -> hmdp.shop.v1.UVResponse
+	2,  // 23: hmdp.shop.v1.Shop.Exists:output_type -> hmdp.shop.v1.ExistsResponse
+	15, // [15:24] is the sub-list for method output_type
+	6,  // [6:15] is the sub-list for method input_type
+	6,  // [6:6] is the sub-list for extension type_name
+	6,  // [6:6] is the sub-list for extension extendee
+	0,  // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_app_shop_rpc_shop_proto_init() }
@@ -1135,15 +1376,16 @@ func file_app_shop_rpc_shop_proto_init() {
 		return
 	}
 	file_app_shop_rpc_shop_proto_msgTypes[6].OneofWrappers = []any{}
-	file_app_shop_rpc_shop_proto_msgTypes[7].OneofWrappers = []any{}
-	file_app_shop_rpc_shop_proto_msgTypes[8].OneofWrappers = []any{}
+	file_app_shop_rpc_shop_proto_msgTypes[9].OneofWrappers = []any{}
+	file_app_shop_rpc_shop_proto_msgTypes[10].OneofWrappers = []any{}
+	file_app_shop_rpc_shop_proto_msgTypes[11].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_app_shop_rpc_shop_proto_rawDesc), len(file_app_shop_rpc_shop_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   15,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

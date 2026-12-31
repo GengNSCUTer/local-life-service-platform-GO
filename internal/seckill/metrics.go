@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strconv"
 	"time"
 
@@ -17,8 +18,13 @@ const (
 )
 
 type metrics struct {
+	admission      *admissionMetrics
+	hotRejections  *prometheus.CounterVec
 	operations     *prometheus.HistogramVec
 	steps          *prometheus.HistogramVec
+	windows        *prometheus.CounterVec
+	consumerConfig *prometheus.GaugeVec
+	claimErrors    *prometheus.CounterVec
 	ages           *prometheus.HistogramVec
 	retries        *prometheus.CounterVec
 	workers        *prometheus.GaugeVec
@@ -43,6 +49,15 @@ func (s *Service) RegisterMetrics(reg prometheus.Registerer, withWorkers bool) {
 			Name: "hmdp_seckill_step_duration_seconds", Help: "Worker step duration in seconds, by outcome.",
 			Buckets: []float64{.0001, .00025, .0005, .001, .002, .004, .008, .012, .016, .024, .032, .048, .064, .096, .128, .192, .256, .384, .512, .768, 1, 2, 5},
 		}, []string{"step", "outcome"}),
+		consumerConfig: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "hmdp_seckill_order_consumer_config", Help: "Effective per-member slots, per-partition window, batch mode and fill deadline. Zero slots selects the legacy reader.",
+		}, []string{"setting"}),
+		windows: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hmdp_seckill_order_windows_total", Help: "Nonempty MySQL batch windows by size, capacity reached and batch decision, before offset commit.",
+		}, []string{"size", "full", "decision"}),
+		claimErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hmdp_seckill_relay_claim_errors_total", Help: "Relay claim failures by returned error type.",
+		}, []string{"reason"}),
 		ages: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "hmdp_seckill_order_age_seconds", Help: "Elapsed wall time in seconds between order processing milestones.",
 			Buckets: []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2, 3, 5, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1800, 3600, 7200},
@@ -82,11 +97,34 @@ func (s *Service) RegisterMetrics(reg prometheus.Registerer, withWorkers bool) {
 		}, []string{"status"}),
 	}
 	reg.MustRegister(m.operations)
+	m.hotRejections = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "hmdp_seckill_admission_hot_rejections_total", Help: "New hot voucher submissions rejected by a soft limit, also counted in the corresponding overload outcome.",
+	}, []string{"reason"})
+	for _, reason := range []string{"outbox", "pending", "age"} {
+		m.hotRejections.WithLabelValues(reason)
+	}
+	settings := prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "hmdp_seckill_admission_config", Help: "Configured hard and hot limits, voucher ID and enabled admission policies. Ages are in milliseconds.",
+	}, []string{"setting"})
+	reg.MustRegister(settings, m.hotRejections)
+	a := s.admission
+	settings.WithLabelValues("pending").Set(float64(a.PendingLimit))
+	settings.WithLabelValues("outbox").Set(float64(a.OutboxLimit))
+	settings.WithLabelValues("age_ms").Set(float64(a.MaxPendingAge.Milliseconds()))
+	settings.WithLabelValues("hot_voucher").Set(float64(a.HotVoucher))
+	settings.WithLabelValues("hot_pending").Set(float64(a.HotPending))
+	settings.WithLabelValues("hot_outbox").Set(float64(a.HotOutbox))
+	settings.WithLabelValues("hot_age_ms").Set(float64(a.HotAge.Milliseconds()))
+	settings.WithLabelValues("reserve_enabled").Set(boolValue(a.ReserveEnabled))
+	settings.WithLabelValues("adaptive_enabled").Set(boolValue(a.AdaptiveEnabled))
+	if s.feedback != nil {
+		m.admission = registerAdmissionMetrics(reg, a.PendingLimit)
+	}
 	s.metrics = m
 	if !withWorkers {
 		return
 	}
-	reg.MustRegister(m.steps, m.ages, m.retries, m.workers, m.queues, m.shardQueues, m.shardDelay, m.pendingAge, m.shardUp, m.outboxDueDelay, m.lag, m.fresh, m.audits)
+	reg.MustRegister(m.consumerConfig, m.windows, m.claimErrors, m.steps, m.ages, m.retries, m.workers, m.queues, m.shardQueues, m.shardDelay, m.pendingAge, m.shardUp, m.outboxDueDelay, m.lag, m.fresh, m.audits)
 	for _, source := range []string{"redis", "kafka", "inventory"} {
 		m.fresh.WithLabelValues(source).Set(0)
 	}
@@ -94,6 +132,27 @@ func (s *Service) RegisterMetrics(reg prometheus.Registerer, withWorkers bool) {
 		m.audits.WithLabelValues(status).Add(0)
 	}
 	m.operations.WithLabelValues("mysql_dlq_audit", "manual_review")
+}
+
+func boolValue(enabled bool) float64 {
+	if enabled {
+		return 1
+	}
+	return 0
+}
+
+func (s *Service) observeHotRejection(outcome string) {
+	if s.metrics == nil {
+		return
+	}
+	switch outcome {
+	case "overloaded":
+		s.metrics.hotRejections.WithLabelValues("outbox").Inc()
+	case "pending_overloaded":
+		s.metrics.hotRejections.WithLabelValues("pending").Inc()
+	case "pending_age_overloaded":
+		s.metrics.hotRejections.WithLabelValues("age").Inc()
+	}
 }
 
 func (s *Service) observe(start time.Time, operation, outcome string) {
@@ -105,6 +164,43 @@ func (s *Service) observe(start time.Time, operation, outcome string) {
 func (m *metrics) observeStep(start time.Time, step, outcome string) {
 	if m != nil {
 		m.steps.WithLabelValues(step, outcome).Observe(time.Since(start).Seconds())
+	}
+}
+
+func (m *metrics) observeOrderConfig(slots, window int, mysqlBatch bool) {
+	if m == nil {
+		return
+	}
+	var batch, fillMS float64
+	if window > 1 {
+		fillMS = float64(orderFillTimeout.Milliseconds())
+		if mysqlBatch {
+			batch = 1
+		}
+	}
+	m.consumerConfig.WithLabelValues("slots").Set(float64(slots))
+	m.consumerConfig.WithLabelValues("window").Set(float64(window))
+	m.consumerConfig.WithLabelValues("mysql_batch").Set(batch)
+	m.consumerConfig.WithLabelValues("fill_ms").Set(fillMS)
+}
+
+func (m *metrics) observeWindow(size, limit int, decision batchDecision) {
+	if m != nil {
+		m.windows.WithLabelValues(strconv.Itoa(size), strconv.FormatBool(size == limit), string(decision)).Inc()
+	}
+}
+
+func claimErrorReason(err error) string {
+	var network net.Error
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.As(err, &network) && network.Timeout():
+		return "network_timeout"
+	default:
+		return "other"
 	}
 }
 
@@ -306,6 +402,14 @@ func operationOutcome(err error) string {
 }
 
 func (s *Service) observeOrderConfirmation(event orderEvent, confirmedAt time.Time) {
+	if f := s.feedback; f != nil && orderShard(event.ID) == f.shard {
+		select {
+		case f.queue <- confirmationSample{event.ID, confirmedAt, event.AcceptedAtMS}:
+		default:
+			s.droppedSamples(1)
+		}
+	}
+	recordConfirmation(event, confirmedAt)
 	s.metrics.observeAgeAt(event.CreatedAt, confirmedAt, "reservation_to_confirmed")
 	if event.AcceptedAtMS > 0 {
 		s.metrics.observeAgeAt(time.UnixMilli(event.AcceptedAtMS), confirmedAt, "accepted_to_confirmed")

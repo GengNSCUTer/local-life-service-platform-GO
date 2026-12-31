@@ -1,10 +1,39 @@
 # Sourced after the isolated order fixture starts up.
+order_test_consumer_fixture() {
+    # Keep the requested inputs separate from the effective Worker gauges.
+    printf 'order_concurrency\t%q\norder_window_size\t%q\norder_mysql_batch\t%q\n' \
+        "${KAFKA_ORDER_PROCESS_CONCURRENCY:-0}" "${KAFKA_ORDER_WINDOW_SIZE:-0}" "${KAFKA_ORDER_MYSQL_BATCH:-false}"
+}
+
+# In the RPC fixture port+6 belongs to Trade RPC, not the Gateway.
+order_test_admission_baseline() {
+    printf 'admission_metrics\t1\nreserve_enabled\t%q\nadaptive_enabled\t%q\nhot_voucher\t%q\nhot_pending\t%q\nhot_outbox\t%q\nhot_age\t%q\n' \
+        "${SECKILL_ADMISSION_RESERVE_ENABLED:-false}" "${SECKILL_ADMISSION_ADAPTIVE_ENABLED:-false}" \
+        "${SECKILL_ADMISSION_HOT_VOUCHER:-0}" "${SECKILL_ADMISSION_HOT_PENDING:-0}" \
+        "${SECKILL_ADMISSION_HOT_OUTBOX:-0}" "${SECKILL_ADMISSION_HOT_AGE:-0s}" >> "$work/orders-fixture.tsv"
+    curl -fsS --max-time 2 "http://127.0.0.1:$((port+6))/metrics" > "$work/orders-admission-api.prom"
+    curl -fsS --max-time 2 "http://127.0.0.1:$((port+7))/metrics" > "$work/orders-admission-worker.prom"
+}
+
+# Compare cumulative counts only for a single, uninterrupted sampling run.
+order_test_drain_counts() {
+    local accepted=$1 confirmed=$2 metrics=$3
+    awk -v accepted="$accepted" -v confirmed="$confirmed" '
+        /^hmdp_seckill_order_age_seconds_count\{milestone="accepted_to_confirmed"\} / {counts++; total=$2}
+        /^hmdp_seckill_order_age_seconds_bucket\{milestone="accepted_to_confirmed",le="[+]Inf"\} / {buckets++; inf=$2}
+        END {
+            if (counts>1 || buckets>1 || total+0>accepted || inf+0>accepted || confirmed>accepted) print "mismatch"
+            else if (counts!=1 || buckets!=1 || total+0!=accepted || inf+0!=accepted || confirmed<accepted) print "behind"
+            else print "matched"
+        }' "$metrics"
+}
+
 order_test_profile() {
-    local first=$1 users=$2 activities=$3 partitions=$4 schedule=$5 initial_stock=$6
-    local total=$((users * activities)) workers=${ORDER_TEST_CLIENT_CONCURRENCY:-2048}
+    local users=$1 partitions=$2
+    shift 2
     local interval=${ORDER_TEST_PROFILE_INTERVAL:-10} began=$SECONDS lock_waits lock_ms elapsed next=0
     local confirmed cancelled outbox pending lag progress queues benchmark_exit=0
-    local sent=-1 status=timeout drained_seconds=-1
+    local accepted=-1 status=timeout drained_seconds=-1 drain_retry=0
     local missed_ppm=${ORDER_TEST_ALLOW_MISSED_PPM:-0}
     local restart_at=${ORDER_TEST_RESTART_WORKER_AT:-0} restarted=0
     local restart_mysql_at=${ORDER_TEST_RESTART_MYSQL_AT:-0} mysql_restarted=0
@@ -12,13 +41,26 @@ order_test_profile() {
     [[ "$restart_at" =~ ^(0|[1-9][0-9]*)$ && "$restart_mysql_at" =~ ^(0|[1-9][0-9]*)$ ]]
     read -r lock_waits lock_ms < <(order_test_lock_stats)
     mkdir -p "$work/metrics"
-    local -a record=()
-    if [[ ${ORDER_TEST_ACCEPTED_IDS:-0} == 1 ]]; then record=(-accepted-ids "$work/orders-accepted.tsv"); fi
-    "$work/seckill-bench" -target "http://$HTTP_ADDR" -voucher-id "$first" -vouchers "$activities" \
-        -requests "$total" -workers "$((workers < total ? workers : total))" -schedule "$schedule" \
-        -users "$users" -token-prefix stage7- "${record[@]}" > "$work/orders-http.json" 2> "$work/orders-client.log" &
+    order_test_consumer_fixture >> "$work/orders-fixture.tsv"
+    local accepted_ids=0
+    local -a record=(-request-log "$work/orders-requests.tsv")
+    if [[ ${ORDER_TEST_ACCEPTED_IDS:-0} == 1 || ${ORDER_TEST_CONFIRMATIONS:-0} == 1 ]]; then
+        accepted_ids=1
+        record+=(-accepted-ids "$work/orders-accepted.tsv")
+    fi
+    printf 'accepted_ids\t%s\nallow_missed_ppm\t%s\nconfirmations\t%s\n' \
+        "$accepted_ids" "$missed_ppm" "${ORDER_TEST_CONFIRMATIONS:-0}" >> "$work/orders-fixture.tsv"
+    printf 'redis_sub_shards\t%s\n' "${ORDER_TEST_REDIS_SUB_SHARDS:-0}" >> "$work/orders-fixture.tsv"
+    printf 'restart_worker_at\t%s\nrestart_mysql_at\t%s\n' "$restart_at" "$restart_mysql_at" >> "$work/orders-fixture.tsv"
+    if [[ "$bench_worker" == trade-worker && ${ORDER_TEST_CLUSTER:-0} == 1 &&
+          ${ORDER_TEST_REDIS_SUB_SHARDS:-0} == 0 && "$restart_at" == 0 && "$restart_mysql_at" == 0 ]]; then
+        order_test_admission_baseline
+        began=$SECONDS
+    fi
+    "$work/seckill-bench" -target "http://$HTTP_ADDR" "${order_test_args[@]}" -token-prefix stage7- \
+        "${record[@]}" > "$work/orders-http.json" 2> "$work/orders-client.log" &
     benchmark_pid=$!
-    printf 'elapsed\tconfirmed\tcancelled\toutbox\tpending\tkafka_lag\tlock_waits\tlock_wait_ms\n' > "$work/orders-progress.tsv"
+    printf 'elapsed\tconfirmed\tcancelled\toutbox\tpending\tkafka_lag\tlock_waits\tlock_wait_ms\tworker_generation\n' > "$work/orders-progress.tsv"
     while (( SECONDS - began <= 5400 )); do
         elapsed=$((SECONDS - began))
         if [[ -n "$benchmark_pid" ]] && ! kill -0 "$benchmark_pid" 2>/dev/null; then
@@ -28,31 +70,32 @@ order_test_profile() {
                 status=client_failed
                 break
             fi
-            sent=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["total"]["sent"])' "$work/orders-http.json")
+            accepted=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["total"]["accepted"])' "$work/orders-http.json")
         fi
         progress=$("${mysql[@]}" -BN "$MYSQL_DATABASE" -e \
             "SELECT (SELECT COUNT(*) FROM seckill_orders WHERE status='confirmed'), (SELECT COUNT(*) FROM seckill_orders WHERE status='cancelled')")
         read -r confirmed cancelled <<< "$progress"
-        queues=$(order_test_queues "$first" "$activities")
+        queues=$(order_test_queues "$@")
         read -r outbox pending <<< "$queues"
         local lock_sample waits wait_ms lag_sample
         lock_sample=$(order_test_lock_stats)
         read -r waits wait_ms <<< "$lock_sample"
         order_test_metrics "$elapsed"
         if [[ ${ORDER_TEST_DIAGNOSTICS:-0} == 1 ]]; then
-            order_test_diagnostics "$elapsed" "$first" "$activities"
+            order_test_diagnostics "$elapsed" "$@"
         fi
         lag_sample=$(awk -v partitions="$partitions" '
             /^hmdp_seckill_kafka_lag\{.*topic="hmdp.seckill.order.v1"/ {n++; sum+=$2}
             END {if (n==partitions) print sum; else print "NA"}' "$work/metrics/$elapsed-worker.prom")
         lag=$lag_sample
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$elapsed" "$confirmed" "$cancelled" "$outbox" "$pending" "$lag" \
-            "$((waits - lock_waits))" "$((wait_ms - lock_ms))" | tee -a "$work/orders-progress.tsv"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$elapsed" "$confirmed" "$cancelled" "$outbox" "$pending" "$lag" \
+            "$((waits - lock_waits))" "$((wait_ms - lock_ms))" "$((restarted + 1))" | tee -a "$work/orders-progress.tsv"
         if (( restart_at > 0 && restarted == 0 && elapsed >= restart_at && pending > 0 && confirmed > 0 )); then
             printf 'elapsed_s\tconfirmed\toutbox\tpending\tkafka_lag\n%s\t%s\t%s\t%s\t%s\n' \
                 "$elapsed" "$confirmed" "$outbox" "$pending" "$lag" > "$work/orders-worker-restart.tsv"
             kill -KILL "$worker_pid"
             wait "$worker_pid" 2>/dev/null || true
+            order_test_record_generation
             worker_pid=
             start_worker
             restarted=1
@@ -70,9 +113,27 @@ order_test_profile() {
             lock_waits=$((lock_waits - waits))
             lock_ms=$((lock_ms - wait_ms))
         fi
-        if (( sent >= 0 && outbox == 0 && pending == 0 )) && [[ "$lag" == 0 ]]; then
+        if (( accepted >= 0 && outbox == 0 && pending == 0 )) && [[ "$lag" == 0 ]]; then
+            if [[ ${ORDER_TEST_CONFIRMATIONS:-0} == 1 ]] && (( restart_at == 0 && restart_mysql_at == 0 && cancelled == 0 && accepted > 0 )); then
+                # The last commit may land between SQL and the queue scrapes.
+                # Keep this observation and take at most one more complete sample.
+                local counts
+                counts=$(order_test_drain_counts "$accepted" "$confirmed" "$work/metrics/$elapsed-worker.prom")
+                if [[ "$counts" == behind && "$drain_retry" == 0 ]]; then
+                    drain_retry=1
+                    sleep 1
+                    continue
+                fi
+                if [[ "$counts" != matched ]]; then
+                    status=drain_unverified
+                    break
+                fi
+            fi
             status=drained
             drained_seconds=$elapsed
+            break
+        elif (( drain_retry )); then
+            status=drain_unverified
             break
         fi
         if df -Pk "$work" | awk 'END {exit !($4 < 50 * 1024 * 1024)}'; then
@@ -84,20 +145,20 @@ order_test_profile() {
     done
     printf '%s\t%s\n' "$status" "$drained_seconds" > "$work/orders-finish.tsv"
     if [[ -n "$benchmark_pid" ]]; then stop "$benchmark_pid" || true; benchmark_pid=; fi
-    order_test_profile_audit "$first" "$users" "$activities" "$partitions" "$initial_stock"
-    if (( ${#record[@]} > 0 )); then
-        "${mysql[@]}" -BN "$MYSQL_DATABASE" -e "SELECT id,voucher_id,user_id FROM seckill_orders WHERE status='confirmed' ORDER BY id" > "$work/orders-confirmed.tsv"
-        LC_ALL=C sort -o "$work/orders-accepted-sorted.tsv" "$work/orders-accepted.tsv"
-        cmp "$work/orders-accepted-sorted.tsv" "$work/orders-confirmed.tsv"
+    order_test_profile_audit "$users" "$@"
+    if [[ -n "$bench_worker" ]]; then
+        stop "$worker_pid"
+        order_test_record_generation
+        worker_pid=
     fi
-    ORDER_TEST_PROFILE_INTERVAL="$interval" ORDER_TEST_ALLOW_MISSED_PPM="$missed_ppm" python3 scripts/order-profile-report.py "$work"
-    if (( restart_at > 0 && restarted == 0 )); then
-        printf 'Worker restart was not exercised\n' >&2
-        return 1
-    fi
-    if (( restart_mysql_at > 0 && mysql_restarted == 0 )); then
-        printf 'MySQL restart was not exercised\n' >&2
-        return 1
+    "${mysql[@]}" --quick -BN "$MYSQL_DATABASE" -e \
+        "SELECT id,voucher_id,user_id FROM seckill_orders WHERE status='confirmed' ORDER BY id" > "$work/orders-confirmed.tsv"
+    ORDER_TEST_PROFILE_INTERVAL="$interval" python3 scripts/order-profile-report.py "$work"
+}
+
+order_test_record_generation() {
+    if [[ -n "$bench_worker" ]]; then
+        printf '%s\t%s\t%s\n' "$worker_pid" "$worker_started_ns" "$(date +%s%N)" >> "$work/orders-worker-generations.tsv"
     fi
 }
 
@@ -125,7 +186,8 @@ order_test_metrics() {
 }
 
 order_test_diagnostics() {
-    local elapsed=$1 first=$2 activities=$3 node
+    local elapsed=$1 node voucher
+    shift
     "${mysql[@]}" -BN -e "
         SELECT VARIABLE_NAME, VARIABLE_VALUE FROM performance_schema.global_status
         WHERE VARIABLE_NAME IN ('Innodb_log_waits','Innodb_os_log_written','Innodb_redo_log_current_lsn',
@@ -139,7 +201,7 @@ order_test_diagnostics() {
         "$redis_bin/redis-cli" -p "${node##*:}" INFO cpu stats commandstats latencystats |
             tr -d '\r' > "$work/metrics/$elapsed-redis-${node##*:}.txt"
     done
-    if (( activities == 1 )) && [[ ${ORDER_TEST_CLUSTER:-0} == 1 ]]; then
+    if [[ ${ORDER_TEST_CLUSTER:-0} == 1 ]]; then
         local prefix id
         local -a cluster_redis=("$redis_bin/redis-cli" --raw -c -p "$((port+8))")
         while read -r prefix; do
@@ -149,15 +211,17 @@ order_test_diagnostics() {
                     python3 -c 'import datetime,json,sys; s=sys.stdin.read().strip(); print((datetime.datetime.now(datetime.timezone.utc)-datetime.datetime.fromisoformat(json.loads(s)["occurred_at"])).total_seconds()) if s else None' \
                     > "$work/metrics/$elapsed-${prefix##*v[23]:}-outbox-head-age-s.txt"
             fi
-        done < <(order_test_shard_prefixes "$first")
+        done < <(for voucher in "$@"; do order_test_shard_prefixes "$voucher"; done | sort -u)
     fi
 }
 
 order_test_profile_audit() {
-    local first=$1 users=$2 activities=$3 partitions=$4 initial_stock=$5 last=$((first+activities-1))
+    local users=$1 ids
+    shift
+    ids=$(IFS=,; echo "$*")
     "${mysql[@]}" -B "$MYSQL_DATABASE" -e "
         SELECT COUNT(*) AS orders, SUM(status='confirmed') AS confirmed, SUM(status='cancelled') AS cancelled,
-        SUM(o.voucher_id < $first OR o.voucher_id > $last OR o.user_id < 1 OR o.user_id > $users) AS unexpected_pairs,
+        SUM(o.voucher_id NOT IN ($ids) OR o.user_id < 1 OR o.user_id > $users) AS unexpected_pairs,
         SUM(c.order_id IS NULL) AS missing_matching_claims
         FROM seckill_orders o LEFT JOIN seckill_order_claims c
         ON c.voucher_id=o.voucher_id AND c.user_id=o.user_id AND c.order_id=o.id;
@@ -165,33 +229,15 @@ order_test_profile_audit() {
         (SELECT COUNT(*) FROM seckill_dead_letters) AS dead_letters,
         (SELECT COUNT(*) FROM seckill_reservation_anomalies) AS reservation_anomalies" \
         > "$work/orders-summary.tsv"
-    local offsets=fail
-    if timeout 30 "$KAFKA_BIN_DIR/kafka-consumer-groups.sh" --bootstrap-server "$KAFKA_BROKERS" --describe \
-        --group hmdp-seckill-orders-v1 > "$work/orders-offsets-after.txt" &&
-        awk -v partitions="$partitions" '$2=="hmdp.seckill.order.v1" {
-            n++; if ($6!="0" && !($4=="-" && $5=="0" && $6=="-")) nonzero++
-        } END {exit (n!=partitions || nonzero)}' "$work/orders-offsets-after.txt"; then
-        offsets=pass
-    fi
+    # Preserve command failures. The report validates the raw files on every run.
+    local offsets=pass
+    timeout 30 "$KAFKA_BIN_DIR/kafka-consumer-groups.sh" --bootstrap-server "$KAFKA_BROKERS" --describe \
+        --group hmdp-seckill-orders-v1 > "$work/orders-offsets-after.txt" || offsets=fail
     local inventory=pass voucher_id
-    for (( voucher_id=first; voucher_id<=last; voucher_id++ )); do
+    for voucher_id in "$@"; do
         "$work/api" audit-seckill -voucher-id "$voucher_id" > "$work/audit-$voucher_id.json" || inventory=fail
     done > "$work/orders-audits.log" 2>&1
-    python3 - "$work" "$first" "$last" "$initial_stock" >> "$work/orders-audits.log" 2>&1 <<'PY' || inventory=fail
-import json
-import sys
-from pathlib import Path
-
-work = Path(sys.argv[1])
-first, last, stock = map(int, sys.argv[2:])
-for voucher in range(first, last + 1):
-    audit = json.loads((work / f"audit-{voucher}.json").read_text())
-    assert audit["status"] == "consistent" and audit["totalStock"] == stock, audit
-    assert audit["mysqlRemaining"] == audit["redisRemaining"] == stock - audit["confirmedOrders"], audit
-    for part in audit.get("redisSubShards", []):
-        assert part["status"] == "consistent" and part["redisBuyers"] == part["confirmedOrders"], audit
-PY
-    printf '%s\t%s\n' "$offsets" "$inventory" > "$work/orders-audit-status.tsv"
+    printf '%s\t%s\n' "$offsets" "$inventory" > "$work/orders-audit-commands.tsv"
 }
 
 order_test_backpressure() {
@@ -256,7 +302,7 @@ PY
         phase=outbox
         if [[ "$index" == 1 ]]; then phase=pending; fi
         for attempt in $(seq 1 60); do
-            read -r _ pending <<< "$(order_test_queues "$first" 2)"
+            read -r _ pending <<< "$(order_test_queues "$first" "$((first+1))")"
             if [[ "$pending" == 0 ]]; then break; fi
             sleep .5
         done
@@ -307,7 +353,7 @@ order_test_age_backpressure() {
     [[ $("${mysql[@]}" -BN -e "SELECT IS_FREE_LOCK('$lock_name')") == 0 ]]
     order=$(submit "$HTTP_ADDR" 1)
     sleep 3
-    read -r outbox pending <<< "$(order_test_queues "$first" 2)"
+    read -r outbox pending <<< "$(order_test_queues "$first" "$((first+1))")"
     [[ "$outbox" == 0 && "$pending" == 1 ]]
     response=$(curl -sS --max-time 4 -D "$work/age-response.headers" -o "$work/age-response.json" \
         -w '%{http_code}' -X POST -H 'Authorization: Bearer stage7-2' "http://$HTTP_ADDR/voucher-order/seckill/$first")
@@ -332,7 +378,7 @@ order_test_age_backpressure() {
     voucher_id=$first
     wait_confirmed 1
     for attempt in {1..40}; do
-        read -r _ pending <<< "$(order_test_queues "$first" 2)"
+        read -r _ pending <<< "$(order_test_queues "$first" "$((first+1))")"
         if [[ "$pending" == 0 ]]; then break; fi
         sleep .25
     done

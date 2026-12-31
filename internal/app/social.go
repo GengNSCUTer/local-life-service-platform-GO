@@ -25,7 +25,7 @@ func (c *clients) socialService(cfg config.Config, logger *slog.Logger) *social.
 }
 
 func OpenSocialAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, registry *observability.Registry) (*social.Service, func() error, error) {
-	cfg.SeckillRedisCluster = nil
+	cfg = socialOnlyConfig(cfg)
 	deps, err := openClients(cfg, false)
 	if err != nil {
 		return nil, nil, err

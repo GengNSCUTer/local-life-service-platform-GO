@@ -14,27 +14,31 @@ import (
 )
 
 type (
-	DetailRequest   = shoppb.DetailRequest
-	Empty           = shoppb.Empty
-	ExistsResponse  = shoppb.ExistsResponse
-	ListRequest     = shoppb.ListRequest
-	NearbyItem      = shoppb.NearbyItem
-	NearbyRequest   = shoppb.NearbyRequest
-	NearbyResponse  = shoppb.NearbyResponse
-	Record          = shoppb.Record
-	RecordsResponse = shoppb.RecordsResponse
-	ShopID          = shoppb.ShopID
-	ShopType        = shoppb.ShopType
-	TypesResponse   = shoppb.TypesResponse
-	UVRequest       = shoppb.UVRequest
-	UVResponse      = shoppb.UVResponse
-	WriteRequest    = shoppb.WriteRequest
+	DetailRequest            = shoppb.DetailRequest
+	Empty                    = shoppb.Empty
+	ExistsResponse           = shoppb.ExistsResponse
+	ListRequest              = shoppb.ListRequest
+	NearbyCandidate          = shoppb.NearbyCandidate
+	NearbyCandidatesRequest  = shoppb.NearbyCandidatesRequest
+	NearbyCandidatesResponse = shoppb.NearbyCandidatesResponse
+	NearbyItem               = shoppb.NearbyItem
+	NearbyRequest            = shoppb.NearbyRequest
+	NearbyResponse           = shoppb.NearbyResponse
+	Record                   = shoppb.Record
+	RecordsResponse          = shoppb.RecordsResponse
+	ShopID                   = shoppb.ShopID
+	ShopType                 = shoppb.ShopType
+	TypesResponse            = shoppb.TypesResponse
+	UVRequest                = shoppb.UVRequest
+	UVResponse               = shoppb.UVResponse
+	WriteRequest             = shoppb.WriteRequest
 
 	Shop interface {
 		Detail(ctx context.Context, in *DetailRequest, opts ...grpc.CallOption) (*Record, error)
 		Types(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*TypesResponse, error)
 		List(ctx context.Context, in *ListRequest, opts ...grpc.CallOption) (*RecordsResponse, error)
 		Nearby(ctx context.Context, in *NearbyRequest, opts ...grpc.CallOption) (*NearbyResponse, error)
+		NearbyCandidates(ctx context.Context, in *NearbyCandidatesRequest, opts ...grpc.CallOption) (*NearbyCandidatesResponse, error)
 		Create(ctx context.Context, in *WriteRequest, opts ...grpc.CallOption) (*ShopID, error)
 		Update(ctx context.Context, in *WriteRequest, opts ...grpc.CallOption) (*Empty, error)
 		DailyUV(ctx context.Context, in *UVRequest, opts ...grpc.CallOption) (*UVResponse, error)
@@ -70,6 +74,11 @@ func (m *defaultShop) List(ctx context.Context, in *ListRequest, opts ...grpc.Ca
 func (m *defaultShop) Nearby(ctx context.Context, in *NearbyRequest, opts ...grpc.CallOption) (*NearbyResponse, error) {
 	client := shoppb.NewShopClient(m.cli.Conn())
 	return client.Nearby(ctx, in, opts...)
+}
+
+func (m *defaultShop) NearbyCandidates(ctx context.Context, in *NearbyCandidatesRequest, opts ...grpc.CallOption) (*NearbyCandidatesResponse, error) {
+	client := shoppb.NewShopClient(m.cli.Conn())
+	return client.NearbyCandidates(ctx, in, opts...)
 }
 
 func (m *defaultShop) Create(ctx context.Context, in *WriteRequest, opts ...grpc.CallOption) (*ShopID, error) {

@@ -1,16 +1,55 @@
-# Sourced by stage7-local.sh after it provisions isolated middleware.
+# Preflight the exact client arguments before provisioning isolated middleware.
+order_test_plan() {
+    local users=${ORDER_TEST_USERS:-10000} activities=${ORDER_TEST_ACTIVITIES:-100}
+    local weights=${ORDER_TEST_VOUCHER_WEIGHTS:-} schedule=${ORDER_TEST_SCHEDULE:-}
+    local mode=${ORDER_TEST_AUDIT_MODE:-strict} stock=${ORDER_TEST_INITIAL_STOCK:-}
+    local max_orders=${ORDER_TEST_MAX_ORDERS:-1000000} workers=${ORDER_TEST_CLIENT_CONCURRENCY:-2048}
+    local total special=0
+    [[ "$users" =~ ^[1-9][0-9]{0,5}$ && "$max_orders" =~ ^[1-9][0-9]{0,7}$ ]] || return 2
+    (( users <= 100000 && max_orders <= 10000000 )) || return 2
+    [[ -z "$stock" || "$stock" =~ ^[1-9][0-9]{0,8}$ ]] || return 2
+    [[ "$mode" == strict || "$mode" == overload ]] || return 2
+    [[ ${ORDER_TEST_ACCEPTED_IDS:-0} =~ ^[01]$ && ${ORDER_TEST_CONFIRMATIONS:-0} =~ ^[01]$ ]] || return 2
+    [[ ${ORDER_TEST_BACKPRESSURE:-0} =~ ^(0|1|age)$ && ${ORDER_TEST_SUBSHARD_SCENARIO:-0} =~ ^[01]$ ]] || return 2
+    if [[ ${ORDER_TEST_BACKPRESSURE:-0} != 0 || ${ORDER_TEST_SUBSHARD_SCENARIO:-0} == 1 ]]; then special=1; fi
+    if [[ -n "$weights" || "$mode" == overload ]]; then
+        [[ "$special" == 0 && -n "$schedule" && "$schedule" != *,* ]] || {
+            echo 'Weighted and overload profiles require a single rate@seconds stage per orders run' >&2
+            return 2
+        }
+    fi
+    if [[ -n "$weights" ]]; then
+        [[ "$schedule" =~ ^([1-9][0-9]{0,6})@([1-9][0-9]{0,7})$ ]] || return 2
+        total=$((BASH_REMATCH[1] * BASH_REMATCH[2]))
+        order_test_args=(-voucher-weights "$weights")
+    else
+        [[ "$activities" =~ ^[1-9][0-9]{0,2}$ ]] && (( activities <= 100 )) || return 2
+        total=$((users * activities))
+        order_test_args=(-voucher-id 9900 -vouchers "$activities")
+    fi
+    (( total <= max_orders )) || { echo 'Planned requests exceed ORDER_TEST_MAX_ORDERS' >&2; return 2; }
+    order_test_args+=(-requests "$total" -users "$users")
+    if [[ -n "$schedule" && "$special" == 0 ]]; then
+        [[ "$workers" =~ ^[1-9][0-9]{0,7}$ ]] || return 2
+        order_test_args+=(-schedule "$schedule" -workers "$((workers < total ? workers : total))")
+    fi
+    go build -o "$work/seckill-bench" ./cmd/seckill-bench || return
+    if (( special )); then return 0; fi
+    # Only canonical client-generated numeric IDs reach the fixture and SQL.
+    "$work/seckill-bench" "${order_test_args[@]}" -plan-only |
+        awk -F '\t' -v users="$users" -v expected="$total" -v stock="$stock" '
+            NF != 2 || $1 !~ /^[1-9][0-9]*$/ || $2 !~ /^[1-9][0-9]*$/ || $2 > users || seen[$1]++ {exit 1}
+            {sum += $2; printf "%s\t%s\t%s\n", $1, $2, stock ? stock : $2}
+            END {if (!NR || NR > 100 || sum != expected) exit 1}' > "$work/orders-plan.tsv"
+}
+
 run_million_orders() {
     local users=${ORDER_TEST_USERS:-10000} activities=${ORDER_TEST_ACTIVITIES:-100}
     local rate=${ORDER_TEST_RATE:-800} sample_seconds=${ORDER_TEST_SAMPLE_SECONDS:-20}
     local partitions=24 first=9900 schedule=${ORDER_TEST_SCHEDULE:-}
-    [[ "$users" =~ ^[1-9][0-9]*$ && "$activities" =~ ^[1-9][0-9]*$ && "$rate" =~ ^[1-9][0-9]*$ ]]
-    [[ "$sample_seconds" =~ ^[1-9][0-9]*$ && ${ORDER_TEST_DURABLE:-0} =~ ^[01]$ ]]
-    local total=$((users * activities))
-    local max_orders=${ORDER_TEST_MAX_ORDERS:-1000000}
-    [[ "$max_orders" =~ ^[1-9][0-9]{0,7}$ ]]
-    (( total <= max_orders && max_orders <= 10000000 && users <= 100000 && activities <= 100 ))
+    [[ "$rate" =~ ^[1-9][0-9]*$ && "$sample_seconds" =~ ^[1-9][0-9]*$ && ${ORDER_TEST_DURABLE:-0} =~ ^[01]$ ]]
     local sub_shards=${ORDER_TEST_REDIS_SUB_SHARDS:-0} initial_stock=${ORDER_TEST_INITIAL_STOCK:-$users}
-    [[ "$sub_shards" =~ ^[048]$ && "$initial_stock" =~ ^[1-9][0-9]{0,8}$ ]]
+    [[ "$sub_shards" =~ ^[048]$ ]]
     if (( sub_shards > 0 )); then
         [[ ${ORDER_TEST_CLUSTER:-0} == 1 && -n "$schedule" ]]
         export SECKILL_REDIS_SUBSHARDS_ENABLED=true
@@ -25,7 +64,8 @@ run_million_orders() {
     export SECKILL_PENDING_TIMEOUT=2h SECKILL_AUDIT_INTERVAL=10m
     "$KAFKA_BIN_DIR/kafka-topics.sh" --bootstrap-server "$KAFKA_BROKERS" --create \
         --topic hmdp.seckill.order.v1 --partitions "$partitions" --replication-factor 1
-    go build -o "$work/seckill-bench" ./cmd/seckill-bench
+    printf 'audit_mode\t%s\npending_limit\t%s\noutbox_limit\t%s\nmax_pending_age\t%s\n' \
+        "${ORDER_TEST_AUDIT_MODE:-strict}" "$SECKILL_PENDING_LIMIT" "$SECKILL_OUTBOX_LIMIT" "$SECKILL_MAX_PENDING_AGE" >> "$work/orders-fixture.tsv"
     python3 - "$users" <<'PY' | "${mysql[@]}" "$MYSQL_DATABASE"
 import sys
 count = int(sys.argv[1])
@@ -52,23 +92,25 @@ PY
     fi
     MYSQL_MAX_OPEN_CONNS=56 start_api
     start_worker
-    local starts ends index
-    local lead=$((20 + activities))
-    if [[ -n "$schedule" ]]; then lead=20; fi
+    local starts ends id demand stock
+    local -a vouchers=()
+    local lead=20
+    if [[ -z "$schedule" ]]; then lead=$((lead + activities)); fi
     starts=$(date -u -d "+$lead seconds" +%FT%TZ)
     ends=$(date -u -d '+2 hours' +%FT%TZ)
-    for (( index=0; index<activities; index++ )); do
-        "$work/api" prepare-seckill -voucher-id "$((first+index))" -stock "$initial_stock" -redis-sub-shards "$sub_shards" -starts-at "$starts" -ends-at "$ends"
-    done > "$work/prepare.log" 2>&1
+    while IFS=$'\t' read -r id demand stock; do
+        vouchers+=("$id")
+        "$work/api" prepare-seckill -voucher-id "$id" -stock "$stock" -redis-sub-shards "$sub_shards" -starts-at "$starts" -ends-at "$ends"
+    done < "$work/orders-plan.tsv" > "$work/prepare.log" 2>&1
     while (( $(date +%s) < $(date -d "$starts" +%s) )); do sleep .5; done
 
     if [[ -n "$schedule" ]]; then
         source scripts/order-profile.sh
-        order_test_profile "$first" "$users" "$activities" "$partitions" "$schedule" "$initial_stock"
+        order_test_profile "$users" "$partitions" "${vouchers[@]}"
         return
     fi
 
-    local lock_baseline
+    local lock_baseline total=$((users * activities))
     lock_baseline=$(order_test_lock_stats)
     local began=$SECONDS
     "$work/seckill-bench" -target "http://$HTTP_ADDR" -voucher-id "$first" -vouchers "$activities" \
@@ -92,7 +134,7 @@ PY
                    (SELECT COALESCE(SUM(remaining_stock), 0) FROM seckill_activities WHERE stock_buckets=0) +
                    (SELECT COALESCE(SUM(remaining_stock), 0) FROM seckill_stock_buckets)")
         local queues
-        queues=$(order_test_queues "$first" "$activities")
+        queues=$(order_test_queues "${vouchers[@]}")
         read -r outbox pending <<< "$queues"
         curl -fsS --max-time 5 "http://127.0.0.1:$((port+7))/metrics" > "$work/orders-worker.prom"
         kafka_lag=$(awk -v expected="$partitions" '/^hmdp_seckill_kafka_lag\{.*topic="hmdp.seckill.order.v1"/ {n++; sum+=$2}
@@ -141,8 +183,7 @@ PY
         # Kafka prints a dash for a partition with no committed offset.
         if ($6!="0" && !($4=="-" && $5=="0" && $6=="-")) failed=1
     } END {exit (n!=expected || failed)}' "$work/orders-offsets-after.txt"
-    for (( index=0; index<activities; index++ )); do
-        voucher_id=$((first+index))
+    for voucher_id in "${vouchers[@]}"; do
         assert_inventory "$users" "$work/audit-$voucher_id.json"
     done > "$work/orders-audits.log"
     if [[ ${ORDER_TEST_LIFECYCLE:-0} == 1 ]]; then
@@ -190,7 +231,7 @@ order_test_lock_stats() {
 }
 
 order_test_queues() {
-    local first=$1 activities=$2 offset prefix queue count total
+    local voucher prefix queue count total
     local -a prefixes=('seckill:{orders}:') command=("${redis[@]}")
     local -A seen=()
     if [[ ${SECKILL_REDIS_SHARDED:-false} == true ]]; then
@@ -199,13 +240,13 @@ order_test_queues() {
             local seed=${SECKILL_REDIS_CLUSTER_ADDRS%%,*}
             command=("$redis_bin/redis-cli" --raw -e -c -h "${seed%:*}" -p "${seed##*:}")
         fi
-        for ((offset=0; offset<activities; offset++)); do
+        for voucher in "$@"; do
             while read -r prefix; do
                 if [[ -z ${seen[$prefix]:-} ]]; then
                     prefixes+=("$prefix")
                     seen[$prefix]=1
                 fi
-            done < <(order_test_shard_prefixes "$((first+offset))")
+            done < <(order_test_shard_prefixes "$voucher")
         done
     fi
     for queue in outbox timeouts; do
@@ -222,11 +263,13 @@ order_test_queues() {
 
 order_test_shard_prefixes() {
     local voucher=$1 index
+    # Normalise the signed shell remainder for uint64 voucher IDs.
+    local shard=$(((voucher%16+16)%16))
     if (( ${ORDER_TEST_REDIS_SUB_SHARDS:-0} > 0 )); then
         for ((index=0; index<ORDER_TEST_REDIS_SUB_SHARDS; index++)); do
-            printf 'seckill:{orders:v3:%02d}:\n' "$(((voucher+index)%16+1))"
+            printf 'seckill:{orders:v3:%02d}:\n' "$(((shard+index)%16+1))"
         done
     else
-        printf 'seckill:{orders:v2:%02d}:\n' "$((voucher%16+1))"
+        printf 'seckill:{orders:v2:%02d}:\n' "$((shard+1))"
     fi
 }

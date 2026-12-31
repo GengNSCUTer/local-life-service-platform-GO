@@ -83,3 +83,30 @@ func (s *Service) invalidateMessages(ctx context.Context, viewer uint64) {
 		}
 	}
 }
+
+// One cluster-slot-safe DEL per candidate, at most one page per pipeline.
+// Replaying a DEL removes any in-flight miss reservations as well. If both
+// attempts fail, the short TTL still bounds stale reads after the SQL commit.
+func (s *Service) invalidateMessagePage(ctx context.Context, viewers []uint64) error {
+	if s.notificationCache == nil || len(viewers) == 0 {
+		return nil
+	}
+	ctx = context.WithoutCancel(ctx)
+	var err error
+	for range 2 {
+		op, cancel := context.WithTimeout(ctx, messageCacheTimeout)
+		pipe := s.notificationCache.Pipeline()
+		for _, id := range viewers {
+			pipe.Del(op, messageCacheKey(id, "first"), messageCacheKey(id, "unread"))
+		}
+		_, err = pipe.Exec(op)
+		cancel()
+		if err == nil {
+			return nil
+		}
+	}
+	if s.logger != nil {
+		s.logger.Warn("message page cache invalidation failed", "viewers", len(viewers), "error", err)
+	}
+	return err
+}
