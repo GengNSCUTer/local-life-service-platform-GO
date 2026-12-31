@@ -59,6 +59,7 @@ type Service struct {
 	logger                 *slog.Logger
 	pendingTimeout         time.Duration
 	admission              Admission
+	hotBuckets             hotBatchBuckets
 	feedback               *admissionFeedback
 	metrics                *metrics
 }

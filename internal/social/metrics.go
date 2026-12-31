@@ -2,9 +2,11 @@ package social
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/redis/go-redis/v9"
 )
 
 type metrics struct {
@@ -14,6 +16,7 @@ type metrics struct {
 	fanout            *prometheus.CounterVec
 	notificationCache *prometheus.CounterVec
 	inboxSQL          *prometheus.HistogramVec
+	inboxRedis        *prometheus.HistogramVec
 	counterLag        prometheus.Histogram
 	writeRejected     prometheus.Counter
 	outboxBatch       prometheus.Histogram
@@ -28,6 +31,7 @@ func (s *Service) RegisterMetrics(reg prometheus.Registerer, worker bool) {
 		cache:             prometheus.NewCounterVec(prometheus.CounterOpts{Name: "hmdp_social_detail_cache_total", Help: "Blog detail cache outcomes."}, []string{"outcome"}),
 		fanout:            prometheus.NewCounterVec(prometheus.CounterOpts{Name: "hmdp_social_fanout_batches_total", Help: "Social fanout batch outcomes."}, []string{"outcome"}),
 		notificationCache: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "hmdp_social_notification_cache_total", Help: "Feed window and event chain outcomes."}, []string{"outcome"}),
+		inboxRedis:        prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "hmdp_social_inbox_redis_seconds", Help: "Feed and message cache calls including Redis pool waits.", Buckets: []float64{.00025, .0005, .001, .0025, .005, .01, .025, .05, .075, .1, .25, .5, 1, 2}}, []string{"phase", "result"}),
 		inboxSQL:          prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "hmdp_social_inbox_sql_seconds", Help: "Time spent querying MySQL within an Inbox snapshot.", Buckets: []float64{.00025, .0005, .001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2}}, []string{"phase"}),
 		counterLag:        prometheus.NewHistogram(prometheus.HistogramOpts{Name: "hmdp_social_counter_projection_delay_seconds", Help: "Age of the oldest pending delta when the blog projection commits.", Buckets: []float64{.1, .25, .5, 1, 2, 3, 5, 10, 30, 60}}),
 		outboxBatch:       prometheus.NewHistogram(prometheus.HistogramOpts{Name: "hmdp_social_outbox_batch_size", Help: "Number of records in each social Kafka publish call.", Buckets: []float64{1, 2, 4, 8, 16, 32, 64}}),
@@ -35,7 +39,7 @@ func (s *Service) RegisterMetrics(reg prometheus.Registerer, worker bool) {
 		fanoutAge:         prometheus.NewHistogram(prometheus.HistogramOpts{Name: "hmdp_social_fanout_visibility_seconds", Help: "Time from blog creation until a follower batch is stored in Redis.", Buckets: []float64{.025, .05, .1, .25, .5, 1, 2, 5, 10, 30, 60, 120}}),
 		writeRejected:     prometheus.NewCounter(prometheus.CounterOpts{Name: "hmdp_social_write_overload_total", Help: "Social writes refused by the API concurrency limit."}),
 	}
-	reg.MustRegister(s.metrics.profileMisses, s.metrics.profileCalls, s.metrics.cache, s.metrics.fanout, s.metrics.notificationCache, s.metrics.inboxSQL, s.metrics.counterLag, s.metrics.writeRejected)
+	reg.MustRegister(s.metrics.profileMisses, s.metrics.profileCalls, s.metrics.cache, s.metrics.fanout, s.metrics.notificationCache, s.metrics.inboxSQL, s.metrics.inboxRedis, s.metrics.counterLag, s.metrics.writeRejected)
 	if worker {
 		reg.MustRegister(
 			s.metrics.outboxBatch,
@@ -52,6 +56,20 @@ func (s *Service) inboxMetric(result string) {
 	if s.metrics != nil {
 		s.metrics.notificationCache.WithLabelValues("feed_" + result).Inc()
 	}
+}
+
+func (s *Service) observeInboxRedis(phase string, started time.Time, err error) {
+	if s.metrics == nil {
+		return
+	}
+	result := "ok"
+	switch {
+	case errors.Is(err, redis.Nil):
+		result = "nil"
+	case err != nil:
+		result = "error"
+	}
+	s.metrics.inboxRedis.WithLabelValues(phase, result).Observe(time.Since(started).Seconds())
 }
 
 func (s *Service) observeInboxSQL(phase string, started time.Time) {

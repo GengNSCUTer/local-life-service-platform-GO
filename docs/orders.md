@@ -146,6 +146,20 @@ GET /nearby-vouchers?typeId=1&x=120.1&y=30.2&minPrice=0&maxPrice=150&useFrom=202
 
 单笔事务先写订单和领取资格，再对首选桶有条件扣减。若首选桶空，按主键升序分至多两个范围环查，跳过首选桶。默认从下一桶开始，开启分散时从用户哈希高位选出的桶开始。`FOR UPDATE` 等待并锁定首个有余量的候选桶，再做条件扣减并回写实际桶号。找不到余量或再次扣减失败时报告库存不一致，整笔回滚。取消时退回订单记录的实际桶。`mysql_bucket_lookup` 单列范围查找耗时，`mysql_bucket_record` 记录回写耗时。
 
+### 指定热券批量扣桶
+
+`SECKILL_MYSQL_HOT_BATCH_BUCKET` 只接受小写 `true` 或 `false`，默认 `false`。[同版对照](performance.md#2026-年-12-月-31-日指定热券合桶对照)仅验证了单张已知热券的定向收益，均匀负载未证明无退化。启用前核对以下条件。
+
+- Trade RPC 和 Worker 统一启用[静态预留](#热券预留和自适应保护)，按表设置 V2 Redis Cluster、软硬限制和唯一的 `SECKILL_ADMISSION_HOT_VOUCHER`。实测关闭自适应，未验证与动态调额叠加的收益。
+- 设置 `KAFKA_ORDER_MYSQL_BATCH=true`，并发与有效窗口均至少为 2。实测 `KAFKA_ORDER_PROCESS_CONCURRENCY=4`、`KAFKA_ORDER_WINDOW_SIZE=0`（继承并发）。缺少预留、批处理或并发窗口条件时[启动校验](../internal/config/config.go)会拒绝启用。
+- 指定券已持久化 2 至 32 个库存桶，实测新活动用 `SECKILL_STOCK_BUCKETS=16`。修改配置不会给存量单桶活动分桶。确认券号和布局后，在两端统一设置 `SECKILL_MYSQL_HOT_BATCH_BUCKET=true` 并重启。
+
+[每个分区窗口](../internal/seckill/order_batch.go)内至少两笔属于指定热券时，才将这些订单写入同一实际桶，按券和桶汇总后有条件扣减。其他券仍各自选择首选桶。共享槽、V3、再均衡、核销试点和无法核清试点身份的活动均沿用原路径。[Worker](../internal/seckill/hot_batch.go)从随机位置起选在途事务最少的桶，同数时优先累计分配笔数较少者。短锁只保护本进程计数，退出时释放在途占用，各实例独立选择。可用库存始终以 MySQL 条件更新为准。
+
+选中桶余量不足时整窗回滚，逐单按原规则查找有余量的桶。冲突和重放走原幂等路径，取消订单按实际桶退回。提交后仍逐单清理 Redis，整窗成功才提交 Kafka 连续位点，中断留待重放。
+
+**核查和回退。** Worker 的 `hmdp_seckill_mysql_hot_batch_bucket_enabled` 显示配置状态，`hmdp_seckill_mysql_hot_batch_bucket_orders_total` 仅累计合桶提交成功的订单，排除逐单回退。隔离压测可用 `orders-admission.json` 中 `hot_batch_bucket.combined` 除以 `hot_batch_bucket.hot_confirmed` 核对实际覆盖率，分母为零时无样本。回退时暂停新单，保留消费与补偿，核清在途和位点，统一改为 `false` 并重启。确认 Worker 开关为 0、计数不再增加，再恢复新单。无需改写已有订单的桶号或重分库存。
+
 ## 按待确认年龄保护已受理订单
 
 `SECKILL_MAX_PENDING_AGE` 默认为 `0s`。启用后，Lua 先处理重复提交、活动状态和库存，再用超时索引的最早分数估算最老待确认订单的年龄。达到阈值后，新请求得到 `503` 和 `Retry-After: 1`，本次请求没有预占库存。重复请求仍能获得原订单 ID。Kafka 已收到但 Redis 尚未清理的事件仍留在超时索引中，因此 Outbox 已清空时也能触发保护。在旧的共享槽配置下，阈值作用于共享队列。使用分片时，同一分片的活动共享阈值。
@@ -158,7 +172,7 @@ sum(rate(hmdp_seckill_order_age_seconds_count{milestone="accepted_to_confirmed"}
 
 ## 热券预留和自适应保护
 
-**两个实验开关保持默认关闭。** [正式对照](performance.md#第-43-轮失败与补验边界)因 HTTP 429 中止。[独立补充观察](performance.md#混压时常规券和热券的取舍)中，静态预留的混压限时吞吐较高，自适应组的常规券全部按时确认，但两组都拒绝了约八成混压请求，未通过完整验收。以下参数仅供隔离验证。保留原有 `SECKILL_PENDING_LIMIT`、`SECKILL_OUTBOX_LIMIT`、`SECKILL_MAX_PENDING_AGE` 三项全片硬限制，默认各为 `0`、`0`、`0s`，即不限制。
+**两个实验开关保持默认关闭。** [正式对照](performance.md#第-43-轮失败与补验边界)因 HTTP 429 中止。[独立补充观察](performance.md#混压时常规券和热券的取舍)中，静态预留的混压限时吞吐较高，自适应组的常规券全部按时确认，但两组都拒绝了约八成混压请求，未通过完整验收。[指定热券批量扣桶](#指定热券批量扣桶)另有同版对照，以下参数供隔离验证。保留原有 `SECKILL_PENDING_LIMIT`、`SECKILL_OUTBOX_LIMIT`、`SECKILL_MAX_PENDING_AGE` 三项全片硬限制，默认各为 `0`、`0`、`0s`，即不限制。
 
 [新配置](../internal/config/config.go)要求 `SECKILL_REDIS_SHARDED=true`，`SECKILL_REDIS_CLUSTER_ADDRS` 填已核准的 Redis Cluster 地址（逗号分隔的主机与端口），`SECKILL_REDIS_SUBSHARDS_ENABLED=false` 且 `SECKILL_REDIS_REBALANCE=false`。只对显式指定的单张、实际走 V2 活动分片的非核销试点券执行软限制。旧共享槽、已持久化的 V3 路由及核销试点保留原逻辑。指定券号不改变其路由或试点身份。所有 Trade RPC 和 Worker 统一配置，包含相同的 `SECKILL_PENDING_TIMEOUT`。
 
@@ -171,7 +185,7 @@ sum(rate(hmdp_seckill_order_age_seconds_count{milestone="accepted_to_confirmed"}
 | `SECKILL_ADMISSION_HOT_OUTBOX` | 未设置 | 96，全片硬限制 128 |
 | `SECKILL_ADMISSION_HOT_AGE` | 未设置 | 500 ms，全片硬限制 1,500 ms |
 
-两个开关只接受小写 `true` 或 `false`。启用预留时各软阈值必须大于零且严格小于对应硬阈值。数量硬阈值不超过 2⁵³−1，年龄须为整毫秒，硬年龄至少 1 秒。配置冲突会阻止启动。关闭预留时同时关闭自适应，并从环境移除四项 `SECKILL_ADMISSION_HOT_` 配置，不能填零代替移除。
+两个开关只接受小写 `true` 或 `false`。启用预留时各软阈值必须大于零且严格小于对应硬阈值。数量硬阈值不超过 2⁵³−1，年龄须为整毫秒，硬年龄至少 1 秒。配置冲突会阻止启动。关闭预留时同时关闭自适应和指定热券批量扣桶，并从环境移除四项 `SECKILL_ADMISSION_HOT_` 配置，不能填零代替移除。
 
 [下单入口](../internal/seckill/http.go#L285)选择对应[预占 Lua](../internal/seckill/redis.go)，脚本先返回重复订单，再核活动与库存。全片先依次检查 Outbox、待确认数、最老待确认年龄，达到任一硬阈值即拒绝新单。通过后，只有热券新请求按同一顺序检查软阈值。两级都基于**全片**积压。软限制不为某张券实际锁定库存或吞吐。拒绝时不扣库存，返回 503、`seckill temporarily overloaded` 和 `Retry-After: 1`。查单、支付和核销不占新单额度。
 
@@ -191,7 +205,7 @@ sum(rate(hmdp_seckill_order_age_seconds_count{milestone="accepted_to_confirmed"}
 | `feedback`、`feedback_updates_total`、`feedback_dropped_total` | Worker 最近成功发布的 `confirmed_5s`、`hot_pending`、`updated_at_ms`，刷新成败及丢样数。同秒未获发布权不计失败 |
 | `budget`、`budget_requests_total`、`fallbacks_total` | Trade RPC 最后一笔适用请求的阈值和模式。`adaptive` 与 `fixed_fallback` 请求数都含硬拒绝。回退次数按进入回退状态的首个请求计，含首次请求即回退，无法据此推出持续时间 |
 
-需要退回静态软阈值时仅关闭自适应，保留预留与四项热券配置。要退回固定硬限制则关闭两个开关并移除四项热券配置。先暂停新单，保留已受理订单的消费和补偿，核清在途与位点后统一更新并重启相关实例。确认两端 `config` 与目标一致，旧反馈键自行过期，无需清理 Redis。若也要恢复无保护对照，再显式恢复三项硬限制的原值。见[四组复验方法](performance.md#热券保护四组复验)。
+需要退回静态软阈值时仅关闭自适应，保留预留与四项热券配置。要退回固定硬限制则关闭合桶、自适应和预留，并移除四项热券配置。先暂停新单，保留已受理订单的消费和补偿，核清在途与位点后统一更新并重启相关实例。确认两端 `config` 与目标一致，旧反馈键自行过期，无需清理 Redis。若也要恢复无保护对照，再显式恢复三项硬限制的原值。见[四组复验方法](performance.md#热券保护四组复验)。
 
 ## 路由、库存与恢复
 

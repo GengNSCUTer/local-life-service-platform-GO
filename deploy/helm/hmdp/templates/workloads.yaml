@@ -1,6 +1,10 @@
 {{- $transport := .Values.rpcTransport.mode }}
 {{- if not (has $transport (list "mtls" "plaintext")) }}{{ fail "rpcTransport.mode must be mtls or plaintext" }}{{ end }}
 {{- $tls := eq $transport "mtls" }}
+{{- $workerDelay := .Values.workerPreStopSeconds }}
+{{- if not (regexMatch "^[0-8]$" (toJson $workerDelay)) }}
+{{- fail "workerPreStopSeconds must be an integer from 0 to 8" }}
+{{- end }}
 {{- $connections := 0 }}
 {{- $connectionBudget := int64 .Values.mysql.connectionBudget }}
 {{- if .Values.wechatpay.enabled }}
@@ -13,6 +17,7 @@
 {{- $labels := dict "release" $.Release.Name "component" $component "root" $ }}
 {{- $name := include "hmdp.name" $labels }}
 {{- $worker := eq $c.kind "worker" }}
+{{- $preStop := ternary (int $workerDelay) 8 $worker }}
 {{- $wechatWorker := and $.Values.wechatpay.enabled (eq $component "payment-worker") }}
 {{- $journalServer := and $.Values.journalRPC.enabled (eq $component "payment-rpc") }}
 {{- $journal := or $journalServer (and $.Values.journalRPC.enabled (eq $component "trade-rpc")) }}
@@ -128,9 +133,13 @@ spec:
             capabilities: {drop: [ALL]}
           {{- if not $worker }}
           args: ["-f", "/etc/hmdp/config.yaml"]
+          {{- end }}
+          {{- if $preStop }}
           lifecycle:
             preStop:
-              exec: {command: ["/bin/sleep", "8"]}
+              exec: {command: ["/bin/sleep", {{ $preStop | quote }}]}
+          {{- end }}
+          {{- if not $worker }}
           volumeMounts:
             - {name: config, mountPath: /etc/hmdp, readOnly: true}
             {{- if $tls }}

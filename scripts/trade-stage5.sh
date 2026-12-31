@@ -9,7 +9,7 @@ prepare_trade_fixture() {
     go build -o "$work/gateway" ./app/gateway/api
     local redis_user=trade-gateway redis_secret
     redis_secret=$(openssl rand -hex 20)
-    "${redis[@]}" ACL SETUSER "$redis_user" reset on ">$redis_secret" '+hello' '+client|setinfo' '+ping' \
+    "${session_redis[@]}" ACL SETUSER "$redis_user" reset on ">$redis_secret" '+hello' '+client|setinfo' '+ping' \
         '(~login:token:* +eval +evalsha +hget +hmget +pttl +pexpire)' >/dev/null
     cat > "$work/trade.yaml" <<YAML
 Name: trade.rpc
@@ -37,7 +37,7 @@ CallerToken: "$caller_token"
 LegacyAPI: http://127.0.0.1:$((port+19))
 VoucherAdminID: $VOUCHER_ADMIN_USER_ID
 Redis:
-  Addr: $REDIS_ADDR
+  Addr: $session_redis_addr
   Username: $redis_user
   Password: "$redis_secret"
 UserRPC:

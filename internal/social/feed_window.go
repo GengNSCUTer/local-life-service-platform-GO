@@ -70,7 +70,10 @@ func (s *Service) windowFeed(ctx context.Context, viewer, before uint64) ([]blog
 	var raw string
 	if s.notificationCache != nil {
 		cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-		raw, _ = s.notificationCache.Get(cacheCtx, key).Result()
+		started := time.Now()
+		var err error
+		raw, err = s.notificationCache.Get(cacheCtx, key).Result()
+		s.observeInboxRedis("feed_get", started, err)
 		cancel()
 	}
 	window := decodeFeedWindow(viewer, raw)
@@ -143,7 +146,9 @@ func (s *Service) windowFeed(ctx context.Context, viewer, before uint64) ([]blog
 			cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 			defer cancel()
 			ttl := 3*time.Minute + time.Duration(viewer%30)*time.Second
-			_ = replaceCacheIfUnchanged.Run(cacheCtx, s.notificationCache, []string{key}, raw, payload, ttl.Milliseconds()).Err()
+			started := time.Now()
+			err := replaceCacheIfUnchanged.Run(cacheCtx, s.notificationCache, []string{key}, raw, payload, ttl.Milliseconds()).Err()
+			s.observeInboxRedis("feed_cas", started, err)
 		}
 	}
 	return items, nil

@@ -96,6 +96,14 @@ def valid_settings(settings):
     return True
 
 
+def pacing_settings(mode, pacing):
+    require(pacing in ('off', 'on') and (pacing == 'off' or mode == 'split'), 'invalid fanout pacing mode')
+    if mode != 'split':
+        return {}
+    spacing = [180, 185, 191, 197, 202, 208, 214, 220] if pacing == 'on' else [0]*8
+    return dict(fanout_pacing=pacing, page_spacing_ms=spacing)
+
+
 def context(root, redis, pids):
     settings = {k: os.getenv(k) or str(default) for k, default in SETTINGS.items()}
     require(valid_settings(settings), 'invalid benchmark setting')
@@ -106,10 +114,21 @@ def context(root, redis, pids):
             for chunk in iter(lambda: source.read(1024 * 1024), b''):
                 digest.update(chunk)
     ctx = dict(redis=redis, pids=pids, workload=LOAD, settings=settings, build=digest.hexdigest())
+    session = os.getenv('SOCIAL_HOT_SESSION_REDIS', 'shared')
+    require(session in ('shared', 'always'), 'invalid session Redis mode')
+    if session != 'shared':
+        ctx['session_redis'] = session
+    profile = os.getenv('SOCIAL_HOT_MYSQL_PROFILE', 'default')
+    require(profile in ('default', '4g'), 'invalid MySQL profile')
+    if profile == '4g':
+        require((root/'social-mysql-profile.tsv').read_text() == '4294967296\t4294967296\t1\t1\n',
+                'incorrect MySQL profile')
+        ctx['mysql_profile'] = profile
     mode = os.getenv('SOCIAL_HOT_MESSAGE_FANOUT') or 'off'
     if mode != 'off':
         require(mode in ('split', 'split-control'), 'invalid message fanout mode')
         ctx['fanout'] = mode
+    ctx.update(pacing_settings(mode, os.getenv('SOCIAL_HOT_MESSAGE_FANOUT_PACING', 'off')))
     store(root / 'probe-context.json', ctx)
 
 
@@ -117,7 +136,21 @@ def verify_context(ctx, fixture):
     pids = ctx['pids']
     require(len(pids) in (1, 3) and len(set(pids)) == len(pids) and all(number(p, 1) for p in pids), 'worker PIDs')
     split = 'Fanout' in fixture
-    require(set(ctx) == {'redis', 'pids', 'workload', 'settings', 'build'} | ({'fanout'} if split else set()) and
+    # The original shared-session artifacts have no dedicated Redis field.
+    session = {'session_redis'} if ctx.get('session_redis') == 'always' else set()
+    profile = {'mysql_profile'} if ctx.get('mysql_profile') == '4g' else set()
+    # Historical split runs either predate DB clocks or used fixed spacing.
+    # New runs also bind the requested policy to every poller, even idle ones.
+    spacing = set()
+    if ctx.get('fanout') == 'split' and ('fanout_pacing' in ctx or 'page_spacing_ms' in ctx):
+        expected = pacing_settings('split', ctx.get('fanout_pacing', 'on'))
+        values = ctx.get('page_spacing_ms')
+        require(values == expected['page_spacing_ms'] and all(type(v) is int for v in values),
+                'invalid fanout spacing metadata')
+        spacing.add('page_spacing_ms')
+        if 'fanout_pacing' in ctx:
+            spacing.add('fanout_pacing')
+    require(set(ctx) == {'redis', 'pids', 'workload', 'settings', 'build'} | session | profile | spacing | ({'fanout'} if split else set()) and
             set(fixture) == {'Seconds', 'Rate', 'SpecialEvery', 'Group', 'Followers', 'Port'} |
             ({'Fanout'} if split else set()), 'metadata fields')
     if split:
@@ -128,6 +161,41 @@ def verify_context(ctx, fixture):
             and 2 <= number(fixture['Seconds']) <= 900 and 1 <= number(fixture['Rate']) <= 8
             and 2 <= number(fixture['SpecialEvery']) <= 3600 and 1024 <= number(fixture['Port']) <= 65504,
             'invalid fixture')
+
+
+def http_timeline(root, start, planned, groups):
+    # The two processes own alternating sequence numbers. Recompute each
+    # numerator and rank independently, including slot and scheduler misses.
+    samples = defaultdict(list)
+    statuses, missed = defaultdict(Counter), defaultdict(Counter)
+    for process in range(2):
+        expected = range(process, planned, 2)
+        count = 0
+        with (root / f'social-timing-{process}.tsv').open(encoding='ascii') as stream:
+            for line in stream:
+                require(line.endswith('\n') and count < len(expected), 'truncated or extra HTTP record')
+                seq, action, due, dispatch, end, status, result = line.rstrip('\n').split('\t')
+                seq, due, dispatch, end, status = map(int, (seq, due, dispatch, end, status))
+                require(seq == expected[count] and due == start + seq * SECOND // 360
+                        and action in groups and end >= due, 'HTTP operation schedule')
+                count += 1
+                if result in ('slotFull', 'schedulerLate'):
+                    require(dispatch == status == 0 and (result == 'slotFull' or end > due + 250*MS),
+                            'invalid missed HTTP operation')
+                    missed[action][result] += 1
+                    continue
+                require(due <= dispatch <= end and result in ('ok', 'error'), 'HTTP request window')
+                statuses[action][str(status)] += 1
+                if result == 'ok':
+                    require(status == (201 if action == 'comment' else 200), 'invalid HTTP success')
+                    samples[action].append((end - due, dispatch - due, end - dispatch))
+        require(count == len(expected), 'missing HTTP operation')
+    for action, row in groups.items():
+        require(statuses[action] == row['statuses'] and len(samples[action]) == row['success']
+                and all(missed[action][k] == row[k] for k in ('slotFull', 'schedulerLate')), 'HTTP timeline counts')
+        rank = (99 * row['success'] - 1) // 100
+        for col, name in enumerate(('p99_ns', 'dispatchP99Ns', 'requestAndValidationP99Ns')):
+            require(sorted(sample[col] for sample in samples[action])[rank] == number(row[name]), 'HTTP timeline P99')
 
 
 def http_report(root, seconds, report, write):
@@ -159,6 +227,7 @@ def http_report(root, seconds, report, write):
                 row['failures'] == row['dropped'] + row['sentErrors'], 'combined count mismatch')
     require(all(number(data[key]) == totals[key] for key in fields)
             and type(data['failureRate']) in (int, float) and data['failureRate'] == totals['failures'] / planned, 'combined totals')
+    http_timeline(root, int((root / 'probe-start-ns').read_text()), planned, data['requestGroups'])
     limits = {}
     rows = ['group\tsuccess\tp99_ms\ttarget_ms\tmet']
     for kind, target in [('feed', 50), ('messages', 200)]:
@@ -379,6 +448,125 @@ def production(root, fixture, start, summary, report):
     return {e['eventId']: e for e in events}
 
 
+def verify_message_windows(records, first, final, counts):
+    """Replay one split consumer, including the single prefetched boundary.
+
+    Slots without an event ID are background traffic. Offsets for all slots
+    are implicit from firstOffset. Never reorder probe rows to fit a window.
+    """
+    cursor, pending = 1, None
+    last_ack = records[0]['atNs']
+    watermark = {}
+    background = None
+    while cursor < len(records)-1 or pending is not None:
+        fetched = [] if pending is None else [pending]
+        held = pending is not None
+        pending = None
+        while records[cursor]['stage'] == 'fetch':
+            fetched.append(records[cursor])
+            cursor += 1
+            require(len(fetched) <= 8, 'too many pending fetches')
+        require(fetched and records[cursor]['stage'] == 'handle_start', 'missing split handle')
+        window = records[cursor]['window']
+        part = number(fetched[0]['partition'])
+        offset = number(window['firstOffset'])
+        stamps = window['fetchNs']
+        size = len(stamps)
+        require(isinstance(stamps, list) and 1 <= size <= 8 and
+                first['partitions'][part]['end'] <= offset and offset + size <= final['partitions'][part]['committed']
+                and offset >= watermark.get(part, 0), 'split group bounds')
+        # A non-probe held past the fill deadline can lead the next
+        # transaction. Match its exact identity and time, or account for
+        # its offset in an intervening background-only transaction.
+        carried = False
+        if background is not None:
+            prev_part, prev_offset, prev_at = background
+            background = None
+            if (part, offset) == (prev_part, prev_offset):
+                require(not held and fetched[0]['type'] == 'like' and fetched[0]['offset'] > offset
+                        and stamps[0] == prev_at, 'background boundary mismatch')
+                carried = True
+            else:
+                require(prev_part != part or offset > prev_offset, 'background offset regression')
+                watermark[prev_part] = prev_offset + 1
+        watermark[part] = offset + size
+        require(last_ack <= records[cursor]['atNs'] and
+                (held or carried or last_ack <= number(stamps[0], 1)) and
+                number(stamps[0], 1) <= stamps[-1] <= records[cursor]['atNs'], 'split fetch clock')
+        if held:
+            require(fetched[0]['offset'] == offset, 'lost prefetched boundary')
+        ordinary = fetched[0]['type'] == 'like'
+        fields = {'firstOffset', 'fetchNs'}
+        if ordinary:
+            fields.add('fillNs')
+            fill = number(window['fillNs'], 1)
+            require(max(stamps[0], last_ack) <= fill <= records[cursor]['atNs']
+                    and all(fill <= number(t, 1) <= fill + MS for t in stamps[1:])
+                    and stamps == sorted(stamps), 'split fill window')
+            if 'nextProbeNs' in window:
+                fields.add('nextProbeNs')
+                pending = fetched.pop()
+                at = number(window['nextProbeNs'], 1)
+                require(fetched and size < 8 and max(fill, stamps[-1]) <= at == pending['atNs']
+                        and (pending['type'] != 'like' or pending['partition'] != part or
+                             pending['offset'] != offset + size or at > fill + MS),
+                        'invalid prefetched boundary')
+            elif 'background' in window:
+                fields.add('background')
+                entry = window['background']
+                require(isinstance(entry, dict) and set(entry) == {'partition','offset','fetchNs'},
+                        'background metadata')
+                p, pos, at = number(entry['partition']), number(entry['offset']), number(entry['fetchNs'], 1)
+                require(size < 8 and p < 3 and first['partitions'][p]['end'] <= pos < final['partitions'][p]['committed']
+                        and pos >= watermark.get(p, 0) and max(fill, stamps[-1]) <= at <= records[cursor]['atNs']
+                        and (p != part or pos != offset + size or at > fill + MS), 'invalid background boundary')
+                background = p, pos, at
+        else:
+            require(size == 1, 'special post in ordinary transaction')
+        require(set(window) == fields, 'split window metadata')
+        keys = []
+        for row in fetched:
+            index = number(row['offset']) - offset
+            require(row['partition'] == part and row['type'] == fetched[0]['type']
+                    and 0 <= index < size and row['atNs'] == stamps[index], 'split fetch membership')
+            keys.append(row['eventId'])
+
+        def take(stage, key):
+            nonlocal cursor
+            row = records[cursor]
+            require(row['stage'] == stage and row['eventId'] == key, 'split execution order')
+            cursor += 1
+            return row
+
+        for key in keys:
+            require(take('handle_start', key)['window'] == window, 'split group metadata')
+        last_sql = previous_cache = records[cursor-1]['atNs']
+        transaction = None
+        for key in keys:
+            batch = take('batch' if ordinary else 'enqueue', key)
+            if size > 1:
+                ready, committed, cache = (number(batch[k], 1) for k in
+                                           ('groupReadyNs', 'groupCommittedNs', 'cacheStartedNs'))
+                execution, done = number(batch['startedNs'], 1), number(batch['execDoneNs'], 1)
+                require(last_sql <= execution <= done <= ready <= committed <= cache <= batch['atNs']
+                        and previous_cache <= cache and (transaction is None or transaction == (ready, committed))
+                        and abs(done - execution - number(batch['sqlNs'])) < MS
+                        and abs(batch['atNs'] - cache - number(batch['cacheNs'])) < MS,
+                        'split transaction timing')
+                last_sql, transaction = done, (ready, committed)
+            else:
+                require(not {'groupReadyNs', 'groupCommittedNs', 'execDoneNs', 'cacheStartedNs'}.intersection(batch),
+                        'transaction evidence on singleton')
+            previous_cache = take('handle_end', key)['atNs']
+        for key in keys:
+            take('commit_start', key)
+            last_ack = take('commit_end', key)['atNs']
+        counts['windows_with_probes'] += 1
+        counts['grouped_probes'] += len(keys) if size > 1 else 0
+        counts['max_window'] = max(counts['max_window'], size)
+    require(cursor == len(records)-1, 'incomplete split transaction')
+
+
 def trace_files(root, pids, first, final, report):
     directory = root / 'message-traces'
     for index in range(1, len(pids) + 1):
@@ -391,6 +579,9 @@ def trace_files(root, pids, first, final, report):
     seen, pid_by_partition, last_offset = set(), {}, {}
     errors = Counter(handle_retries=0, commit_retries=0, trace_errors=0, trace_timeouts=0)
     report['worker_errors'] = errors
+    split = report['fixture'].get('Fanout') == 'split'
+    if split:
+        report['message_windows'] = Counter(windows_with_probes=0, grouped_probes=0, max_window=0)
     for path in paths:
         records = list(lines(path))
         pid = number(records[0]['pid'], 1)
@@ -413,19 +604,27 @@ def trace_files(root, pids, first, final, report):
             part = number(row['partition'])
             require(part < 3 and pid_by_partition.setdefault(part, pid) == pid, 'partition moved')
             if stage == 'fetch':
-                require(current is None and number(row['offset']) > last_offset.get(part, -1),
+                require((split or current is None) and number(row['offset']) > last_offset.get(part, -1)
+                        and row['eventId'] not in traces,
                         'interleaved handles or offset regression')
                 last_offset[part] = row['offset']
-                current = row['eventId']
-            require(row['eventId'] == current, 'trace event boundary')
-            if stage == 'commit_end' and row['result'] == 'ok':
-                current = None
+                if not split:
+                    current = row['eventId']
+            if not split:
+                require('window' not in row and row['eventId'] == current, 'trace event boundary')
+                if stage == 'commit_end' and row['result'] == 'ok':
+                    current = None
+            else:
+                require(('window' in row) == (stage == 'handle_start' and row['handleAttempt'] == 1),
+                        'split window evidence')
             traces[row['eventId']].append(row)
             errors['handle_retries'] += int(stage == 'handle_start' and row['handleAttempt'] > 1)
             errors['commit_retries'] += int(stage == 'commit_start' and row['commitAttempt'] > 1)
             errors['trace_errors'] += int(row['result'] not in ('started', 'ok'))
             errors['trace_timeouts'] += int(row['result'] == 'timeout')
         require(current is None, 'uncommitted event')
+        if split and not any(errors.values()):
+            verify_message_windows(records, first, final, report['message_windows'])
     require(len(pids) == 1 or len(pid_by_partition) == len(set(pid_by_partition.values())), 'worker owns two probe partitions')
     for part, pid in pid_by_partition.items():
         report['partitions'][part]['probe_pid'] = pid
@@ -493,6 +692,12 @@ def consume(events, traces, fixture, first, final, report):
                            insertNs=event['insertNs'], kafkaNs=kafka_ns, fetchNs=fetch['atNs'],
                            handleStartNs=handle['atNs'], handleEndNs=handled['atNs'], commitEndNs=committed['atNs'],
                            commitCallNs=call, sampledPageStartNs=page_starts, visible={})
+        if 'window' in handle and len(handle['window']['fetchNs']) > 1:
+            group = handle['window']
+            page = rows[2]
+            joined[key].update(groupFirstOffset=group['firstOffset'], groupSize=len(group['fetchNs']),
+                               groupIndex=offset - group['firstOffset'], groupCommittedNs=page['groupCommittedNs'],
+                               sampledReadyNs={receiver: page['groupReadyNs']})
         if sharded:
             enqueue = rows[2]
             require(handle['atNs'] <= number(enqueue['readyNs'], 1) <= enqueue['atNs']
@@ -558,12 +763,51 @@ def sql_readers(root, joined, report):
     return ids
 
 
+def cache_diagnostics(page, totals):
+    # A single successful attempt has no extra trace. Other pages retain
+    # both attempts, including a timeout followed by a successful retry.
+    attempts = page.get('cacheAttempts', [])
+    result = page['cacheResult']
+    check = page.get('cacheCheck')
+    if not attempts:
+        require(result == 'ok' and check is None, 'fanout cache invalidation failed')
+        return
+    require(len(attempts) == 2 and attempts[0]['result'] != 'ok' and attempts[-1]['result'] == result,
+            'missing or inconsistent invalidation attempts')
+    viewers = number(page['viewers'], 1)
+    previous = page['committedNs']
+    totals['retry_pages'] += 1
+    for attempt in attempts:
+        require(previous <= number(attempt['atNs']) <= page['atNs'] and
+                attempt['result'] in ('ok', 'timeout', 'error', 'canceled') and
+                len(attempt['deleted']) == viewers and set(attempt['deleted']) <= set('012?'),
+                'invalid DEL observations')
+        previous = attempt['atNs']
+        totals['failed_attempts'] += int(attempt['result'] != 'ok')
+        totals['unconfirmed_del_replies'] += attempt['deleted'].count('?')
+    if result == 'ok':
+        require(check is None, 'unexpected cache diagnostic')
+        return
+    totals['failed_pages'] += 1
+    require(page['atNs'] <= number(check['startedNs']) <= number(check['finishedNs']), 'cache check window')
+    count = number(check['commands'])
+    require(count in (0, 2*viewers) and len(check['first']) == len(check['unread']) == count//2 and
+            set(check['first']) <= set('-?YN') and set(check['unread']) <= set('-?C'), 'cache check coverage')
+    totals['inspection_gets'] += count
+    totals['skipped_inspections'] += int(count == 0)
+    totals['first_page_without_target'] += check['first'].count('N')
+    totals['first_page_with_target'] += check['first'].count('Y')
+
+
 def fanout_streams(paths, pids, width, first, final, special, report):
     expected = {(pid, worker) for pid in pids for worker in range(width)}
     require(len(paths) == len(expected), 'missing or extra fanout poller')
     groups = {key: [[] for _ in range(8)] for key in special}
     pollers = []
     report['fanout_pollers'] = pollers
+    pacing = report['context'].get('fanout_pacing')
+    diagnostics = Counter(retry_pages=0, failed_attempts=0, failed_pages=0, inspection_gets=0)
+    report['cache_diagnostics'] = diagnostics
     for path in paths:
         stream = list(lines(path))
         start, stop = stream[0], stream[-1]
@@ -581,12 +825,20 @@ def fanout_streams(paths, pids, width, first, final, special, report):
             require(row['generation'] == generation and number(row['pid']) == pid and number(row['worker']) == worker
                     and previous <= at, 'fanout stream generation or clock')
             require(row['result'] == 'ok', 'fanout page rollback or poller failure')
+            if pacing is None:
+                require('pacingEnabled' not in row and 'nextDelayUs' not in row, 'missing fanout pacing metadata')
+            else:
+                require(row['pacingEnabled'] is (pacing == 'on'), 'fanout poller pacing mismatch')
             if row is not start and row is not stop:
                 key, shard = row['eventId'], number(row['shard'])
                 require(row['stage'] == 'page' and key in special and shard < 8, 'foreign fanout page')
                 require(previous <= number(row['startedNs'], 1) <= number(row['claimedNs'], 1)
                         <= number(row['readyNs'], 1) <= number(row['committedNs'], 1) <= at
                         and row['readyNs'] <= final['startedNs'], 'fanout page clock or missing commit')
+                if pacing is not None:
+                    delay = 0 if row['shardDone'] else report['context']['page_spacing_ms'][shard]*1000
+                    require(number(row['nextDelayUs']) == delay, 'fanout page delay mismatch')
+                cache_diagnostics(row, diagnostics)
                 groups[key][shard].append(row)
             previous = at
         pollers.append(dict(generation=generation, pid=pid, worker=worker, pages=len(stream)-2,
@@ -594,7 +846,7 @@ def fanout_streams(paths, pids, width, first, final, special, report):
     return groups
 
 
-def fanout_job(job, shards, audience, times):
+def fanout_job(job, shards, audience, times, spacing=None):
     # Static probe subscriptions are consecutive. Restore the order from
     # each cursor, never from worker ID, cache completion or SQL reply order.
     end = 30000 + audience
@@ -603,11 +855,22 @@ def fanout_job(job, shards, audience, times):
     first_claim = None
     for shard, rows in enumerate(shards):
         cursor, previous = 0, job['enqueueReadyNs']
+        previous_claim = None
         remaining = audience//8
         first_receiver = 30000 + (shard or 8)
         for page in sorted(rows, key=lambda p: number(p['after'])):
             require(remaining > 0 and page['after'] == cursor and previous <= page['claimedNs'],
                     'fanout cursor or claim before predecessor')
+            if spacing is not None:
+                due, claim = number(page['dbDueUs'], 1), number(page['dbClaimUs'], 1)
+                require(claim >= due, 'fanout claim before database due time')
+                if previous_claim is not None:
+                    require(due >= previous_claim + spacing[shard]*1000, 'fanout page spacing')
+                    times['db_claim_gap'].append((claim-previous_claim)*1000)
+                    times['db_due_to_claim'].append((claim-due)*1000)
+                previous_claim = claim
+            else:
+                require('dbDueUs' not in page and 'dbClaimUs' not in page, 'missing fanout spacing metadata')
             viewers = min(256, remaining)
             last = (cursor + 8 if cursor else first_receiver) + 8*(viewers-1)
             # Both supported audience sizes leave a nonempty short final page.
@@ -658,7 +921,7 @@ def fanout(root, fixture, pids, first, final, joined, report):
     groups = fanout_streams(paths, pids, 1 if 0 < maximum < 8 else 2, first, final, special, report)
     times = defaultdict(list)
     for key, shards in groups.items():
-        fanout_job(special[key], shards, fixture['Followers'], times)
+        fanout_job(special[key], shards, fixture['Followers'], times, report['context'].get('page_spacing_ms'))
     report['fanout'] = dict(jobs=len(groups), shards=8*len(groups), pages=sum(j['pages'] for j in special.values()),
                             before_kafka_ack=sum(j['firstClaimNs'] < j['commitEndNs'] for j in special.values()),
                             timings={name: stats(values) for name, values in times.items()},
@@ -947,6 +1210,8 @@ def compare(directories):
     return dict(comparison_valid=True, diagnostic=control['diagnostic'], groups=summary,
                 scope='first observed HTTP visibility; no restart or subscription fault tests',
                 fanout=control['fixture'].get('Fanout', 'off'),
+                fanout_pacing=control['context'].get('fanout_pacing',
+                    'fixed' if 'page_spacing_ms' in control['context'] else 'legacy' if control['context'].get('fanout') == 'split' else 'n/a'),
                 timing='40 ms ordinary and 200 ms special sampling. Response gaps include HTTP time. '
                        'Near-threshold differences cannot establish a change in underlying delivery time.',
                 measured_targets_met=passed, slo_met=passed and not control['diagnostic'],

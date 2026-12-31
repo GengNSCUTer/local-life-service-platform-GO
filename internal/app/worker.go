@@ -30,7 +30,17 @@ const (
 	legacyWorker workerRole = "hmdp-worker"
 )
 
+func validateMessageFanoutPacing(cfg config.Config, role workerRole) error {
+	if cfg.SocialMessageFanoutPacing && (role != socialWorker || !cfg.SocialMessageFanoutEnabled) {
+		return errors.New("SOCIAL_MESSAGE_FANOUT_PACING_ENABLED requires a dedicated Social Worker with SOCIAL_MESSAGE_FANOUT_ENABLED=true")
+	}
+	return nil
+}
+
 func RunTradeWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+	if err := validateMessageFanoutPacing(cfg, tradeWorker); err != nil {
+		return err
+	}
 	if err := validateTradeRedemption(cfg); err != nil {
 		return err
 	}
@@ -39,6 +49,9 @@ func RunTradeWorker(ctx context.Context, cfg config.Config, logger *slog.Logger)
 }
 
 func validateLegacySocialWorker(cfg config.Config) error {
+	if err := validateMessageFanoutPacing(cfg, legacyWorker); err != nil {
+		return err
+	}
 	if cfg.SocialMessageFanoutEnabled && !cfg.ExternalSocialWorker {
 		return errors.New("SOCIAL_MESSAGE_FANOUT_ENABLED requires a dedicated Social Worker")
 	}
@@ -66,6 +79,9 @@ func RunWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 }
 
 func RunSocialWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+	if err := validateMessageFanoutPacing(cfg, socialWorker); err != nil {
+		return err
+	}
 	if cfg.SocialMessageFanoutEnabled && !cfg.SocialProfileProjection {
 		return errors.New("SOCIAL_MESSAGE_FANOUT_ENABLED requires SOCIAL_PROFILE_PROJECTION=true")
 	}
@@ -102,7 +118,7 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger, role
 		if role == socialWorker && cfg.SocialMessageFanoutEnabled {
 			community.EnableProfileProjection()
 			check, cancel := context.WithTimeout(ctx, 5*time.Second)
-			err := community.EnableMessageFanout(check)
+			err := community.EnableMessageFanoutWithPacing(check, cfg.SocialMessageFanoutPacing)
 			cancel()
 			if err != nil {
 				return fmt.Errorf("enable Social message fanout: %w", err)

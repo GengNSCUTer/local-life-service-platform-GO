@@ -76,7 +76,8 @@ message_probe=${SOCIAL_HOT_MESSAGE_PROBE:-off}
 message_fanout=${SOCIAL_HOT_MESSAGE_FANOUT:-off}
 fanout_restart=${HMDP_MESSAGE_FANOUT_RESTART_TEST:-0}
 fanout_enabled=false
-if [[ "$message_fanout" != off ]]; then
+fanout_pacing_enabled=false
+if [[ "$message_fanout" != off || ${SOCIAL_HOT_MESSAGE_FANOUT_PACING-off} != off ]]; then
     source scripts/social-message-split.sh
     configure_message_split
 elif [[ "$fanout_restart" != 0 ]]; then
@@ -84,7 +85,7 @@ elif [[ "$fanout_restart" != 0 ]]; then
     exit 2
 fi
 # Scope the production switch to the Social workers of this run only.
-unset SOCIAL_MESSAGE_FANOUT_ENABLED HMDP_MESSAGE_FANOUT_TEST_DSN
+unset SOCIAL_MESSAGE_FANOUT_ENABLED SOCIAL_MESSAGE_FANOUT_PACING_ENABLED HMDP_MESSAGE_FANOUT_TEST_DSN
 probe_workers=1
 if [[ "$message_probe" != off ]]; then
     set +x
@@ -94,6 +95,30 @@ fi
 social_rpc=${SOCIAL_HOT_RPC:-0}
 [[ "$social_rpc" =~ ^[01]$ ]]
 if [[ "$social_rpc" == 1 && "$mode" != social-hot && "$mode" != social ]]; then exit 2; fi
+mysql_profile=${SOCIAL_HOT_MYSQL_PROFILE-default}
+case "$mysql_profile" in
+    default) ;;
+    4g)
+        [[ "$mode" == social-hot && "$social_rpc" == 1 ]] || {
+            echo 'SOCIAL_HOT_MYSQL_PROFILE=4g requires social-hot RPC' >&2
+            exit 2
+        }
+        ;;
+    *) echo 'SOCIAL_HOT_MYSQL_PROFILE must be default or 4g' >&2; exit 2 ;;
+esac
+session_mode=${SOCIAL_HOT_SESSION_REDIS-shared}
+case "$session_mode" in
+    shared) ;;
+    always)
+        [[ "$mode" == social-hot && "$social_rpc" == 1 ]] || {
+            echo 'Isolated session Redis requires social-hot RPC' >&2
+            exit 2
+        }
+        set +x
+        umask 077
+        ;;
+    *) echo 'SOCIAL_HOT_SESSION_REDIS must be shared or always' >&2; exit 2 ;;
+esac
 unset HMDP_BENCH_CONFIRM_DIR
 trade_rpc=${ORDER_TEST_TRADE_RPC:-0}
 if [[ "$mode" == trade || "$mode" == payment ]]; then trade_rpc=1; fi
@@ -119,7 +144,7 @@ if [[ "$mode" == orders ]]; then
 fi
 cluster_replicas=${ORDER_TEST_CLUSTER_REPLICAS:-0}
 [[ "$cluster_replicas" =~ ^[01]$ ]]
-python3 - "$port" "$test_cluster" "$cluster_replicas" "$trade_rpc" "$social_rpc" "$notification_mode" "$redemption_test" "$probe_workers" <<'PY'
+python3 - "$port" "$test_cluster" "$cluster_replicas" "$trade_rpc" "$social_rpc" "$notification_mode" "$redemption_test" "$probe_workers" "$session_mode" <<'PY'
 import os
 import socket
 import sys
@@ -149,6 +174,10 @@ if sys.argv[5] == '1':
         sys.exit('Choose a lower STAGE7_BASE_PORT for the Social fixture')
     ports.extend(range(port + 11, port + 14))
     ports.extend(range(port + 17, port + 30))
+if sys.argv[9] == 'always':
+    if str(port) != sys.argv[1] or port + 30 > 65535:
+        sys.exit('Choose a decimal STAGE7_BASE_PORT between 1024 and 65505 for session Redis')
+    ports.append(port + 30)
 if sys.argv[6] != 'shared':
     if str(port) != sys.argv[1] or port + 31 > 65535:
         sys.exit('Choose a decimal STAGE7_BASE_PORT between 1024 and 65504 for notification Redis')
@@ -198,6 +227,9 @@ if [[ "$mode" == orders ]]; then
 fi
 mysql=("$MYSQL_BIN_DIR/mysql" --no-defaults -u root --socket="$work/mysql.sock")
 redis=("$redis_bin/redis-cli" --raw -p "$((port+2))")
+session_redis=("${redis[@]}")
+session_redis_addr=$REDIS_ADDR
+session_redis_pid=
 notification_redis=("${redis[@]}")
 notification_redis_pid= seckill_redis_pid= voucher_redis_pid=
 benchmark_pid= mysql_pid= redis_pid= kafka_pid= api_pid= worker_pid= second_pid= second_worker_pid=
@@ -205,6 +237,7 @@ social_sampler_pid= trade_pid= shop_pid= etcd_pid= social_pid= second_social_pid
 scale_worker_pids=()
 cluster_pids=()
 voucher_id=9700
+social_forced_stop=0
 stop() {
     local pid=$1 result=0
     if [[ -n "$pid" ]]; then
@@ -214,6 +247,7 @@ stop() {
         while kill -0 "$pid" 2>/dev/null && (( SECONDS < deadline )); do sleep .2; done
         if kill -0 "$pid" 2>/dev/null; then
             printf 'Local process %s exceeded graceful shutdown timeout\n' "$pid" >&2
+            if [[ "$mysql_profile" == 4g ]]; then social_forced_stop=1; fi
             kill -KILL "$pid" 2>/dev/null || true
         fi
         wait "$pid" || result=$?
@@ -235,7 +269,7 @@ cleanup() {
         rm -f -- "$work"/{trade,gateway,payment,shop}.yaml
     fi
     if [[ "$message_probe" != off ]]; then message_probe_cleanup || true; fi
-    if [[ "$message_fanout" != off && "$message_probe" == off ]]; then
+    if [[ ( "$message_fanout" != off && "$message_probe" == off ) || "$session_mode" == always ]]; then
         rm -f -- "$work"/{gateway,gateway-second,user,social,social-second,trade,shop}.yaml
     fi
     stop "$benchmark_pid" || true
@@ -257,8 +291,16 @@ cleanup() {
     stop "$seckill_redis_pid" || true
     stop "$voucher_redis_pid" || true
     stop "$notification_redis_pid" || true
+    stop "$session_redis_pid" || true
     stop "$redis_pid" || true
-    if [[ "$mode" == orders || "$mode" == worker-scale ]]; then
+    if [[ "$mysql_profile" == 4g && -n "$mysql_pid" ]]; then
+        # The larger pool can have many more dirty pages at shutdown.
+        # Allow the same flush time as the orders fixture, after measurement.
+        local began=$SECONDS mysql_status=0
+        stop "$mysql_pid" 120 || mysql_status=$?
+        printf 'mysql\t120\t%s\t%s\n' "$((SECONDS-began))" "$mysql_status" > "$work/social-mysql-shutdown.tsv"
+        if (( mysql_status != 0 )); then social_forced_stop=1; fi
+    elif [[ "$mode" == orders || "$mode" == worker-scale ]]; then
         stop "$mysql_pid" 120 || true
     else
         stop "$mysql_pid" || true
@@ -280,6 +322,7 @@ cleanup() {
     if [[ "$mode" != capacity ]]; then
         rm -f -- "$work/api" "$work/worker" "$work/trade-rpc" "$work/trade-worker" "$work/gateway" "$work/shop" "$work/social-rpc" "$work/social-worker" "$work/user-rpc" "$work/user-worker" "$work/profile-sync" "$work/payment-rpc" "$work/payment-worker"
     fi
+    if (( social_forced_stop )); then exit 1; fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -353,8 +396,12 @@ run_mysql() {
         options+=(--innodb-log-group-home-dir="$mysql_logs" --log-bin="$mysql_logs/binlog")
     fi
     if [[ "$mode" == orders || "$mode" == worker-scale || "$mode" == social-hot ]]; then
-        options+=(--innodb-buffer-pool-size=1G)
-        if [[ "$mode" == social-hot ]]; then options+=(--innodb-redo-log-capacity=512M); fi
+        if [[ "$mysql_profile" == 4g ]]; then
+            options+=(--innodb-buffer-pool-size=4G --innodb-redo-log-capacity=4G)
+        else
+            options+=(--innodb-buffer-pool-size=1G)
+            if [[ "$mode" == social-hot ]]; then options+=(--innodb-redo-log-capacity=512M); fi
+        fi
         if [[ "$mode" == orders && -n ${ORDER_TEST_REDO_CAPACITY:-} ]]; then
             [[ "$ORDER_TEST_REDO_CAPACITY" =~ ^[1-9][0-9]*$ ]] || return 2
             options+=(--innodb-redo-log-capacity="$ORDER_TEST_REDO_CAPACITY")
@@ -413,6 +460,15 @@ check_social_hot_redis() {
     # Raw output for an empty save schedule loses both trailing newlines.
     [[ "$actual_pid" == "$expected_pid" && "$aof" == $'appendonly\n'"$expected_aof" &&
        "$fsync" == $'appendfsync\nalways' && "$save" == save ]] || return 1
+    if [[ "$mysql_profile" == 4g && "$expected_aof" == yes ]]; then
+        local percent minimum
+        percent=$("${client[@]}" CONFIG GET auto-aof-rewrite-percentage) || return 1
+        minimum=$("${client[@]}" CONFIG GET auto-aof-rewrite-min-size) || return 1
+        percent=${percent##*$'\n'}
+        minimum=${minimum##*$'\n'}
+        [[ "$percent" =~ ^[0-9]+$ && "$minimum" =~ ^[0-9]+$ ]] || return 1
+        printf '%s auto-aof-rewrite-percentage=%s auto-aof-rewrite-min-size=%s\n' "$1" "$percent" "$minimum"
+    fi
     kill -0 "$expected_pid"
 }
 
@@ -471,6 +527,7 @@ start_worker() {
         if [[ "$message_fanout" != off ]]; then
             local -x MYSQL_DATABASE=$social_db MYSQL_USER=$social_db MYSQL_PASSWORD=$social_password
             local -x SOCIAL_MESSAGE_FANOUT_ENABLED=$fanout_enabled
+            local -x SOCIAL_MESSAGE_FANOUT_PACING_ENABLED=$fanout_pacing_enabled
         fi
     fi
     local -a settings=()
@@ -503,7 +560,7 @@ assert_feed_push() {
 }
 
 seed_sessions() {
-    python3 - "$@" <<'PY' | REDISCLI_AUTH=$REDISCLI_AUTH "${redis[@]}" --pipe
+    python3 - "$@" <<'PY' | REDISCLI_AUTH=$REDISCLI_AUTH "${session_redis[@]}" --pipe
 import sys
 if sys.argv[1] == '--probe-users':
     with open(sys.argv[2]) as users:
@@ -555,6 +612,14 @@ assert_inventory() {
 
 mkdir -p "$work/source"
 start_mysql "$mysql_data"
+if [[ "$mysql_profile" == 4g ]]; then
+    "${mysql[@]}" -NB -e 'SELECT @@GLOBAL.innodb_buffer_pool_size, @@GLOBAL.innodb_redo_log_capacity,
+        @@GLOBAL.innodb_flush_log_at_trx_commit, @@GLOBAL.sync_binlog' > "$work/social-mysql-profile.tsv"
+    [[ $(<"$work/social-mysql-profile.tsv") == $'4294967296\t4294967296\t1\t1' ]] || {
+        echo 'Unexpected Social MySQL profile or durability' >&2
+        exit 1
+    }
+fi
 for sql in migrations/*.sql; do "${mysql[@]}" "$MYSQL_DATABASE" < "$sql"; done
 if [[ "$message_fanout" != off ]]; then
     create_message_schema "$social_db" "$social_password"
@@ -567,21 +632,36 @@ if [[ "$mode" == orders && ${ORDER_TEST_MYSQL_INTEGRATION:-0} == 1 ]]; then
         go test -race -count=1 -v ./internal/seckill > "$work/orders-mysql-integration.log"
 fi
 start_redis "$work/source/redis"
+if [[ "$session_mode" == always ]]; then
+    session_redis_addr="127.0.0.1:$((port+30))"
+    session_redis=("$redis_bin/redis-cli" --raw -h 127.0.0.1 -p "$((port+30))")
+    start_redis "$work/source/session-redis" session_redis "$((port+30))"
+fi
 if [[ "$notification_mode" != shared ]]; then
     notification_redis=("$redis_bin/redis-cli" --raw -h 127.0.0.1 -p "$((port+31))")
     start_redis "$work/source/notification-redis" notification_redis
     expected_aof=yes
     if [[ "$notification_mode" == cache ]]; then expected_aof=no; fi
+    export SOCIAL_NOTIFICATION_REDIS_ADDR="127.0.0.1:$((port+31))" SOCIAL_NOTIFICATION_REDIS_PASSWORD="$REDIS_PASSWORD"
+fi
+if [[ "$notification_mode" != shared || "$session_mode" == always ]]; then
     {
-        printf 'Notification Redis mode=%s address=127.0.0.1:%s\n' "$notification_mode" "$((port+31))"
+        if [[ "$notification_mode" != shared ]]; then
+            printf 'Notification Redis mode=%s address=127.0.0.1:%s\n' "$notification_mode" "$((port+31))"
+        fi
         check_social_hot_redis redis "$redis_pid" yes || exit 1
-        check_social_hot_redis notification_redis "$notification_redis_pid" "$expected_aof" || exit 1
+        if [[ "$notification_mode" != shared ]]; then
+            check_social_hot_redis notification_redis "$notification_redis_pid" "$expected_aof" || exit 1
+        fi
+        if [[ "$session_mode" == always ]]; then
+            printf 'Session Redis mode=%s address=%s\n' "$session_mode" "$session_redis_addr"
+            check_social_hot_redis session_redis "$session_redis_pid" yes || exit 1
+        fi
         durability=$("${mysql[@]}" -NB -e "SELECT @@GLOBAL.innodb_flush_log_at_trx_commit, @@GLOBAL.sync_binlog")
         printf 'MySQL innodb_flush_log_at_trx_commit sync_binlog: %s\n' "$durability"
         [[ "$durability" == $'1\t1' ]] || exit 1
         echo 'PASS: local Redis ownership and persistence, MySQL durability'
     } | tee "$work/social-redis-checks.log"
-    export SOCIAL_NOTIFICATION_REDIS_ADDR="127.0.0.1:$((port+31))" SOCIAL_NOTIFICATION_REDIS_PASSWORD="$REDIS_PASSWORD"
 fi
 if [[ "$test_cluster" == 1 ]]; then start_cluster; fi
 "$KAFKA_BIN_DIR/kafka-storage.sh" format -t "$("$KAFKA_BIN_DIR/kafka-storage.sh" random-uuid)" -c "$work/kafka.properties" >/dev/null

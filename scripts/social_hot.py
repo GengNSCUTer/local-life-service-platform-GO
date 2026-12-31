@@ -7,7 +7,7 @@ import random
 import sys
 import threading
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime
 from urllib.parse import urlencode
 
@@ -363,7 +363,19 @@ def run_load(rate, duration, mode, first_user, ports, started, process_index, pr
     misses = Counter()
     seen_viewers = set()
 
-    def perform(port, action, method, path, user, body, sent):
+    # Keep a monotonic time base for durations. Map failures back to the
+    # shared probe epoch using the same origin as the fixed-rate schedule.
+    epoch = int(os.environ.get("SOCIAL_HOT_START_NS", "0"))
+    trace_dir = os.getenv("SOCIAL_HOT_TIMING_DIR")
+    if trace_dir and (not epoch or not os.path.isabs(trace_dir)):
+        raise ValueError("timing output requires a probe epoch and absolute directory")
+    # Fixed slots cap storage at one entry per scheduled operation. Write only
+    # after all requests complete, so disk backpressure cannot affect dispatch.
+    trace = [None] * len(range(process_index, rate * duration, process_count)) if trace_dir else []
+    stages = defaultdict(list)
+
+    def perform(port, action, method, path, user, body, sent, seq):
+        dispatched = time.monotonic_ns()
         status, data = request(port, method, path, user, body)
         valid = valid_response(action, status, data, user)
         if action == "comment" and valid:
@@ -371,11 +383,17 @@ def run_load(rate, duration, mode, first_user, ports, started, process_index, pr
             valid = valid_response("comment_delete", status, deleted, user)
             if valid:
                 status = 201
-        return action, status, valid, time.monotonic_ns() - sent
+        return action, status, valid, sent, dispatched, time.monotonic_ns(), seq
 
     def collect(futures):
         for f in futures:
-            action, code, valid, elapsed = f.result()
+            action, code, valid, sent, dispatched, finished, seq = f.result()
+            elapsed = finished - sent
+            if trace_dir:
+                trace[seq // process_count] = (seq, action, epoch + (sent - started), epoch + (dispatched - started),
+                                               epoch + (finished - started), code, "ok" if valid else "error")
+                if valid:
+                    stages[action].append((dispatched - sent, finished - dispatched))
             results.setdefault(action, {}).setdefault((code, valid), []).append(elapsed)
 
     with cf.ThreadPoolExecutor(clients) as executor:
@@ -440,25 +458,43 @@ def run_load(rate, duration, mode, first_user, ports, started, process_index, pr
                     args = ("comment_read", "GET", f"/blog/{blog}/comments", 0, None)
             else:
                 args = ("detail", "GET", f"/blog/{blog}", 0 if i % 2 else user, None)
-            reason = drop_reason(len(pending), clients, time.monotonic_ns(), scheduled)
+            decision = time.monotonic_ns()
+            reason = drop_reason(len(pending), clients, decision, scheduled)
             if reason:
                 misses[args[0], reason] += 1
+                if trace_dir:
+                    trace[i // process_count] = (i, args[0], epoch + (scheduled - started), 0,
+                                                  epoch + (decision - started), 0, reason)
                 continue
             if args[0].startswith(("feed_", "messages_")):
                 seen_viewers.add(args[3])
             target = (i // process_count + process_index) % len(ports)
-            pending.add(executor.submit(perform, ports[target], *args, scheduled))
+            pending.add(executor.submit(perform, ports[target], *args, scheduled, i))
             attempted += 1
             if i >= rate * 60 and i % (rate * 60) < process_count:
                 print(f"elapsed={i // rate}s process={process_index} dispatched={attempted} dropped={sum(misses.values())}",
                       file=sys.stderr, flush=True)
         collect(pending)
+    if trace_dir:
+        path = os.path.join(trace_dir, f"social-timing-{process_index}.tsv")
+        with open(path, "x", encoding="ascii") as out:
+            for row in trace:
+                if row is None:
+                    raise ValueError("missing scheduled operation")
+                out.write("\t".join(map(str, row)) + "\n")
+        return results, seen_viewers, misses, stages
     return results, seen_viewers, misses
 
 
 def summarize_load(parts, planned):
     results, misses, seen = {}, Counter(), set()
-    for groups, viewers, lost in parts:
+    stages = defaultdict(list)
+    diagnostics = False
+    for groups, viewers, lost, *extra in parts:
+        if extra:
+            diagnostics = True
+            for action, samples in extra[0].items():
+                stages[action].extend(samples)
         seen.update(viewers)
         misses.update(lost)
         for action, statuses in groups.items():
@@ -496,6 +532,14 @@ def summarize_load(parts, planned):
                           "p99_ms": p99 / 1_000_000 if ok else None}
     if planned <= 0 or totals["planned"] != planned or totals["success"] + totals["failures"] != planned:
         raise ValueError(f"planned {planned} operations but counted {totals['planned']}")
+    if diagnostics:
+        for action, row in report.items():
+            samples = stages[action]
+            if len(samples) != row["success"]:
+                raise ValueError("incomplete success timing")
+            # These independent quantiles do not add to the end-to-end P99.
+            for i, name in enumerate(("dispatchP99Ns", "requestAndValidationP99Ns")):
+                row[name] = sorted(pair[i] for pair in samples)[(99 * len(samples) - 1) // 100] if samples else None
     return {**totals, "failureRate": totals["failures"] / planned, "distinct_viewers": len(seen),
             "droppedByGroup": {key: row["dropped"] for key, row in report.items()}, "requestGroups": report}
 

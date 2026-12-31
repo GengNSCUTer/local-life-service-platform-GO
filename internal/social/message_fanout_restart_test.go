@@ -279,6 +279,7 @@ func TestMessageFanoutRestart(t *testing.T) {
 	if !maps.Equal(delivered, rows(old, oldIDs, read.ReceiverID)) || ordinary(before) != like || ordinary(after) != comment {
 		t.Fatal("duplicate or later publication changed a previous notification")
 	}
+	t.Logf("fanout restart pacing=%t", s.messageFanoutPacing)
 	t.Logf("PASS fanout_restart ordinary=2/2 old=%d/%d new=%d/%d preserved=%d read=1 jobs=%d shards=%d pending=0 outbox=0 duplicates=0 ineligible=0 conflicts=1 committed=7 end=7 lag=0",
 		len(delivered), len(oldIDs), len(fresh), len(newIDs), len(initial), jobs, shards)
 }
@@ -351,7 +352,7 @@ func fanoutRestartService(t *testing.T, ctx context.Context) (*Service, string) 
 	requireRestartOK(t, cache.Ping(ctx).Err())
 	s := New(db, cache, slog.Default())
 	s.EnableProfileProjection()
-	requireRestartOK(t, s.EnableMessageFanout(ctx))
+	requireRestartOK(t, s.EnableMessageFanoutWithPacing(ctx, fanoutTestPacing(t)))
 	return s, broker
 }
 
@@ -492,6 +493,10 @@ func runFanoutChild(t *testing.T, parent context.Context, s *Service, broker, ru
 		}
 		for i := range count {
 			p, err := s.messageFanoutStep(ctx)
+			for errors.Is(err, gorm.ErrRecordNotFound) && ctx.Err() == nil {
+				wait(ctx, 10*time.Millisecond)
+				p, err = s.messageFanoutStep(ctx)
+			}
 			requireRestartOK(t, err)
 			requireRestartOK(t, p.CacheErr)
 			if p.EventID != event || !p.Inserted || p.Last <= p.After || p.JobDone != (count > 1 && i == count-1) ||

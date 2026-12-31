@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,7 +13,8 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-func TestOrderBatchRollbackAndIndividualRecovery(t *testing.T) {
+func newBatchActivity(t *testing.T, stock uint32) (context.Context, *gorm.DB, Activity) {
+	t.Helper()
 	dsn := os.Getenv("HMDP_SECKILL_TEST_DSN")
 	if dsn == "" {
 		t.Skip("set HMDP_SECKILL_TEST_DSN to an isolated database with seckill migrations")
@@ -27,9 +29,9 @@ func TestOrderBatchRollbackAndIndividualRecovery(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = pool.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	activity := Activity{ID: uint64(now.UnixNano()), TotalStock: 4, RemainingStock: 4, StockBuckets: 2,
+	activity := Activity{ID: uint64(now.UnixNano()), TotalStock: stock, RemainingStock: stock, StockBuckets: 2,
 		StartsAt: now, EndsAt: now.Add(time.Minute)}
 	activity.RedisShard = activityShard(activity.ID)
 	if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return InsertActivity(tx, activity) }); err != nil {
@@ -38,6 +40,9 @@ func TestOrderBatchRollbackAndIndividualRecovery(t *testing.T) {
 	t.Cleanup(func() {
 		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
+		if err := db.WithContext(cleanup).Exec("DELETE r FROM seckill_order_resolutions r JOIN seckill_orders o ON o.id = r.order_id WHERE o.voucher_id = ?", activity.ID).Error; err != nil {
+			t.Error(err)
+		}
 		for _, table := range []string{"seckill_order_claims", "seckill_orders", "seckill_stock_buckets", "seckill_activities"} {
 			column := "voucher_id"
 			if table == "seckill_activities" {
@@ -48,6 +53,12 @@ func TestOrderBatchRollbackAndIndividualRecovery(t *testing.T) {
 			}
 		}
 	})
+	return ctx, db, activity
+}
+
+func TestOrderBatchRollbackAndIndividualRecovery(t *testing.T) {
+	ctx, db, activity := newBatchActivity(t, 4)
+	now := activity.StartsAt
 	event := func(user uint64) orderEvent {
 		return orderEvent{Version: 1, ID: activity.RedisShard.newOrderID(), VoucherID: activity.ID, UserID: user, CreatedAt: now}
 	}
@@ -121,5 +132,79 @@ func TestOrderBatchRollbackAndIndividualRecovery(t *testing.T) {
 		if err != nil || deadlines != 4 {
 			t.Fatalf("payment deadlines on batch and single-order paths: got %d, error %v", deadlines, err)
 		}
+	}
+}
+
+func TestMySQLHotBatchBuckets(t *testing.T) {
+	ctx, db, a := newBatchActivity(t, 6)
+	s := hotBatchService()
+	s.db = db
+	s.admission.HotVoucher = a.ID
+	events := make([]orderEvent, 6)
+	for i := range events {
+		events[i] = orderEvent{Version: 1, ID: a.RedisShard.newOrderID(), VoucherID: a.ID, UserID: uint64(i + 1), CreatedAt: a.StartsAt}
+	}
+	assertBalance := func(orders, claims, first, second int) {
+		t.Helper()
+		var n, c, b0, b1 int
+		err := db.WithContext(ctx).Raw(`SELECT
+            (SELECT COUNT(*) FROM seckill_orders WHERE voucher_id=?),
+            (SELECT COUNT(*) FROM seckill_order_claims WHERE voucher_id=?),
+            (SELECT remaining_stock FROM seckill_stock_buckets WHERE voucher_id=? AND bucket=0),
+            (SELECT remaining_stock FROM seckill_stock_buckets WHERE voucher_id=? AND bucket=1)`,
+			a.ID, a.ID, a.ID, a.ID).Row().Scan(&n, &c, &b0, &b1)
+		if err != nil || n != orders || c != claims || b0 != first || b1 != second || c+b0+b1 != int(a.TotalStock) {
+			t.Fatalf("orders=%d claims=%d stock=(%d,%d) err=%v", n, c, b0, b1, err)
+		}
+	}
+	var wg sync.WaitGroup
+	for i := range 2 {
+		wg.Go(func() {
+			if written, err := s.persistOrderBatch(ctx, events[i*2:i*2+2]); !written || err != nil {
+				t.Errorf("window %d: written=%v err=%v", i, written, err)
+			}
+		})
+	}
+	wg.Wait()
+	assertBalance(4, 4, 1, 1)
+	var actual [4]uint8
+	for i, e := range events[:4] {
+		o, err := loadOrder(ctx, db, e.ID)
+		if err != nil || o.StockBucket == nil {
+			t.Fatalf("order %d: %v", i, err)
+		}
+		actual[i] = *o.StockBucket
+	}
+	if actual[0] != actual[1] || actual[2] != actual[3] || actual[0] == actual[2] {
+		t.Fatalf("unexpected batch assignment %v", actual)
+	}
+	// Each bucket has one unit. The last two buyers can only succeed individually.
+	if ok, err := s.persistOrderBatch(ctx, events[4:]); ok || !errors.Is(err, errInventoryMismatch) {
+		t.Fatalf("short bucket did not roll back: written=%v err=%v", ok, err)
+	}
+	if ok, err := s.persistOrderBatch(ctx, events[:2]); ok || !duplicateKey(err) {
+		t.Fatalf("replay did not roll back: written=%v err=%v", ok, err)
+	}
+	assertBalance(4, 4, 1, 1)
+	for _, e := range events {
+		if err := s.persistOrder(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertBalance(6, 6, 0, 0)
+	// Pick a buyer whose actual debit differs from the original user routing.
+	i := 0
+	if actual[i] == s.preferredStockBucket(events[i].UserID, a.StockBuckets) {
+		i++
+	}
+	for range 2 {
+		order, err := s.cancelOrder(ctx, events[i], reasonUserCancelled)
+		if err != nil || order.Status != statusCancelled || order.StockBucket == nil || *order.StockBucket != actual[i] {
+			t.Fatalf("cancel order=%+v err=%v", order, err)
+		}
+		if err := s.persistOrder(ctx, events[i]); err != nil {
+			t.Fatal(err)
+		}
+		assertBalance(6, 5, 1-int(actual[i]), int(actual[i]))
 	}
 }

@@ -110,14 +110,15 @@ class OrderReportTest(unittest.TestCase):
             self.simulate(outcome, mode="overload")
             self.assertEqual(self.run_report(), 1, outcome)
 
-    def admission_run(self, reserve=True, adaptive=False):
-        self.simulate("backpressure", mode="overload")
+    def admission_run(self, reserve=True, adaptive=False, hot_batch=False, requests=3):
+        self.simulate("backpressure", mode="overload", count=requests)
+        accepted = requests - 1
         script = Path(__file__).with_name("order-profile.sh").resolve()
         config = dict(pending=2048, outbox=128, age_ms=1500, hot_voucher=0, hot_pending=0, hot_outbox=0,
                       hot_age_ms=0, reserve_enabled=int(reserve), adaptive_enabled=int(adaptive))
-        env = {}
+        env = {"SECKILL_MYSQL_HOT_BATCH_BUCKET": str(hot_batch).lower()}
         if reserve:
-            config.update(hot_voucher=9900 if adaptive else 9916, hot_pending=256, hot_outbox=96, hot_age_ms=500)
+            config.update(hot_voucher=9900 if adaptive or hot_batch else 9916, hot_pending=256, hot_outbox=96, hot_age_ms=500)
             env.update(SECKILL_ADMISSION_RESERVE_ENABLED="true", SECKILL_ADMISSION_HOT_VOUCHER=str(config["hot_voucher"]),
                        SECKILL_ADMISSION_HOT_PENDING="256", SECKILL_ADMISSION_HOT_OUTBOX="96",
                        SECKILL_ADMISSION_HOT_AGE="500ms", SECKILL_ADMISSION_ADAPTIVE_ENABLED=str(adaptive).lower())
@@ -139,16 +140,54 @@ order_test_admission_baseline"""
                                 for k in ("pending", "outbox", "age"))
             if role == "api":
                 baseline += count + 'accepted"} 7\n'
+            else:
+                baseline += (f"hmdp_seckill_mysql_hot_batch_bucket_enabled {int(hot_batch)}\n"
+                             "hmdp_seckill_mysql_hot_batch_bucket_orders_total 5\n")
             path.write_text(baseline)
             after = baseline
             if role == "api":
-                after = after.replace('accepted"} 7', 'accepted"} 9') + count + 'pending_overloaded"} 1\n'
-                if reserve and not adaptive:
+                after = after.replace('accepted"} 7', 'accepted"} ' + str(7 + accepted)) + count + 'pending_overloaded"} 1\n'
+                if reserve and not adaptive and not hot_batch:
                     after = after.replace('reason="pending"} 0', 'reason="pending"} 1')
+            elif hot_batch:
+                after = after.replace("hot_batch_bucket_orders_total 5", "hot_batch_bucket_orders_total 7")
             path = self.work / f"metrics/1-{role}.prom"
             dlq = "".join(line for line in path.read_text().splitlines(True) if line.startswith("hmdp_seckill_kafka_lag"))
             path.write_text(dlq + after)
         return config
+
+    def test_hot_batch_report_distinguishes_configuration_and_confirmation_samples(self):
+        for reserve, hot_batch, count, expected in [
+            (False, False, 3, "未配置热券"),
+            (True, False, 3, "热券 9916 的合桶功能已关闭，本轮无确认样本"),
+            (True, True, 3, "热券 9900 的合桶功能已开启，合桶提交占该券确认订单的 2/2（100.00%）"),
+            (True, True, 4, "合桶提交占该券确认订单的 2/3（66.67%）"),
+        ]:
+            with self.subTest(expected=expected):
+                self.admission_run(reserve=reserve, hot_batch=hot_batch, requests=count)
+                self.assertEqual(self.run_report(), 0)
+                report_text = (self.work / "orders-report.md").read_text()
+                self.assertIn(expected, report_text)
+                self.assertNotIn("本轮热券确认 0 笔", report_text)
+                self.assertNotIn("0/0（", report_text)
+                if not reserve:
+                    self.assertNotIn("合桶功能", report_text)
+
+    def test_hot_batch_bucket_evidence(self):
+        self.admission_run(hot_batch=True)
+        self.assertEqual(self.run_report(), 0)
+        proof = json.loads((self.work / "orders-admission.json").read_text())["hot_batch_bucket"]
+        self.assertEqual(proof, dict(enabled=1, combined=2, hot_confirmed=2))
+        worker = self.work / "metrics/1-worker.prom"
+        original = worker.read_text()
+        for old, new in [("hot_batch_bucket_enabled 1", "hot_batch_bucket_enabled 0"),
+                         ("hot_batch_bucket_orders_total 7", "hot_batch_bucket_orders_total 4"),
+                         ("hot_batch_bucket_orders_total 7", "hot_batch_bucket_orders_total 8"),
+                         ("hmdp_seckill_mysql_hot_batch_bucket_orders_total 7", "")]:
+            with self.subTest(new=new):
+                worker.write_text(original.replace(old, new))
+                self.assertEqual(self.run_report(), 1)
+                self.assertFalse((self.work / "orders-admission.json").exists())
 
     def test_adaptive_feedback_counts_requests_and_switches_separately(self):
         self.admission_run(adaptive=True)

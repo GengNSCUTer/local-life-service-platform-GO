@@ -40,6 +40,17 @@ func TestSocialMessageFanoutSwitch(t *testing.T) {
 	}
 }
 
+func TestSocialMessageFanoutPacing(t *testing.T) {
+	for _, raw := range []string{"", "false", "1", "TRUE", "true"} {
+		t.Setenv("SOCIAL_MESSAGE_FANOUT_PACING_ENABLED", raw)
+		t.Setenv("SOCIAL_MESSAGE_FANOUT_ENABLED", "false")
+		cfg := Load()
+		if cfg.SocialMessageFanoutPacing != (raw == "true") || cfg.SocialMessageFanoutEnabled {
+			t.Fatalf("unexpected independent pacing switch for %q", raw)
+		}
+	}
+}
+
 func TestCampaignConfig(t *testing.T) {
 	for _, tc := range []struct {
 		campaign, assistant string

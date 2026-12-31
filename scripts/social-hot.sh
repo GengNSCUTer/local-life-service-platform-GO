@@ -85,6 +85,7 @@ run_social_hot() {
     fi
     python3 scripts/social_hot.py verify "$port" "$((port+8))" "$api_count" "$workload" "$(( ${SOCIAL_HOT_BLOGS:-1000000} + 1 ))" | tee "$work/social-smoke.log"
     if [[ "$workload" == smoke ]]; then
+        if [[ "$session_mode" == always ]]; then check_social_session; fi
         social_hot_check_messages
     fi
     if [[ "$workload" == matrix || "$workload" == sweep ]]; then
@@ -286,12 +287,30 @@ social_hot_check_messages() {
     echo 'PASS Kafka message delivery, 7 types, one read and empty message outbox'
 }
 
+# Read one compact set of global counters outside the request path.
+social_mysql_sample() {
+    [[ "$mysql_profile" == 4g ]] || return 0
+    case "$1" in before|periodic|load-end|after) ;; *) return 0 ;; esac
+    timeout 5 "${mysql[@]}" -NB -e "SELECT '$1', UNIX_TIMESTAMP(CURRENT_TIMESTAMP(6)), VARIABLE_NAME, VARIABLE_VALUE
+        FROM performance_schema.global_status WHERE VARIABLE_NAME IN
+        ('Innodb_buffer_pool_pages_dirty','Innodb_buffer_pool_pages_total','Innodb_buffer_pool_reads',
+        'Innodb_buffer_pool_wait_free','Innodb_log_waits','Innodb_os_log_written','Innodb_redo_log_current_lsn',
+        'Innodb_redo_log_checkpoint_lsn','Innodb_row_lock_time','Innodb_row_lock_waits','Innodb_data_written',
+        'Innodb_pages_written','Innodb_data_writes','Innodb_dblwr_pages_written','Binlog_cache_disk_use')
+        UNION ALL
+        SELECT '$1', UNIX_TIMESTAMP(CURRENT_TIMESTAMP(6)), CONCAT('file_bytes_',SUBSTRING_INDEX(EVENT_NAME,'/',-1)),
+            SUM_NUMBER_OF_BYTES_WRITE FROM performance_schema.file_summary_by_event_name
+        WHERE EVENT_NAME IN ('wait/io/file/innodb/innodb_data_file','wait/io/file/innodb/innodb_log_file',
+        'wait/io/file/sql/binlog')" >> "$work/social-mysql-counters.tsv"
+}
+
 social_hot_sample_loop() {
     local sample_wait=
     trap 'if [[ -n "$sample_wait" ]]; then kill "$sample_wait" 2>/dev/null || true; wait "$sample_wait" 2>/dev/null || true; fi; exit 0' TERM
     printf 'unix_time\toutbox\tfanout_pending\tapi_rss_kib\tapi_second_rss_kib\tworker_rss_kib\tredis_memory_bytes\ttrade_kafka_lag\ttrade_outbox\ttrade_pending_age_seconds\n'
     while true; do
         local queues api_rss second_rss worker_rss redis_memory trade_metrics trade_offset
+        social_mysql_sample periodic
         queues=$(timeout 5 "${mysql[@]}" -N "$social_db" -e 'SELECT (SELECT COUNT(*) FROM social_blog_outbox),
             (SELECT COUNT(*) FROM social_fanout_shards WHERE due_at IS NOT NULL)') || queues=$'NA\tNA'
         api_rss=$(ps -o rss= -p "$api_pid" | tr -d ' ') || api_rss=NA
@@ -443,11 +462,17 @@ social_hot_cache_failure() {
 }
 
 social_hot_snapshot() {
+    social_mysql_sample "$1" || return 1
     "${mysql[@]}" -N "$social_db" -e "SELECT VARIABLE_NAME, VARIABLE_VALUE FROM performance_schema.global_status
         WHERE VARIABLE_NAME IN ('Innodb_row_lock_time','Innodb_row_lock_waits','Innodb_rows_read','Com_select','Com_commit','Threads_connected');
         SELECT d.DIGEST_TEXT, d.COUNT_STAR, d.SUM_ROWS_EXAMINED FROM performance_schema.events_statements_summary_by_digest d
         WHERE d.SCHEMA_NAME=DATABASE() AND (d.DIGEST_TEXT LIKE 'SELECT%' OR d.DIGEST_TEXT='COMMIT');" > "$work/social-mysql-$1.tsv"
-    "${redis[@]}" INFO commandstats cpu memory > "$work/social-redis-$1.txt"
+    local -a info=(commandstats cpu memory)
+    if [[ "$mysql_profile" == 4g ]]; then info+=(persistence); fi
+    "${redis[@]}" INFO "${info[@]}" > "$work/social-redis-$1.txt"
+    if [[ "$session_mode" == always ]]; then
+        "${session_redis[@]}" INFO memory cpu commandstats persistence stats > "$work/social-session-redis-$1.txt"
+    fi
     if [[ "$notification_mode" != shared ]]; then
         "${notification_redis[@]}" INFO memory cpu commandstats persistence stats > "$work/social-notification-redis-$1.txt"
     fi

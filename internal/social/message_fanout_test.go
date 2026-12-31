@@ -19,6 +19,19 @@ import (
 	"gorm.io/gorm/logger"
 )
 
+func TestMessageFanoutSpacing(t *testing.T) {
+	plain, paced := &Service{}, &Service{messageFanoutPacing: true}
+	if paced.messagePageDelay(1, 0, false) != 0 || paced.messagePageDelay(1, 0, true) != 0 {
+		t.Fatal("single shard should have no delay")
+	}
+	for i, ms := range []int{180, 185, 191, 197, 202, 208, 214, 220} {
+		if plain.messagePageDelay(8, uint8(i), false) != 0 || plain.messagePageDelay(8, uint8(i), true) != 0 ||
+			paced.messagePageDelay(8, uint8(i), false) != time.Duration(ms)*time.Millisecond || paced.messagePageDelay(8, uint8(i), true) != 0 {
+			t.Fatalf("unexpected page spacing on shard %d", i)
+		}
+	}
+}
+
 func TestMessageFanoutSchema(t *testing.T) {
 	for _, expression := range []string{
 		"MOD(user_id, 8)", "mod(`user_id`,8)", " (((`user_id` % 8))) ", "user_id%8", "mod((user_id), (8))",
@@ -152,6 +165,19 @@ func TestMessageFanoutSimulation(t *testing.T) {
 	}
 }
 
+func fanoutTestPacing(t *testing.T) bool {
+	t.Helper()
+	switch os.Getenv("SOCIAL_HOT_MESSAGE_FANOUT_PACING") {
+	case "", "off":
+		return false
+	case "on":
+		return true
+	default:
+		t.Fatal("invalid test pacing mode")
+		return false
+	}
+}
+
 func TestMessageFanoutMySQL(t *testing.T) {
 	dsn := os.Getenv("HMDP_MESSAGE_FANOUT_TEST_DSN")
 	if dsn == "" {
@@ -173,14 +199,15 @@ func TestMessageFanoutMySQL(t *testing.T) {
 	must(err)
 	defer pool.Close()
 	pool.SetMaxOpenConns(4)
+	pacing := fanoutTestPacing(t)
 	db = db.WithContext(ctx)
 	service := func() *Service {
 		t.Helper()
 		s := New(db, nil, slog.Default())
 		s.EnableProfileProjection()
-		must(s.EnableMessageFanout(ctx))
-		if s.messageFanoutWorkers != 1 {
-			t.Fatal("small pool must limit message fanout concurrency")
+		must(s.EnableMessageFanoutWithPacing(ctx, pacing))
+		if s.messageFanoutWorkers != 1 || s.messageFanoutPacing != pacing {
+			t.Fatal("unexpected fanout concurrency or pacing mode")
 		}
 		return s
 	}
@@ -309,12 +336,27 @@ func TestMessageFanoutMySQL(t *testing.T) {
 		return m
 	}
 	before := read()
+	// Use the database clock on both sides of the cursor change, so a
+	// slow COMMIT or time zone difference cannot invalidate the bounds.
+	var earliest int64
+	must(db.Raw("SELECT TIMESTAMPDIFF(MICROSECOND,'1970-01-01',CURRENT_TIMESTAMP(6))").Row().Scan(&earliest))
 	page, err = s.messageFanoutStep(ctx)
 	must(err)
 	if page.Shard != 0 || page.After != 0 || page.Last != 2048 || page.Viewers != 256 || !page.Inserted || page.ShardDone ||
 		page.Committed.Before(page.Started) || page.Finished.Before(page.Committed) || read() != before {
 		t.Fatalf("incorrect committed page: %+v", page)
 	}
+	var delay int64
+	if pacing {
+		delay = 180000
+	}
+	if page.DelayUS != delay {
+		t.Fatalf("incorrect first-page delay %d, want %d", page.DelayUS, delay)
+	}
+	t.Logf("fanout pacing=%t first_page_delay_us=%d", pacing, delay)
+	check(1, `SELECT COUNT(*) FROM social_message_fanout_shards WHERE event_id=? AND shard=0
+		AND TIMESTAMPDIFF(MICROSECOND,'1970-01-01',due_at) >= ?
+		AND TIMESTAMPDIFF(MICROSECOND,CURRENT_TIMESTAMP(6),due_at) <= ?`, old.EventID, earliest+delay, delay)
 	must(s.deferMessageShard(ctx, messageShard{EventID: old.EventID}))
 	check(1, "SELECT COUNT(*) FROM social_message_fanout_shards WHERE event_id = ? AND shard=0 AND last_receiver=2048 AND attempts=0", old.EventID)
 	exec("DELETE FROM social_special_follows WHERE follow_user_id = ? AND user_id IN (2056,2064)", author)
@@ -330,6 +372,10 @@ func TestMessageFanoutMySQL(t *testing.T) {
 			for {
 				p, err := restarted.messageFanoutStep(ctx)
 				if errors.Is(err, gorm.ErrRecordNotFound) {
+					if completed.Load() < 3 && ctx.Err() == nil {
+						wait(ctx, 10*time.Millisecond)
+						continue
+					}
 					errs <- nil
 					return
 				}

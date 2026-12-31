@@ -1,4 +1,6 @@
 import unittest
+import tempfile
+from pathlib import Path
 from collections import Counter
 from unittest.mock import patch
 
@@ -9,6 +11,20 @@ else:
 
 
 class LoadTest(unittest.TestCase):
+    @patch.object(social_hot, "request", return_value=(503, None))
+    def test_timing_trace_retains_slot_misses_and_sent_failures(self, request):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(social_hot.os.environ,
+                SOCIAL_HOT_START_NS="10000000000", SOCIAL_HOT_TIMING_DIR=tmp):
+            with patch.object(social_hot, "drop_reason", side_effect=[None, "slotFull"]):
+                part = social_hot.run_load(2, 1, "comment", 1, [1], social_hot.time.monotonic_ns(), 0, 1)
+            rows = [r.split() for r in (Path(tmp)/"social-timing-0.tsv").read_text().splitlines()]
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[0][:3], ["0", "comment", "10000000000"])
+            self.assertEqual(rows[0][-2:], ["503", "error"])
+            self.assertEqual(rows[1][:4], ["1", "comment", "10500000000", "0"])
+            self.assertEqual(rows[1][-2:], ["0", "slotFull"])
+            self.assertEqual(social_hot.summarize_load([part], 2)["failures"], 2)
+
     def test_misses_are_mutually_exclusive(self):
         self.assertEqual(social_hot.drop_reason(2, 2, 300_000_000, 0), "slotFull")
         self.assertEqual(social_hot.drop_reason(1, 2, 300_000_000, 0), "schedulerLate")

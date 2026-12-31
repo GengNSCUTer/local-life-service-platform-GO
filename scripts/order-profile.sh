@@ -7,6 +7,7 @@ order_test_consumer_fixture() {
 
 # In the RPC fixture port+6 belongs to Trade RPC, not the Gateway.
 order_test_admission_baseline() {
+    printf 'hot_batch_bucket\t%q\n' "${SECKILL_MYSQL_HOT_BATCH_BUCKET:-false}" >> "$work/orders-fixture.tsv"
     printf 'admission_metrics\t1\nreserve_enabled\t%q\nadaptive_enabled\t%q\nhot_voucher\t%q\nhot_pending\t%q\nhot_outbox\t%q\nhot_age\t%q\n' \
         "${SECKILL_ADMISSION_RESERVE_ENABLED:-false}" "${SECKILL_ADMISSION_ADAPTIVE_ENABLED:-false}" \
         "${SECKILL_ADMISSION_HOT_VOUCHER:-0}" "${SECKILL_ADMISSION_HOT_PENDING:-0}" \

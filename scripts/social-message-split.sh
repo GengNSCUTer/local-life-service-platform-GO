@@ -7,6 +7,16 @@
 configure_message_split() {
     set +x +a
     umask 077
+    case "${SOCIAL_HOT_MESSAGE_FANOUT_PACING-off}" in
+        off) fanout_pacing_enabled=false ;;
+        on)
+            [[ "$message_fanout" == split ]] || {
+                echo 'SOCIAL_HOT_MESSAGE_FANOUT_PACING=on requires split' >&2
+                return 2
+            }
+            fanout_pacing_enabled=true ;;
+        *) echo 'SOCIAL_HOT_MESSAGE_FANOUT_PACING must be off or on' >&2; return 2 ;;
+    esac
     if [[ "$mode" != social-hot || ! "$message_fanout" =~ ^(split|split-control)$ ||
           ${SOCIAL_HOT_RPC:-1} != 1 || ${SOCIAL_PROFILE_PROJECTION:-true} != true ||
           ${SOCIAL_PROFILE_CONSUMER:-false} != false || ${SOCIAL_HOT_FAULTS:-0} != 0 ||
@@ -60,7 +70,7 @@ SQL
 
 message_split_integration() {
     local broker= password log="$work/social-fanout-integration.log" test
-    local -a required=(TestMessageFanoutMySQL TestMessageFanoutSimulation TestMessageFanoutCachePipeline)
+    local -a required=(TestMessageFanoutMySQL TestMessageFanoutSimulation TestMessageFanoutCachePipeline TestMessageFanoutGroupMySQL)
     if [[ "$fanout_restart" == 1 ]]; then
         [[ "$KAFKA_BROKERS" == "127.0.0.1:$((port+3))" && "$REDIS_ADDR" == "127.0.0.1:$((port+2))" &&
             "$MYSQL_ADDR" == "127.0.0.1:$((port+1))" ]] || return 2

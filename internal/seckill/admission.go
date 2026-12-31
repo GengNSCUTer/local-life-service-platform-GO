@@ -17,6 +17,7 @@ type Admission struct {
 
 	ReserveEnabled  bool
 	AdaptiveEnabled bool
+	HotBatchBucket  bool
 	HotVoucher      uint64
 	HotPending      int
 	HotOutbox       int

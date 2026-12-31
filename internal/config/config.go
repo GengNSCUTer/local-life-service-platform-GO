@@ -86,6 +86,7 @@ type Config struct {
 	SocialProfileGroup         string
 	SocialProfileProjection    bool
 	SocialMessageFanoutEnabled bool
+	SocialMessageFanoutPacing  bool
 	SocialDetailL1             bool
 	SocialCounterBucketCount   int
 	SocialCounterBucketHash    bool
@@ -217,6 +218,7 @@ func Load() Config {
 		SocialProfileGroup:         env("SOCIAL_PROFILE_GROUP", profileevent.DefaultGroup),
 		SocialProfileProjection:    env("SOCIAL_PROFILE_PROJECTION", "false") == "true",
 		SocialMessageFanoutEnabled: env("SOCIAL_MESSAGE_FANOUT_ENABLED", "false") == "true",
+		SocialMessageFanoutPacing:  env("SOCIAL_MESSAGE_FANOUT_PACING_ENABLED", "false") == "true",
 		SocialDetailL1:             socialDetailL1,
 		SocialCounterBucketCount:   positiveIntEnv("SOCIAL_COUNTER_BUCKET_COUNT", 16),
 		SocialCounterBucketHash:    env("SOCIAL_COUNTER_BUCKET_HASH", "false") == "true",
@@ -287,6 +289,7 @@ func positiveDurationEnv(key string, fallback time.Duration) time.Duration {
 type SeckillAdmission struct {
 	ReserveEnabled  bool
 	AdaptiveEnabled bool
+	HotBatchBucket  bool
 	HotVoucher      uint64
 	HotPending      int
 	HotOutbox       int
@@ -296,13 +299,14 @@ type SeckillAdmission struct {
 
 func loadSeckillAdmission() SeckillAdmission {
 	var a SeckillAdmission
-	for _, key := range []string{"SECKILL_ADMISSION_RESERVE_ENABLED", "SECKILL_ADMISSION_ADAPTIVE_ENABLED"} {
+	for _, key := range []string{"SECKILL_ADMISSION_RESERVE_ENABLED", "SECKILL_ADMISSION_ADAPTIVE_ENABLED", "SECKILL_MYSQL_HOT_BATCH_BUCKET"} {
 		if value := env(key, "false"); value != "true" && value != "false" {
 			a.invalidSetting = key
 			return a
 		}
 	}
 	a.ReserveEnabled = env("SECKILL_ADMISSION_RESERVE_ENABLED", "false") == "true"
+	a.HotBatchBucket = env("SECKILL_MYSQL_HOT_BATCH_BUCKET", "false") == "true"
 	a.AdaptiveEnabled = env("SECKILL_ADMISSION_ADAPTIVE_ENABLED", "false") == "true"
 	if !a.ReserveEnabled {
 		for _, key := range []string{"SECKILL_ADMISSION_HOT_VOUCHER", "SECKILL_ADMISSION_HOT_PENDING", "SECKILL_ADMISSION_HOT_OUTBOX", "SECKILL_ADMISSION_HOT_AGE"} {
@@ -334,6 +338,10 @@ func (c Config) ValidateSeckillAdmission() error {
 	a := c.SeckillAdmission
 	if a.invalidSetting != "" {
 		return errors.New("invalid or conflicting setting " + a.invalidSetting)
+	}
+	if a.HotBatchBucket && (!a.ReserveEnabled || !c.KafkaOrderMySQLBatch ||
+		c.KafkaOrderConcurrency < 2 || c.KafkaOrderWindowSize == 1) {
+		return errors.New("SECKILL_MYSQL_HOT_BATCH_BUCKET requires V2 admission reserve, MySQL batch and an effective order window of at least two")
 	}
 	if a.AdaptiveEnabled && !a.ReserveEnabled {
 		return errors.New("SECKILL_ADMISSION_ADAPTIVE_ENABLED requires SECKILL_ADMISSION_RESERVE_ENABLED")

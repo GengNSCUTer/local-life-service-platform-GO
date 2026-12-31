@@ -20,12 +20,24 @@ import (
 
 func main() {
 	order := flag.String("order", "AB", "首案顺序 AB 或 BA，后续逐案对调。A 普通表单，B 助手")
+	var reports []string
+	flag.Func("report", "只读核对一份原始 JSON 演练记录，不能与 -order 同用", func(path string) error {
+		reports = append(reports, path)
+		return nil
+	})
 	flag.Parse()
-	if (*order != "AB" && *order != "BA") || flag.NArg() != 0 {
+	if (*order != "AB" && *order != "BA") || flag.NArg() != 0 ||
+		len(reports) > 1 || len(reports) == 1 && (reports[0] == "" || flag.NFlag() != 1) {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := run(*order); err != nil {
+	var err error
+	if len(reports) == 1 {
+		err = report(reports[0], os.Stdout)
+	} else {
+		err = run(*order)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

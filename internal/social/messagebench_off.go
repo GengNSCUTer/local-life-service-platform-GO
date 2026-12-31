@@ -4,7 +4,9 @@ package social
 
 import (
 	"context"
+	"time"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/segmentio/kafka-go"
 )
 
@@ -29,8 +31,17 @@ func (messageBenchPage) finish([]uint64, bool, error)                 {}
 
 type messageFanoutBench struct{}
 
-func startMessageFanoutBench(int) *messageFanoutBench          { return nil }
+func startMessageFanoutBench(int, bool) *messageFanoutBench    { return nil }
 func (*messageFanoutBench) stop()                              {}
 func (*messageFanoutBench) page(messageFanoutPage, error)      {}
 func traceMessageFanoutReady(context.Context, string)          {}
 func traceMessageFanoutEnqueue(context.Context, string, error) {}
+
+type messageCacheTrace struct{}
+
+func (*messageFanoutPage) recordInvalidation([]redis.Cmder, error)                         {}
+func (*messageFanoutPage) inspectInvalidation(context.Context, *Service, []uint64, uint64) {}
+
+func (*messageBench) fetchedAt(*kafka.Message, time.Time) *messageTrace { return nil }
+func traceMessageGroup([]fetchedMessage, time.Time, *fetchedMessage)    {}
+func (messageBenchPage) groupCommitted(time.Time, time.Time)            {}

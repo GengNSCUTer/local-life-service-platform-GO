@@ -143,6 +143,12 @@ def audit_admission(work, fixture, times, total, started_ns=None):
             counts[reason] = api[key]
             if pair["worker"][key] != 0:
                 raise ValueError(f"unexpected Worker admission in {prefix}")
+        worker = pair["worker"]
+        if "hot_batch_bucket" in fixture or "hmdp_seckill_mysql_hot_batch_bucket_enabled" in worker:
+            enabled = flags[fixture["hot_batch_bucket"]]
+            if enabled > expected["reserve_enabled"] or worker["hmdp_seckill_mysql_hot_batch_bucket_enabled"] != enabled:
+                raise ValueError(f"hot batch bucket setting mismatch in {prefix}")
+            counts["combined"] = worker["hmdp_seckill_mysql_hot_batch_bucket_orders_total"]
         if expected["adaptive_enabled"]:
             feedback, sample = admission_feedback(api, pair["worker"], elapsed, expected)
             counts.update(feedback)
@@ -165,6 +171,11 @@ def audit_admission(work, fixture, times, total, started_ns=None):
     if any(hot[k] > rejected[k] for k in reasons) or sum(hot.values()) > hot_backpressure:
         raise ValueError("invalid hot rejection counts")
     result = dict(config=expected, accepted=delta["accepted"], rejected=rejected, hot_rejections=hot)
+    if "hot_batch_bucket" in fixture:
+        confirmed = sum(int(r["confirmed"]) for r in hot_rows)
+        if delta["combined"] > confirmed or (not enabled and delta["combined"]):
+            raise ValueError("invalid hot batch order count")
+        result["hot_batch_bucket"] = dict(enabled=enabled, combined=delta["combined"], hot_confirmed=confirmed)
     if frames:
         if (delta["adaptive_requests"] + delta["fallback_requests"] != sum(int(r["sent"]) for r in hot_rows)
                 or delta["fallbacks"] > delta["fallback_requests"]
@@ -783,6 +794,14 @@ def write_report(work, fixture):
                      f"从发压前至末次采样，RPC 受理 {admission['accepted']:,} 笔，"
                      f"背压 {sum(admission['rejected'].values()):,} 笔，其中热券预留拒绝 "
                      f"{sum(admission['hot_rejections'].values()):,} 笔。分项见 `orders-admission.json`。")
+        if not config["reserve_enabled"] or not config["hot_voucher"]:
+            lines.append("- 未配置热券。")
+        elif bucket := admission.get("hot_batch_bucket"):
+            state = "开启" if bucket["enabled"] else "关闭"
+            combined, confirmed = bucket["combined"], bucket["hot_confirmed"]
+            share = (f"合桶提交占该券确认订单的 {combined:,}/{confirmed:,}（{combined / confirmed:.2%}），"
+                     "逐单回退只计入分母" if confirmed else "本轮无确认样本")
+            lines.append(f"- 热券 {config['hot_voucher']} 的合桶功能已{state}，{share}。")
         if feedback := admission.get("feedback"):
             lines.append(f"- 热券请求中 {feedback['adaptive_requests']:,} 笔读到有效预算，"
                          f"{feedback['fallback_requests']:,} 笔回退固定硬限制，两者均含硬线拒绝。按请求观察到进入回退 "

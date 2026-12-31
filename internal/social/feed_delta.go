@@ -73,7 +73,9 @@ func (s *Service) feedChains(ctx context.Context, viewer uint64, changes []feedC
 		chains[author] = make(feedChain)
 	}
 	// A failed command need not invalidate complete chains from other keys.
-	_, _ = pipe.Exec(ctx)
+	started := time.Now()
+	_, err := pipe.Exec(ctx)
+	s.observeInboxRedis("feed_chain", started, err)
 	if push.Err() == nil {
 		for _, raw := range push.Val() {
 			if event, ok := parseFeedEvent(raw); ok && chains[event.Author] != nil {

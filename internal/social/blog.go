@@ -36,6 +36,7 @@ type Service struct {
 	profiles             ProfileSource
 	profileProjection    bool
 	messageFanoutWorkers int
+	messageFanoutPacing  bool
 	shopExists           func(context.Context, uint64) (bool, error)
 }
 

@@ -19,7 +19,7 @@ import (
 
 const messageBenchEnabled = true
 
-// The messages consumer owns the file and runs one handler at a time.
+// The messages consumer owns the file and processes one group at a time.
 // Write each line immediately so a killed worker leaves its completed pages.
 // A missing stop or an error marker means the trace is incomplete.
 type messageBench struct {
@@ -90,7 +90,51 @@ func (b *messageBench) fail(reason string) {
 	}
 }
 
+// No payload, viewer or business identifier from a non-probe message is
+// exposed. Offsets are contiguous from FirstOffset. A fetched probe outside
+// this window can only be the one held over for the next iteration.
+type messageWindow struct {
+	FirstOffset int64             `json:"firstOffset"`
+	FetchNS     []int64           `json:"fetchNs"`
+	FillNS      int64             `json:"fillNs,omitempty"`
+	NextProbeNS int64             `json:"nextProbeNs,omitempty"`
+	Background  *messageLookahead `json:"background,omitempty"`
+}
+
+type messageLookahead struct {
+	Partition int   `json:"partition"`
+	Offset    int64 `json:"offset"`
+	FetchNS   int64 `json:"fetchNs"`
+}
+
+func traceMessageGroup(group []fetchedMessage, fill time.Time, pending *fetchedMessage) {
+	var window *messageWindow
+	for _, item := range group {
+		if item.trace == nil {
+			continue
+		}
+		if window == nil {
+			window = &messageWindow{FirstOffset: group[0].message.Offset}
+			for _, member := range group {
+				window.FetchNS = append(window.FetchNS, member.at.UnixNano())
+			}
+			if !fill.IsZero() {
+				window.FillNS = fill.UnixNano()
+			}
+			if pending != nil && pending.trace != nil {
+				window.NextProbeNS = pending.at.UnixNano()
+			} else if pending != nil && pending.ordinary {
+				// This may be the first slot of a later probe group. Its
+				// real fetch precedes the current group's acknowledgment.
+				window.Background = &messageLookahead{pending.message.Partition, pending.message.Offset, pending.at.UnixNano()}
+			}
+		}
+		item.trace.window = window
+	}
+}
+
 type messageTrace struct {
+	window        *messageWindow
 	bench         *messageBench
 	page          int
 	commitStarted time.Time
@@ -105,27 +149,32 @@ type messageTrace struct {
 }
 
 type messageBenchPage struct {
-	trace      *messageTrace
-	start      time.Time
-	cacheStart time.Time
-	Page       int    `json:"page"`
-	After      uint64 `json:"after"`
-	Last       uint64 `json:"last"`
-	Viewers    int    `json:"viewers"`
-	Inserted   bool   `json:"inserted"`
-	StartedNS  int64  `json:"startedNs"`
-	SQLNS      int64  `json:"sqlNs"`
-	CacheNS    int64  `json:"cacheNs"`
+	ExecDoneNS   int64 `json:"execDoneNs,omitempty"`
+	GroupReadyNS int64 `json:"groupReadyNs,omitempty"`
+	CommittedNS  int64 `json:"groupCommittedNs,omitempty"`
+	CacheAtNS    int64 `json:"cacheStartedNs,omitempty"`
+	trace        *messageTrace
+	start        time.Time
+	cacheStart   time.Time
+	Page         int    `json:"page"`
+	After        uint64 `json:"after"`
+	Last         uint64 `json:"last"`
+	Viewers      int    `json:"viewers"`
+	Inserted     bool   `json:"inserted"`
+	StartedNS    int64  `json:"startedNs"`
+	SQLNS        int64  `json:"sqlNs"`
+	CacheNS      int64  `json:"cacheNs"`
 }
 
 type messageBenchRecord struct {
-	Stage      string `json:"stage"`
-	Result     string `json:"result"`
-	PID        int    `json:"pid"`
-	Generation string `json:"generation"`
-	AtNS       int64  `json:"atNs"`
-	CallNS     *int64 `json:"callNs,omitempty"`
-	ReadyNS    int64  `json:"readyNs,omitempty"`
+	Window     *messageWindow `json:"window,omitempty"`
+	Stage      string         `json:"stage"`
+	Result     string         `json:"result"`
+	PID        int            `json:"pid"`
+	Generation string         `json:"generation"`
+	AtNS       int64          `json:"atNs"`
+	CallNS     *int64         `json:"callNs,omitempty"`
+	ReadyNS    int64          `json:"readyNs,omitempty"`
 	*messageTrace
 	*messageBenchPage
 }
@@ -137,6 +186,9 @@ func (b *messageBench) write(at time.Time, stage, result string, trace *messageT
 	row := messageBenchRecord{
 		Stage: stage, Result: result, PID: os.Getpid(), Generation: b.generation, AtNS: at.UnixNano(),
 		messageTrace: trace, messageBenchPage: page,
+	}
+	if stage == "handle_start" && trace.HandleAttempt == 1 {
+		row.Window = trace.window
 	}
 	if stage == "commit_end" {
 		// Exclude the synchronous commit_start write from Kafka wait time.
@@ -156,10 +208,13 @@ func (b *messageBench) write(at time.Time, stage, result string, trace *messageT
 var probeEventID = regexp.MustCompile(`^p7-(control|same|cross)-(10000|100000)-[0-9]{6}-[0-9]+$`)
 
 func (b *messageBench) fetched(m *kafka.Message) *messageTrace {
+	return b.fetchedAt(m, time.Now())
+}
+
+func (b *messageBench) fetchedAt(m *kafka.Message, at time.Time) *messageTrace {
 	if b == nil || b.failed {
 		return nil
 	}
-	at := time.Now()
 	keyProbe := bytes.HasPrefix(m.Key, []byte("p7-"))
 	if !keyProbe && !bytes.Contains(m.Value, []byte("p7-")) {
 		return nil
@@ -240,13 +295,24 @@ func startMessageBenchPage(ctx context.Context, after uint64) messageBenchPage {
 
 func (p *messageBenchPage) sqlDone() {
 	if p.trace != nil {
-		p.SQLNS = time.Since(p.start).Nanoseconds()
+		at := time.Now()
+		p.SQLNS = at.Sub(p.start).Nanoseconds()
+		if p.trace.window != nil && len(p.trace.window.FetchNS) > 1 {
+			p.ExecDoneNS = at.UnixNano()
+		}
 	}
+}
+
+func (p *messageBenchPage) groupCommitted(ready, committed time.Time) {
+	p.GroupReadyNS, p.CommittedNS = ready.UnixNano(), committed.UnixNano()
 }
 
 func (p *messageBenchPage) startCache() {
 	if p.trace != nil {
 		p.cacheStart = time.Now()
+		if p.CommittedNS != 0 {
+			p.CacheAtNS = p.cacheStart.UnixNano()
+		}
 	}
 }
 

@@ -93,7 +93,7 @@ func (s *Service) finalizeOrderBatch(ctx context.Context, messages []kafka.Messa
 	return batchOK
 }
 
-// persistOrderBatch covers bucketed orders whose preferred buckets have enough
+// persistOrderBatch covers bucketed orders whose selected buckets have enough
 // stock. Any conflict or empty bucket rolls back all rows and stock updates.
 func (s *Service) persistOrderBatch(ctx context.Context, events []orderEvent) (bool, error) {
 	type stockKey struct {
@@ -106,10 +106,16 @@ func (s *Service) persistOrderBatch(ctx context.Context, events []orderEvent) (b
 	claims := make([]orderClaim, len(events))
 	keys := make([]stockKey, 0, len(events))
 	counts := make(map[stockKey]int, len(events))
+	var hotActivity Activity
+	hotOrders := 0
 	for i, event := range events {
 		activity, err := s.confirmationActivity(ctx, &event)
 		if err != nil || activity.StockBuckets == 0 || !activity.accepts(event) {
 			return false, err
+		}
+		if s.admission.HotBatchBucket && event.VoucherID == s.admission.HotVoucher {
+			hotActivity = activity
+			hotOrders++
 		}
 		bucket := s.preferredStockBucket(event.UserID, activity.StockBuckets)
 		order := event.order(statusConfirmed)
@@ -122,7 +128,19 @@ func (s *Service) persistOrderBatch(ctx context.Context, events []orderEvent) (b
 			}
 		}
 		claims[i] = orderClaim{VoucherID: order.VoucherID, UserID: order.UserID, OrderID: order.ID, CreatedAt: order.CreatedAt}
-		key := stockKey{voucherID: order.VoucherID, bucket: bucket}
+	}
+	combine := hotOrders > 1 && s.canCombineHotOrders(ctx, hotActivity)
+	if combine {
+		bucket := s.hotBuckets.acquire(hotActivity.StockBuckets, hotOrders)
+		defer s.hotBuckets.release(bucket)
+		for i := range orders {
+			if orders[i].VoucherID == hotActivity.ID {
+				*orders[i].StockBucket = bucket
+			}
+		}
+	}
+	for _, order := range orders {
+		key := stockKey{voucherID: order.VoucherID, bucket: *order.StockBucket}
 		if counts[key] == 0 {
 			keys = append(keys, key)
 		}
@@ -184,6 +202,9 @@ func (s *Service) persistOrderBatch(ctx context.Context, events []orderEvent) (b
 	s.observeOrderCommit(commitStarted, confirmedAt, err, events...)
 	if err != nil {
 		return false, err
+	}
+	if combine && s.metrics != nil && s.metrics.hotBatchOrders != nil {
+		s.metrics.hotBatchOrders.Add(float64(hotOrders))
 	}
 	return true, nil
 }

@@ -126,6 +126,10 @@ func (s *Service) consume(ctx context.Context, reader *kafka.Reader, stream soci
 		bench = startMessageBench(stream.topic)
 		defer bench.stop()
 	}
+	if s.messageFanoutWorkers > 0 && stream.topic == messageTopic {
+		s.consumeMessageGroups(ctx, reader, stream, bench)
+		return
+	}
 	for ctx.Err() == nil {
 		message, err := reader.FetchMessage(ctx)
 		if err != nil {
@@ -136,31 +140,39 @@ func (s *Service) consume(ctx context.Context, reader *kafka.Reader, stream soci
 			continue
 		}
 		trace := bench.fetched(&message)
-		for ctx.Err() == nil {
-			err = stream.handle(trace.startHandle(ctx), message.Value)
-			trace.endHandle(err)
-			if err == nil {
-				break
-			}
-			if errors.Is(err, errInvalidSocialEvent) {
-				s.logger.Warn("invalid social Kafka event", "topic", stream.topic, "partition", message.Partition, "offset", message.Offset)
-				break
-			}
-			s.logger.Warn("retry social Kafka event", "topic", stream.topic, "partition", message.Partition, "offset", message.Offset, "error", err)
-			wait(ctx, time.Second)
+		s.consumeOne(ctx, reader, stream, message, trace)
+	}
+}
+
+func (s *Service) consumeOne(ctx context.Context, reader messageReader, stream socialStream, message kafka.Message, trace *messageTrace) {
+	for ctx.Err() == nil {
+		err := stream.handle(trace.startHandle(ctx), message.Value)
+		trace.endHandle(err)
+		if err == nil {
+			break
 		}
-		for ctx.Err() == nil {
-			operation, cancel := context.WithTimeout(ctx, 5*time.Second)
-			trace.startCommit()
-			err := reader.CommitMessages(operation, message)
-			trace.endCommit(err)
-			cancel()
-			if err == nil {
-				break
-			}
-			s.logger.Warn("retry social Kafka offset", "topic", stream.topic, "error", err)
-			wait(ctx, time.Second)
+		if errors.Is(err, errInvalidSocialEvent) {
+			s.logger.Warn("invalid social Kafka event", "topic", stream.topic, "partition", message.Partition, "offset", message.Offset)
+			break
 		}
+		s.logger.Warn("retry social Kafka event", "topic", stream.topic, "partition", message.Partition, "offset", message.Offset, "error", err)
+		wait(ctx, time.Second)
+	}
+	s.commitOne(ctx, reader, stream.topic, message, trace)
+}
+
+func (s *Service) commitOne(ctx context.Context, reader messageReader, topic string, message kafka.Message, trace *messageTrace) {
+	for ctx.Err() == nil {
+		operation, cancel := context.WithTimeout(ctx, 5*time.Second)
+		trace.startCommit()
+		err := reader.CommitMessages(operation, message)
+		trace.endCommit(err)
+		cancel()
+		if err == nil {
+			break
+		}
+		s.logger.Warn("retry social Kafka offset", "topic", topic, "error", err)
+		wait(ctx, time.Second)
 	}
 }
 

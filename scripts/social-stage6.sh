@@ -19,7 +19,7 @@ MySQL:
   Password: "$MYSQL_PASSWORD"
   Database: $MYSQL_DATABASE
 StoreRedis:
-  Addr: $REDIS_ADDR
+  Addr: $session_redis_addr
   Password: "$REDIS_PASSWORD"
 YAML
     cat > "$work/social.yaml" <<YAML
@@ -92,9 +92,33 @@ wait_social_route() {
     curl -fsS --max-time 2 "http://$addr/blog/of/user?id=1"
 }
 
+# Exercise a managed session without modifying any of the load users' tokens.
+# Keep these requests outside the timed scenarios and allow one or two gateways.
+check_social_session() {
+    local token key ttl peer=$HTTP_ADDR
+    if [[ -n "$second_pid" ]]; then peer="127.0.0.1:$((port+8))"; fi
+    token=$(openssl rand -hex 20)
+    key="login:token:$token"
+    [[ $("${redis[@]}" EXISTS login:token:stage7-1) == 0 ]]
+    [[ $("${session_redis[@]}" HGET login:token:stage7-1 id) == 1 ]]
+    [[ $("${session_redis[@]}" PTTL login:token:stage7-1) == -1 ]]
+    [[ $("${session_redis[@]}" ACL DRYRUN trade-gateway HMGET "$key" id renew) == OK ]]
+    [[ $("${session_redis[@]}" ACL DRYRUN trade-gateway HGET unrelated id) == *'no permissions'* ]]
+    [[ $("${session_redis[@]}" HSET "$key" id 1 renew 1) == 2 ]]
+    [[ $("${session_redis[@]}" PEXPIRE "$key" 60000) == 1 ]]
+    trade_request "$HTTP_ADDR" GET /user/me "$token" 200
+    [[ $(trade_data id) == 1 ]]
+    ttl=$("${session_redis[@]}" PTTL "$key")
+    [[ "$ttl" =~ ^[0-9]+$ ]] && ((ttl > 900000 && ttl <= 1800000)) || return 1
+    trade_request "$peer" POST /user/logout "$token" 200
+    [[ $("${session_redis[@]}" EXISTS "$key") == 0 ]]
+    trade_request "$HTTP_ADDR" GET /user/me "$token" 401
+    printf 'PASS session Redis isolation, ACL, renewal and logout\n'
+}
+
 check_social_rpc_contract() {
     local legacy="127.0.0.1:$((port+19))"
-    HTTP_ADDR="$legacy" KAFKA_BROKERS= "$work/api" > "$work/legacy-social.log" 2>&1 & second_worker_pid=$!
+    HTTP_ADDR="$legacy" KAFKA_BROKERS= REDIS_ADDR="$session_redis_addr" "$work/api" > "$work/legacy-social.log" 2>&1 & second_worker_pid=$!
     wait_ready "$legacy"
     "${mysql[@]}" "$MYSQL_DATABASE" -e 'INSERT INTO tb_blog (id, shop_id,user_id,title,images,content) VALUES (900000001,1,999999,"Missing author","","fixture");
         INSERT INTO social_blog_likes (blog_id,user_id,created_at) VALUES (900000001,2,NOW()),(900000001,999999,NOW());

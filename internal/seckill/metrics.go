@@ -20,6 +20,7 @@ const (
 type metrics struct {
 	admission      *admissionMetrics
 	hotRejections  *prometheus.CounterVec
+	hotBatchOrders prometheus.Counter
 	operations     *prometheus.HistogramVec
 	steps          *prometheus.HistogramVec
 	windows        *prometheus.CounterVec
@@ -124,6 +125,14 @@ func (s *Service) RegisterMetrics(reg prometheus.Registerer, withWorkers bool) {
 	if !withWorkers {
 		return
 	}
+	enabled := prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "hmdp_seckill_mysql_hot_batch_bucket_enabled", Help: "Whether the Worker may combine repeated hot voucher orders on one stock bucket.",
+	})
+	enabled.Set(boolValue(a.HotBatchBucket))
+	m.hotBatchOrders = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "hmdp_seckill_mysql_hot_batch_bucket_orders_total", Help: "Hot orders committed using a single stock bucket for the batch, excluding individual fallback.",
+	})
+	reg.MustRegister(enabled, m.hotBatchOrders)
 	reg.MustRegister(m.consumerConfig, m.windows, m.claimErrors, m.steps, m.ages, m.retries, m.workers, m.queues, m.shardQueues, m.shardDelay, m.pendingAge, m.shardUp, m.outboxDueDelay, m.lag, m.fresh, m.audits)
 	for _, source := range []string{"redis", "kafka", "inventory"} {
 		m.fresh.WithLabelValues(source).Set(0)

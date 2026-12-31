@@ -56,6 +56,7 @@ kubectl -n "$namespace" get deployment,hpa,scaledobject
 
 ```bash
 python3 -B deploy/kubernetes/test_connection_budget.py
+python3 -B deploy/kubernetes/test_worker_prestop.py
 python3 -B deploy/kubernetes/connection_budget.py
 python3 -B deploy/kubernetes/connection_budget.py -f deploy/kubernetes/stage10-values.yaml
 python3 -B deploy/kubernetes/connection_budget.py --profile scaled --instance all=320,10,35
@@ -66,6 +67,10 @@ python3 -B deploy/kubernetes/connection_budget.py --profile scaled --instance al
 - `--instance` 依次填实例的 `max_connections`、管理预留、其他客户端峰值。预留必须为正，其他客户端含监控等。共享实例用 `all`，分实例时每个实例传一组，用逗号列域名，`user`、`shop`、`trade`、`social`、`payment` 各覆盖一次。上例是模拟输入，实例余量为 320 − 10 − 35 − 269 = 6。省略该参数只检查应用配额，**真实实例容量未验**。
 - 退出码 0 表示所核项目有余量。应用滚更总量达到或超过 `mysql.connectionBudget`（默认 275），或任一实例扣除管理、其他客户端和该实例各域应用滚更连接后余量 ≤0，退出 1，禁止扩容。Helm 拒绝渲染、配置错误或工具不支持该拓扑时退出 2。先核对渲染和池参数，减少副本上限或核实新增容量后再算。Helm 能渲染也要核对实际余量。
 - Redis 按基本池和额外通知池分别汇总，未自动校验 `maxclients`。按实际部署核对同实例合计、其他客户端、Secret 中的覆盖项和每节点连接上限。Sentinel、Cluster 需按节点另算。未取得实例配置、监控或拓扑数据时，不能据离线结果放行扩容。
+
+**隔离环境滚更采样。** `workerPreStopSeconds` 仅接受 0 到 8 的整数。默认 0，Worker 不设退出钩子。若要给旧 Pod 留出采样时间，从首装起就在每轮 Helm 命令中加 `--set workerPreStopSeconds=5`。只在升级时设置对本轮旧 Pod 无效。用 `helm template hmdp deploy/helm/hmdp --set workerPreStopSeconds=5` 确认四个 Worker 的 `preStop` 均执行 `/bin/sleep 5`。请确认自定义镜像包含该程序。Gateway 和 RPC 仍等待 8 秒。启用微信时，配置同样作用于 Payment Worker，独立回调保持原样。
+
+等待时间计入 40 秒退出宽限期。收到 SIGTERM 前旧 Worker 仍可能消费消息并持有连接，新旧副本重叠可能延长。Pod 就绪不能证明 Kafka 分区已交接。下一轮前确认旧 Pod 全部退出、消费组稳定、分区分配完整且积压清零。若有退出钩子失败、强制终止或就绪 Pod 指标缺失，暂停演练，检查事件、退出状态和采样耗时，保留失败记录。恢复默认值也会触发 Worker 滚更。
 
 **2026-12-30 离线结果。** `79fbf97` 加工作区变更，Helm 3.18.6、Python 3.13.11、PyYAML 6.0.3。`runtime/p11-helm.egspB8/` 保存输入校验、`summary.tsv`、`checks.log` 和 `pilot.log`。新版[连接预算回归](test_connection_budget.py) 8 项与[查账模板回归](test_journal_rpc.py) 4 项通过，已核实显式方案可覆盖文件中的关闭值，新旧方案独立取值，并检查了证书挂载与身份隔离。34 个命令行场景退出码均符合预期，18 次为 0、10 次因余量不足为 1、6 次因配置或渲染错误为 2。之前的 `runtime/p11-budget.A7VUkD/` 仅记录旧版工具的六项回归。下表按新旧配置相同计算，Redis 为渲染可见的滚更池总量。
 
@@ -86,9 +91,13 @@ python3 -B deploy/kubernetes/connection_budget.py --profile scaled --instance al
 - **首装窗口漏采。** Helm 在采样起点后 0.83–6.68 秒执行完成。窗口内一次采样尚无应用 Pod，首次采齐 15 个 Pod 已到第 13.83 秒。安装检查因 `helm_window_unobserved` 退出 1。保留该缺口，发布前应让采样覆盖实际启动和副本重叠时段。
 - **稳态补测。** 约 26.77 秒内采样 3 次，每次 15 个 Pod 全部就绪，共取得 45/45 份指标，无重启。三次 MySQL 的 `Threads_connected` 与 `Max_used_connections` 均为 26，其中五域账号合计 25。Redis 主从连接总数分别为 18、2，含观测与复制连接，应用分别占 16、0。未见 MySQL 连接上限错误或 Redis 拒连增量。只确认停售稳态，不补填首装数据。
 
-**同日 11:35:15–11:36:07 模拟开售。** v1 切至 revision 2，开售前 Kafka 7 个消费组共 21 个分区已分配且无积压，未注入消息验证投递。开售后 15 个应用 Pod 通过健康检查。**滚更容量未通过验收。** 8 轮采样中 Pod 峰值为 17，重启 0 次，新旧 Trade RPC、Worker 分别在 4 轮、2 轮同时出现。就绪 Pod 的池指标只采到 122/123 份，检查因 `missing_pool_sample` 退出 1。旧 Trade Worker 可能在列出 Pod 与抓取指标之间退出，原因未确定。MySQL 实采连接峰值 23，实例历史高水位 26/320，Redis 主从实采峰值分别为 24、2，未见连接拒绝增量。保留缺口，不能据此批准扩容。五轮故障演练尚未启动。
+**同日 11:35:15–11:36:07 模拟开售。** v1 切至 revision 2，开售前 Kafka 7 个消费组共 21 个分区已分配且无积压，未注入消息验证投递。开售后 15 个应用 Pod 通过健康检查。**滚更容量未通过验收。** 8 轮采样中 Pod 峰值为 17，重启 0 次，新旧 Trade RPC、Worker 分别在 4 轮、2 轮同时出现。就绪 Pod 的池指标只采到 122/123 份，检查因 `missing_pool_sample` 退出 1。旧 Trade Worker 可能在列出 Pod 与抓取指标之间退出，原因未确定。MySQL 实采连接峰值 23，实例历史高水位 26/320，Redis 主从实采峰值分别为 24、2，未见连接拒绝增量。保留缺口，不能据此批准扩容。该集群未开始五轮故障演练。
 
 本地证据在 `runtime/p11-kind.cXAPJJ/` 的 `fixture-run.qhXowL/audit.log` 与 `app-run.lsPsnu/` 下的 `preflight.log`、`install.samples.json`、`observe.samples.json`、`sales-on.samples.json`。下节的常规演练使用另一套副本与传输配置。
+
+**同日两次独立复测。** 先在 `runtime/p11-kind.sPkQef/` 优先采集旧 Worker，开售通过，但 v1 升 v2 时仍缺旧 Payment Worker 一份指标（134/135）。首轮失败，已回切 v1、核实窗口内唯一的 202 订单和库存，未继续注入。保留该目录的 `evidence/run.log` 和 `capacity-*.jsonl`。
+
+随后在新隔离集群保留相同采样顺序，核实 Alpine 的 `/bin/sleep` 指向可执行的 BusyBox，从首装至停售的五个 revision 均设置 `workerPreStopSeconds=5`。就绪 Pod 池指标采齐 591/591 份。升版和回切各观测到 10/10 个 Deployment 的新旧进程重叠，复核时旧 Pod 已退出，消费组分区重新分配完毕。v1、v2 为同一构建的两组标签，仅验证真实换代和回切流程。详见[固定副本滚更与五轮故障演练](../../docs/performance.md#固定副本滚更与五轮故障演练)。采样可能错过瞬时峰值，管理及其他客户端额度仍为假设，维持固定副本，未放行扩容。
 
 ## kind 验收
 
@@ -133,7 +142,7 @@ go run ./cmd/message-probe backlog -broker "${BROKER:?}"
 
 ## 故障恢复演练
 
-[演练入口](../../scripts/recovery-drill.sh) 的 `run_drill` 使用 Bash 和 Python 3 标准库，按顺序编排五轮故障并复验业务证据。**集群注入、撤销、恢复和对账均待实测。** 现场适配器由隔离环境负责人提供并审核，仓库不附带适配器。缺少适配器时 `run` 拒绝执行。禁止用空操作、伪造回复或默认集群替代。
+[演练入口](../../scripts/recovery-drill.sh) 的 `run_drill` 使用 Bash 和 Python 3 标准库，按顺序编排五轮故障并复验业务证据。现场适配器有权变更发布、暂停指定进程和切换主从，且绑定本次集群与命名空间 UID、镜像、私有 kubeconfig 和撤销记录。为防止在其他环境误用，适配器与现场材料只保存在隔离环境，由负责人逐次审核。仓库提供协议和离线验证器。缺少适配器时 `run` 拒绝执行。禁止用空操作、伪造回复或默认集群替代。
 
 ### 离线自检
 
@@ -172,6 +181,28 @@ scripts/recovery-drill.sh run \
 
 ```sh
 scripts/recovery-drill.sh verify --archive "${P11_DRILL_ARCHIVE:?需要已有归档目录}"
+```
+
+### 固定副本现场复核
+
+2026-12-31 12:40:17–12:52:12（上海时间），三节点 kind、源码清单 `4fe42c9b23f2`、15 个固定应用 Pod、合成用户与模拟支付。在停售状态复核查账隔离和单 Worker 的 99 条唯一消息、3 条重放，再开售并封存环境身份。单次五轮及随后离线复验均通过。复现时按以下顺序留证。
+
+1. **滚更。** 开售 v1 升 v2 再回 v1。将窗口请求与前后 Pod 代次、Helm revision 和池采样对应，回切后检查旧副本退出及消费者分配。
+2. **Kafka。** 仅暂停独占 Broker 的 JVM，先确认 15 秒自动恢复保护有效。窗口请求前后均观察到 JVM 停止及连接受阻。主动撤销后复核同一 JVM 恢复、连接可用和原消费组重新分配。此次未等到保护超时。
+3. **Redis。** 切主和回切前后各做一次落盘检查。每次写入唯一检查点，紧接着在该连接执行 `WAITAOF 1 1 10000`，核对复制位点、角色、ACL 和旧主拒写。新主已提升、Service 仍指向旧主时收到 1 次 503，该请求未落单。更新路由后清除专属旧主的应用长连接，保留复制。自发起 `FAILOVER` 至确认原两个网关都连到当前主，观测上界分别为 7.608 秒、4.427 秒。若网关未恢复，保留待核验状态，先复查角色、路由与连接，禁止重复切主。
+4. **模拟支付。** 两次扣款各抑制一次回调，核对未入账、Worker 补查、核销重放、撤单全退及日结。未连接真实支付渠道。
+5. **Social。** 驱逐指定 Worker。窗口下单时旧 Pod 正在终止且仍就绪，替代 Pod 尚未就绪。核对新成员接管后重放 3 条已读消息，三分区提交位点均由 34 到 35，保留 3 条已读、96 条未读。未验证全部消费者同时不可用。
+
+五轮共有 34 笔下单请求，33 笔受理并确认，其中 1 笔确认后退款。四个非支付轮各在故障窗口提交 1 笔，撤销后提交 7 笔，再探测最新受理单至 HTTP 200 且为 `confirmed/unpaid`。支付轮从首次模拟扣款算到第二单补查恢复。排空时间包含对账和复采，不代表纯队列等待。
+
+各轮五项积压回到零，Kafka 7 组 21 分区均核对位点。未提交的空分区另验 `first=end=0` 和空读取，不填数值零。停售前后核实订单绑定、网关写入计数不变、队列无积压，再按登记身份回收本轮资源。
+
+保有本机私有归档时，在仓库根目录执行以下只读核验。先看 `evidence/result-review.log` 的脱敏计数，再对照 `evidence/run.log`、`evidence/verify.log` 和 `evidence/after-cleanup.log`。原始归档含合成订单标识，勿公开。缺少归档时无法复验本次结果。
+
+```sh
+K=runtime/p11-kind.6sfWYT
+(cd "$K" && sha256sum --check --quiet evidence/closed.sha256 evidence/review.sha256) &&
+  scripts/recovery-drill.sh verify --archive "$PWD/$K/archive-accept1"
 ```
 
 ### 现场适配器协议 v1

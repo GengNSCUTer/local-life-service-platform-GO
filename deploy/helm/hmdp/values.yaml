@@ -57,6 +57,8 @@ keda:
   enabled: false
   pollingInterval: 15
   scaleDownWindow: 120
+# Optional delay before SIGTERM for workers, within the 40s grace period (0-8).
+workerPreStopSeconds: 0
 resources:
   requests: {cpu: 100m, memory: 96Mi}
   limits: {cpu: "1", memory: 512Mi}

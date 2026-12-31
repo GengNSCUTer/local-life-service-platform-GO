@@ -102,17 +102,25 @@ func (s *Service) publishNextMessages(ctx context.Context, writer socialPublishe
 	return errors.Join(sendErr, err)
 }
 
-func (s *Service) handleMessage(ctx context.Context, raw []byte) error {
+func decodeMessageEvent(raw []byte) (messageEvent, bool) {
 	// Missing or null receiverId must never imply a broadcast.
 	var payload struct {
 		messageEvent
 		Receiver *uint64 `json:"receiverId"`
 	}
 	if len(raw) > 2048 || json.Unmarshal(raw, &payload) != nil || payload.Receiver == nil {
-		return errInvalidSocialEvent
+		return messageEvent{}, false
 	}
 	payload.ReceiverID = *payload.Receiver
-	err := s.deliverMessage(ctx, payload.messageEvent)
+	return payload.messageEvent, payload.valid()
+}
+
+func (s *Service) handleMessage(ctx context.Context, raw []byte) error {
+	payload, ok := decodeMessageEvent(raw)
+	if !ok {
+		return errInvalidSocialEvent
+	}
+	err := s.deliverMessage(ctx, payload)
 	if s.messageFanoutWorkers > 0 && payload.Type == "special_post" {
 		// Only a confirmed payload conflict is permanent. Keep storage and
 		// job-state failures on the retry path, including SQL conversion errors.
@@ -155,7 +163,9 @@ func (s *Service) deliverMessage(ctx context.Context, event messageEvent) error 
 			page.finish(viewers, false, err)
 			return err
 		}
-		if inserted {
+		// An earlier group may have committed before the worker lost its
+		// connection or exited. Replay must also remove stale reservations.
+		if inserted || (s.messageFanoutWorkers > 0 && event.Type != "special_post") {
 			page.startCache()
 			s.invalidateDeliveredMessages(ctx, viewers)
 		}
@@ -174,11 +184,16 @@ const (
 	eligibleSpecialSQL = "follow_user_id = ? AND since_blog_id < ? AND user_id <> ?"
 )
 
+func insertOrdinaryMessage(db *gorm.DB, event messageEvent) (bool, error) {
+	result := db.Exec(insertMessageSQL+"VALUES (?, ?, ?, ?, ?)"+keepMessageSQL, event.ReceiverID, event.SenderID, event.TargetID, event.Type, event.EventID)
+	return result.RowsAffected > 0, result.Error
+}
+
 func (s *Service) insertMessageBatch(ctx context.Context, event messageEvent, after uint64) ([]uint64, bool, error) {
 	db := s.db.WithContext(ctx)
 	if event.Type != "special_post" {
-		result := db.Exec(insertMessageSQL+"VALUES (?, ?, ?, ?, ?)"+keepMessageSQL, event.ReceiverID, event.SenderID, event.TargetID, event.Type, event.EventID)
-		return []uint64{event.ReceiverID}, result.RowsAffected > 0, result.Error
+		inserted, err := insertOrdinaryMessage(db, event)
+		return []uint64{event.ReceiverID}, inserted, err
 	}
 	var viewers []uint64
 	if err := db.Table("social_special_follows").Where(eligibleSpecialSQL+" AND user_id > ?", event.SenderID, event.TargetID, event.SenderID, after).

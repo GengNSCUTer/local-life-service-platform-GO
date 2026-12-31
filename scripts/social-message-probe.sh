@@ -82,7 +82,8 @@ message_probe_seed() {
     for ((i=2; i<=probe_workers; i++)); do
         health="127.0.0.1:$((port + 32 + (i-2)*2))"
         WORKER_HEALTH_ADDR="$health" OBSERVABILITY_ADDR="127.0.0.1:$((port + 33 + (i-2)*2))" \
-            SOCIAL_MESSAGE_FANOUT_ENABLED=$fanout_enabled HMDP_MESSAGE_BENCH_DIR="$work/message-traces" "$work/social-worker" > "$work/worker-$i.log" 2>&1 &
+            SOCIAL_MESSAGE_FANOUT_ENABLED=$fanout_enabled SOCIAL_MESSAGE_FANOUT_PACING_ENABLED=$fanout_pacing_enabled \
+            HMDP_MESSAGE_BENCH_DIR="$work/message-traces" "$work/social-worker" > "$work/worker-$i.log" 2>&1 &
         scale_worker_pids+=("$!")
         wait_ready "$health"
     done
@@ -144,7 +145,7 @@ PY
         "$work/message-probe" observe "${probe_args[@]}" -start-ns "$start_ns" > "$work/probe-observe.log" 2>&1 & observe_pid=$!
     MYSQL_DATABASE=$social_db MYSQL_USER=$social_db MYSQL_PASSWORD=$social_password \
         "$work/message-probe" run "${probe_args[@]}" -start-ns "$start_ns" > "$work/probe-run.log" 2>&1 & probe_pid=$!
-    SOCIAL_HOT_START_NS="$start_ns" setsid python3 scripts/social_hot.py load \
+    SOCIAL_HOT_START_NS="$start_ns" SOCIAL_HOT_TIMING_DIR="$work" setsid python3 scripts/social_hot.py load \
         "$rate" "$duration" "$workload" "$((stock+1))" "$@" > "$work/social-hot.json" & probe_load_pid=$!
     python3 scripts/seckill-soak.py --port "$port" --voucher "$voucher_id" --seconds "$duration" \
         --rate "$order_rate" --prefix stage7- --measure-confirmation --probe-start-ns "$start_ns" \

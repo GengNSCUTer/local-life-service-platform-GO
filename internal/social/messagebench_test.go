@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/segmentio/kafka-go"
 )
 
@@ -140,7 +141,7 @@ func TestMessageBenchFanout(t *testing.T) {
 	disabled.page(messageFanoutPage{}, nil)
 	disabled.stop()
 	t.Setenv("HMDP_MESSAGE_BENCH_DIR", "")
-	if startMessageFanoutBench(0) != nil {
+	if startMessageFanoutBench(0, false) != nil {
 		t.Fatal("implicit fanout tracing")
 	}
 	t.Setenv("HMDP_MESSAGE_BENCH_DIR", privateBenchDir(t))
@@ -159,7 +160,7 @@ func TestMessageBenchFanout(t *testing.T) {
 		!bytes.Contains(raw, []byte(`"readyNs":`)) || bytes.Contains(raw, []byte("secret")) {
 		t.Fatalf("missing enqueue trace: %v", err)
 	}
-	f := startMessageFanoutBench(1)
+	f := startMessageFanoutBench(1, true)
 	if f == nil {
 		t.Fatal("missing poller trace")
 	}
@@ -186,8 +187,9 @@ func TestMessageBenchFanout(t *testing.T) {
 			CommittedNS, Last                      int64
 			JobDone                                bool
 			Worker                                 int
+			PacingEnabled                          bool
 		}
-		if json.Unmarshal(line, &row) != nil || row.Worker != 1 || row.Generation != f.generation ||
+		if json.Unmarshal(line, &row) != nil || row.Worker != 1 || !row.PacingEnabled || row.Generation != f.generation ||
 			row.Stage != []string{"start", "page", "page", "stop"}[i] {
 			t.Fatal("bad poller identity")
 		}
@@ -267,5 +269,38 @@ func TestMessageBenchRejectsBadSamples(t *testing.T) {
 	b.fetched(&m)
 	if _, err := os.Stat(b.path + ".error"); !b.failed || err != nil {
 		t.Fatalf("write failure lost: %v", err)
+	}
+}
+
+func TestMessageBenchCacheEvidence(t *testing.T) {
+	p := messageFanoutPage{EventID: "p7-cross-10000-000001-2", Viewers: 2}
+	cmds := []redis.Cmder{redis.NewIntResult(1, nil), redis.NewIntResult(0, context.DeadlineExceeded)}
+	p.recordInvalidation(cmds, context.DeadlineExceeded)
+	cmds[1] = redis.NewIntResult(2, nil)
+	p.recordInvalidation(cmds, nil)
+	a := p.cacheTrace.Attempts
+	if len(a) != 2 || a[0].Deleted != "1?" || a[0].Result != "timeout" || a[1].Deleted != "12" || a[1].Result != "ok" {
+		t.Fatalf("wrong failed attempt evidence: %+v", a)
+	}
+	p.cacheTrace = messageCacheTrace{}
+	p.recordInvalidation(cmds, context.Canceled)
+	if p.cacheTrace.Attempts[0].Deleted != "??" {
+		t.Fatal("unconfirmed pipeline reported a reply")
+	}
+	for _, tc := range []struct {
+		raw    string
+		err    error
+		target uint64
+		want   byte
+	}{
+		{"", redis.Nil, 7, '-'}, {"", context.DeadlineExceeded, 7, '?'}, {"secret", nil, 7, '?'},
+		{`{"viewer":1,"data":3}`, nil, 0, 'C'},
+		{`{"viewer":2,"data":3}`, nil, 0, '?'},
+		{`{"viewer":1,"data":{"list":[]}}`, nil, 7, 'N'},
+		{`{"viewer":1,"data":{"list":[{"receiverId":1,"id":1,"type":"special_post","targetId":7}]}}`, nil, 7, 'Y'},
+	} {
+		if got := inspectMessageKey(redis.NewStringResult(tc.raw, tc.err), 1, tc.target); got != tc.want {
+			t.Fatalf("cache classification got %c want %c", got, tc.want)
+		}
 	}
 }

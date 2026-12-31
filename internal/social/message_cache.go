@@ -36,10 +36,15 @@ func (s *Service) readMessageCache(ctx context.Context, viewer uint64, kind stri
 	op, cancel := context.WithTimeout(ctx, messageCacheTimeout)
 	defer cancel()
 	key := messageCacheKey(viewer, kind)
+	started := time.Now()
 	raw, err := s.notificationCache.Get(op, key).Bytes()
+	s.observeInboxRedis("message_get", started, err)
 	if err == redis.Nil {
 		token := rand.Text()
-		if ok, err := s.notificationCache.SetNX(op, key, token, 2*time.Second).Result(); err == nil && ok {
+		started = time.Now()
+		ok, reserveErr := s.notificationCache.SetNX(op, key, token, 2*time.Second).Result()
+		s.observeInboxRedis("message_reserve", started, reserveErr)
+		if reserveErr == nil && ok {
 			return false, messageFill{key, token, viewer}
 		}
 	}
@@ -62,7 +67,9 @@ func (s *Service) fillMessageCache(ctx context.Context, fill messageFill, value 
 	}
 	op, cancel := context.WithTimeout(ctx, messageCacheTimeout)
 	defer cancel()
-	_ = replaceCacheIfUnchanged.Run(op, s.notificationCache, []string{fill.key}, fill.token, payload, messageCacheTTL.Milliseconds()).Err()
+	started := time.Now()
+	err = replaceCacheIfUnchanged.Run(op, s.notificationCache, []string{fill.key}, fill.token, payload, messageCacheTTL.Milliseconds()).Err()
+	s.observeInboxRedis("message_fill", started, err)
 }
 
 func (s *Service) invalidateMessages(ctx context.Context, viewer uint64) {
@@ -88,6 +95,10 @@ func (s *Service) invalidateMessages(ctx context.Context, viewer uint64) {
 // Replaying a DEL removes any in-flight miss reservations as well. If both
 // attempts fail, the short TTL still bounds stale reads after the SQL commit.
 func (s *Service) invalidateMessagePage(ctx context.Context, viewers []uint64) error {
+	return s.invalidateMessagePageTraced(ctx, viewers, nil)
+}
+
+func (s *Service) invalidateMessagePageTraced(ctx context.Context, viewers []uint64, page *messageFanoutPage) error {
 	if s.notificationCache == nil || len(viewers) == 0 {
 		return nil
 	}
@@ -99,8 +110,12 @@ func (s *Service) invalidateMessagePage(ctx context.Context, viewers []uint64) e
 		for _, id := range viewers {
 			pipe.Del(op, messageCacheKey(id, "first"), messageCacheKey(id, "unread"))
 		}
-		_, err = pipe.Exec(op)
+		var cmds []redis.Cmder
+		cmds, err = pipe.Exec(op)
 		cancel()
+		if messageBenchEnabled && page != nil {
+			page.recordInvalidation(cmds, err)
+		}
 		if err == nil {
 			return nil
 		}

@@ -1,6 +1,8 @@
 package social
 
 import (
+	"database/sql"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,6 +26,22 @@ func feedPrimaryIDsLimit(db *gorm.DB, viewer, before, floor uint64, limit int) *
 		query = query.Where("candidate.id >= ?", floor)
 	}
 	return query
+}
+
+// The fast probe spans IDs, which can have arbitrarily large gaps. If it
+// falls short, bound one more range by rows in the same RR snapshot. The
+// offset counts all blogs, including those from authors we do not follow.
+// A zero floor means the remaining table fits in the probe.
+func olderFeedIDs(tx *gorm.DB, viewer, before uint64, limit int) ([]uint64, uint64, error) {
+	var floor uint64
+	err := tx.Raw(`SELECT id FROM tb_blog FORCE INDEX (PRIMARY)
+		WHERE id < ? ORDER BY id DESC LIMIT 1 OFFSET ?`, before, feedProbeSpan-1).Row().Scan(&floor)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, err
+	}
+	var ids []uint64
+	err = feedPrimaryIDsLimit(tx, viewer, before, floor, limit).Pluck("candidate.id", &ids).Error
+	return ids, floor, err
 }
 
 func mergeFeedIDs(limit int, groups ...[]uint64) []uint64 {
@@ -106,21 +124,33 @@ func (s *Service) adaptiveFeedIDs(tx *gorm.DB, viewer, before uint64, limit int)
 			return nil, err
 		}
 		if floor != 0 && len(ids) < limit {
+			// Each lower bound is inclusive here and exclusive in the
+			// next query, so disjoint descending pages concatenate directly.
+			older, nextFloor, err := olderFeedIDs(tx, viewer, floor, limit-len(ids))
+			if err != nil {
+				return nil, err
+			}
+			ids = append(ids, older...)
+			floor = nextFloor
+		}
+		if floor != 0 && len(ids) < limit {
 			// Skip authors without any older posts before issuing per-author probes.
 			if err := followed.Where(`EXISTS (SELECT 1 FROM tb_blog b FORCE INDEX (idx_blog_author)
 				WHERE b.user_id = social_follows.follow_user_id AND b.id < ? LIMIT 1)`, floor).
 				Limit(feedAuthorFallbackLimit+1).Pluck("follow_user_id", &authors).Error; err != nil {
 				return nil, err
 			}
+			var older []uint64
+			var err error
 			if len(authors) <= feedAuthorFallbackLimit {
-				older, err := authorFeedIDsLimit(tx, authors, floor, limit-len(ids))
-				if err != nil {
-					return nil, err
-				}
-				ids = append(ids, older...)
-			} else if err := feedPrimaryIDsLimit(tx, viewer, before, 0, limit).Pluck("candidate.id", &ids).Error; err != nil {
+				older, err = authorFeedIDsLimit(tx, authors, floor, limit-len(ids))
+			} else {
+				err = feedPrimaryIDsLimit(tx, viewer, floor, 0, limit-len(ids)).Pluck("candidate.id", &older).Error
+			}
+			if err != nil {
 				return nil, err
 			}
+			ids = append(ids, older...)
 		}
 
 		return ids, nil

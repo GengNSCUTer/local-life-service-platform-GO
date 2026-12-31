@@ -98,6 +98,12 @@ func checkMessageFanoutSchema(db *gorm.DB) error {
 // EnableMessageFanout runs once at dedicated Worker startup. Shared databases
 // and disabled Workers never register the queue gauges or start the pollers.
 func (s *Service) EnableMessageFanout(ctx context.Context) error {
+	return s.EnableMessageFanoutWithPacing(ctx, false)
+}
+
+// EnableMessageFanoutWithPacing sets the per-instance scheduling policy before
+// starting any pollers. Changing it does not reset due dates already in MySQL.
+func (s *Service) EnableMessageFanoutWithPacing(ctx context.Context, pacing bool) error {
 	if !s.profileProjection {
 		return errors.New("message fanout requires Social profile projection")
 	}
@@ -135,6 +141,7 @@ func (s *Service) EnableMessageFanout(ctx context.Context) error {
 		return err
 	}
 	// A poller holds at most one connection, released before Redis I/O.
+	s.messageFanoutPacing = pacing
 	s.messageFanoutWorkers = 1
 	if n := pool.Stats().MaxOpenConnections; n == 0 || n >= 8 {
 		s.messageFanoutWorkers = 2
@@ -208,7 +215,10 @@ type messageFanoutPage struct {
 	Inserted, ShardDone, JobDone bool
 	Started, Committed, Finished time.Time
 	Claimed, Ready               time.Time // benchmark bounds inside the SQL transaction
+	DelayUS                      int64
+	DueUS, ClaimUS               int64 // same database clock as the eligibility predicate
 	CacheErr                     error
+	cacheTrace                   messageCacheTrace
 }
 
 type messageShard struct {
@@ -226,19 +236,35 @@ func messagePageCursor(after, end uint64, viewers []uint64) (uint64, bool) {
 	return last, len(viewers) < messageBatchSize || last == end
 }
 
+// Space large jobs across commits without retaining a lock or tying up a
+// poller. Initial pages are immediately eligible. The retry clock is separate.
+func (s *Service) messagePageDelay(count int, shard uint8, done bool) time.Duration {
+	if !s.messageFanoutPacing || done || count != messageFanoutShards {
+		return 0
+	}
+	return time.Duration(180+40*int(shard)/(messageFanoutShards-1)) * time.Millisecond
+}
+
 // Each invocation owns exactly one page. READ COMMITTED avoids next-key locks
 // on the ready queue. Advancing due_at rotates all available shards and jobs.
 func (s *Service) messageFanoutStep(ctx context.Context) (messageFanoutPage, error) {
 	p := messageFanoutPage{Started: time.Now()}
 	var task messageShard
+	var target uint64
 	var viewers []uint64
 	var inserted, shardDone, jobDone bool
 	operation, cancel := context.WithTimeout(ctx, 5*time.Second)
 	err := s.db.WithContext(operation).Transaction(func(tx *gorm.DB) error {
-		err := tx.Raw(`SELECT event_id,shard,last_receiver,attempts FROM social_message_fanout_shards
+		columns := "event_id,shard,last_receiver,attempts"
+		dest := []any{&task.EventID, &task.Shard, &task.LastReceiver, &task.Attempts}
+		if messageBenchEnabled {
+			columns += ",TIMESTAMPDIFF(MICROSECOND,'1970-01-01',due_at),TIMESTAMPDIFF(MICROSECOND,'1970-01-01',CURRENT_TIMESTAMP(6))"
+			dest = append(dest, &p.DueUS, &p.ClaimUS)
+		}
+		err := tx.Raw(`SELECT ` + columns + ` FROM social_message_fanout_shards
 			FORCE INDEX (idx_message_ready) WHERE due_at <= CURRENT_TIMESTAMP(6)
 			ORDER BY due_at,event_id,shard LIMIT 1 FOR UPDATE SKIP LOCKED`).
-			Row().Scan(&task.EventID, &task.Shard, &task.LastReceiver, &task.Attempts)
+			Row().Scan(dest...)
 		if errors.Is(err, sql.ErrNoRows) {
 			return gorm.ErrRecordNotFound
 		}
@@ -256,6 +282,7 @@ func (s *Service) messageFanoutStep(ctx context.Context) (messageFanoutPage, err
 			WHERE event_id = ? AND completed_at IS NULL`, task.EventID).Row().Scan(&event.SenderID, &event.TargetID, &end, &count); err != nil {
 			return err
 		}
+		target = event.TargetID
 		// Page through ALL subscriptions, even if every one has since renewed.
 		// The covering range limits the read to 256. Hold the current subscriptions
 		// stable across the eligibility check and notification insert.
@@ -283,8 +310,10 @@ func (s *Service) messageFanoutStep(ctx context.Context) (messageFanoutPage, err
 		}
 		var last uint64
 		last, shardDone = messagePageCursor(p.After, end, viewers)
+		p.DelayUS = s.messagePageDelay(count, task.Shard, shardDone).Microseconds()
 		update := tx.Exec(`UPDATE social_message_fanout_shards SET last_receiver = ?, attempts = 0,
-			due_at = IF(?, NULL, CURRENT_TIMESTAMP(6)) WHERE event_id = ? AND shard = ?`, last, shardDone, task.EventID, task.Shard)
+			due_at = IF(?, NULL, TIMESTAMPADD(MICROSECOND, ?, CURRENT_TIMESTAMP(6)))
+			WHERE event_id = ? AND shard = ?`, last, shardDone, p.DelayUS, task.EventID, task.Shard)
 		if update.Error != nil {
 			return update.Error
 		}
@@ -324,9 +353,12 @@ func (s *Service) messageFanoutStep(ctx context.Context) (messageFanoutPage, err
 		p.Last = viewers[p.Viewers-1]
 	}
 	if inserted {
-		p.CacheErr = s.invalidateMessagePage(ctx, viewers)
+		p.CacheErr = s.invalidateMessagePageTraced(ctx, viewers, &p)
 	}
 	p.Finished = time.Now()
+	if messageBenchEnabled && p.CacheErr != nil {
+		p.inspectInvalidation(ctx, s, viewers, target)
+	}
 	return p, nil
 }
 
@@ -345,7 +377,7 @@ func (s *Service) deferMessageShard(ctx context.Context, task messageShard) erro
 func (s *Service) messageFanoutWorker(ctx context.Context, worker int) {
 	var bench *messageFanoutBench
 	if messageBenchEnabled {
-		bench = startMessageFanoutBench(worker)
+		bench = startMessageFanoutBench(worker, s.messageFanoutPacing)
 		defer bench.stop()
 	}
 	for ctx.Err() == nil {

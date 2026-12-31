@@ -82,3 +82,41 @@ func TestAdmissionDefaultOff(t *testing.T) {
 		t.Fatal("orphaned soft limit accepted")
 	}
 }
+
+func TestHotBatchBucketConfig(t *testing.T) {
+	const flag = "SECKILL_MYSQL_HOT_BATCH_BUCKET"
+	t.Setenv(flag, "false")
+	if loadSeckillAdmission().HotBatchBucket {
+		t.Fatal("enabled despite false flag")
+	}
+	t.Setenv(flag, "yes")
+	if Load().ValidateSeckillAdmission() == nil {
+		t.Fatal("non-boolean flag accepted")
+	}
+	for k, v := range map[string]string{
+		flag: "true", "SECKILL_ADMISSION_RESERVE_ENABLED": "true",
+		"SECKILL_ADMISSION_HOT_VOUCHER": "9900", "SECKILL_ADMISSION_HOT_PENDING": "256",
+		"SECKILL_ADMISSION_HOT_OUTBOX": "96", "SECKILL_ADMISSION_HOT_AGE": "500ms",
+		"SECKILL_PENDING_LIMIT": "2048", "SECKILL_OUTBOX_LIMIT": "128", "SECKILL_MAX_PENDING_AGE": "1500ms",
+		"SECKILL_REDIS_CLUSTER_ADDRS": "localhost:7000", "SECKILL_REDIS_SHARDED": "true",
+		"KAFKA_ORDER_MYSQL_BATCH": "true", "KAFKA_ORDER_PROCESS_CONCURRENCY": "4", "KAFKA_ORDER_WINDOW_SIZE": "0",
+	} {
+		t.Setenv(k, v)
+	}
+	cfg := Load()
+	if err := cfg.ValidateSeckillAdmission(); err != nil || !cfg.SeckillAdmission.HotBatchBucket {
+		t.Fatalf("rejected valid configuration: %v", err)
+	}
+	for _, change := range []func(*Config){
+		func(c *Config) { c.SeckillAdmission = SeckillAdmission{HotBatchBucket: true} },
+		func(c *Config) { c.KafkaOrderConcurrency = 1 },
+		func(c *Config) { c.KafkaOrderWindowSize = 1 },
+		func(c *Config) { c.KafkaOrderMySQLBatch = false },
+	} {
+		test := cfg
+		change(&test)
+		if test.ValidateSeckillAdmission() == nil {
+			t.Fatal("accepted hot bucket without reserve or batch")
+		}
+	}
+}

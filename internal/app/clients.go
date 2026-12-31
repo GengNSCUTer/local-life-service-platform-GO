@@ -129,7 +129,7 @@ func (c *clients) seckillService(cfg config.Config, logger *slog.Logger) *seckil
 		seckill.Admission{
 			OutboxLimit: cfg.SeckillOutboxLimit, PendingLimit: cfg.SeckillPendingLimit, MaxPendingAge: cfg.SeckillMaxPendingAge,
 			ReserveEnabled: a.ReserveEnabled, AdaptiveEnabled: a.AdaptiveEnabled, HotVoucher: a.HotVoucher,
-			HotPending: a.HotPending, HotOutbox: a.HotOutbox, HotAge: a.HotAge,
+			HotBatchBucket: a.HotBatchBucket, HotPending: a.HotPending, HotOutbox: a.HotOutbox, HotAge: a.HotAge,
 		},
 		seckill.Layout{
 			Sharded: cfg.SeckillRedisSharded, SubShardsEnabled: cfg.SeckillRedisSubShards, Cluster: c.seckillRedis,

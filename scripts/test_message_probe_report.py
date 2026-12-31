@@ -2,6 +2,7 @@
 import json
 from collections import defaultdict
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -43,6 +44,19 @@ def poll_records(plans, visible):
     return polls
 
 
+def http_timeline(root, groups):
+    rows = [[], []]
+    i = 0
+    for action, row in groups.items():
+        for _ in range(row['success']):
+            due = START + i * SECOND // 360
+            status = 201 if action == 'comment' else 200
+            rows[i % 2].append(f"{i}\t{action}\t{due}\t{due+MS}\t{due+row['p99_ns']}\t{status}\tok\n")
+            i += 1
+    for process in range(2):
+        (root / f'social-timing-{process}.tsv').write_text(''.join(rows[process]))
+
+
 def fixture(root, group, delay=200):
     root.mkdir()
     traces = root / 'message-traces'
@@ -67,6 +81,9 @@ def fixture(root, group, delay=200):
                               failures=0, sentErrors=0, slotFull=0, schedulerLate=0, dropped=0,
                               transportErrors=0, invalidResponses=0, httpErrors=0, p99_ms=12, p99_ns=12*MS)
     counts = {k: sum(row[k] for row in groups.values()) for k in groups['like'] if k != 'statuses' and not k.startswith('p99')}
+    for row in groups.values():
+        row.update(dispatchP99Ns=MS, requestAndValidationP99Ns=row['p99_ns']-MS)
+    http_timeline(root, groups)
     store(root / 'social-hot.json', dict(mode='combined', seconds=2, offered_rps=360, load_processes=2,
           failureRate=0, requestGroups=groups, droppedByGroup=dict.fromkeys(actions, 0), **counts))
     orders = []
@@ -179,6 +196,12 @@ def split_fixture(root, mode='split'):
     for path in directory.glob('message-worker-*.jsonl'):
         worker = []
         for row in lines(path):
+            if row['stage'] == 'fetch':
+                fetched = row['atNs']
+            elif row['stage'] == 'handle_start':
+                row['window'] = dict(firstOffset=row['offset'], fetchNs=[fetched])
+                if row['type'] == 'like':
+                    row['window']['fillNs'] = fetched
             if row.get('type') == 'special_post':
                 if row['stage'] == 'fetch':
                     at = row['atNs']
@@ -217,6 +240,24 @@ def split_fixture(root, mode='split'):
     return root
 
 
+def apply_pacing(root, mode):
+    ctx = read(root/'probe-context.json')
+    settings = report.pacing_settings('split', mode)
+    store(root/'probe-context.json', dict(ctx, **settings))
+    for path in (root/'message-traces').glob('message-fanout-*.jsonl'):
+        rows = list(lines(path))
+        for row in rows:
+            row['pacingEnabled'] = mode == 'on'
+            if row['stage'] != 'page':
+                continue
+            shard = row['shard']
+            index = 0 if not row['after'] else (row['after']-30000-shard)//2048 + int(shard != 0)
+            delay = settings['page_spacing_ms'][shard]*1000
+            due = 1000 + index*(delay+10)
+            row.update(dbDueUs=due, dbClaimUs=due, nextDelayUs=0 if row['shardDone'] else delay)
+        records(path, rows)
+
+
 class ReportTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -243,11 +284,126 @@ class ReportTest(unittest.TestCase):
         path = cross / 'probe-context.json'
         original = read(path)
         for changed in (dict(original, redis='cache'),
+                        dict(original, mysql_profile='4g'),
+                        dict(original, session_redis='always'),
                         dict(original, settings=dict(original['settings'], REDIS_POOL_TIMEOUT='500ms')),
                         dict(original, settings=dict(original['settings'], REDIS_POOL_SIZE='64'))):
             store(path, changed)
             with self.assertRaisesRegex(ValueError, 'incompatible'):
                 report.compare(dirs)
+
+    def test_session_redis_mode(self):
+        ctx = read(self.same / 'probe-context.json')
+        fixture = read(self.same / 'probe-fixture.json')
+        report.verify_context(ctx, fixture)
+        report.verify_context(dict(ctx, session_redis='always'), fixture)
+        for mode in ('', 'cache', 'shared', None):
+            with self.assertRaisesRegex(ValueError, 'metadata fields'):
+                report.verify_context(dict(ctx, session_redis=mode), fixture)
+
+    def test_mysql_profile(self):
+        ctx = read(self.same / 'probe-context.json')
+        fixture = read(self.same / 'probe-fixture.json')
+        report.verify_context(dict(ctx, mysql_profile='4g'), fixture)
+        for mode in ('', 'default', None, '2g'):
+            with self.assertRaisesRegex(ValueError, 'metadata fields'):
+                report.verify_context(dict(ctx, mysql_profile=mode), fixture)
+
+    def test_pacing_fixture_gate(self):
+        # Source the configuration function only, without starting stage7.
+        script = Path(__file__).with_name('social-message-split.sh')
+        command = """set -eu
+source "$1"
+mode=social-hot fanout_restart=0 message_probe=off fanout_enabled=false
+message_fanout=$2
+configure_message_split
+echo "$fanout_enabled $fanout_pacing_enabled"
+"""
+        for mode, pacing, expected in [('split', None, 'true false'), ('split', 'off', 'true false'),
+                ('split', 'on', 'true true'), ('split-control', 'off', 'false false'),
+                ('split-control', 'on', None), ('off', 'on', None), ('split', 'true', None), ('split', '', None)]:
+            with self.subTest(mode=mode, pacing=pacing):
+                env = dict(ETCD_BIN_DIR='unused', SOCIAL_HOT_WORKLOAD='smoke')
+                if pacing is not None:
+                    env['SOCIAL_HOT_MESSAGE_FANOUT_PACING'] = pacing
+                result = subprocess.run(['bash', '-c', command, 'sh', script, mode], env=env,
+                                        capture_output=True, text=True, timeout=5)
+                if expected:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), expected)
+                else:
+                    self.assertEqual(result.returncode, 2)
+                    with self.assertRaises(ValueError):
+                        report.pacing_settings(mode, pacing)
+
+    def test_fanout_pacing_audit(self):
+        split_fixture(self.same)
+        path = self.same/'probe-context.json'
+        legacy = read(path)
+        for mode in ('off', 'on'):
+            apply_pacing(self.same, mode)
+            ctx = read(path)
+            result = report.run(self.same)
+            self.assertTrue(result['run_valid'], result)
+            self.assertEqual(result['fanout']['timings']['db_claim_gap']['count'], 32)
+            for metadata in (legacy, dict(legacy, page_spacing_ms=ctx['page_spacing_ms']),
+                             dict(ctx, fanout_pacing='off' if mode == 'on' else 'on'),
+                             dict(ctx, page_spacing_ms=[False]*8)):
+                store(path, metadata)
+                self.assertFalse(report.run(self.same)['measurement_valid'])
+            store(path, ctx)
+            for poller, index, mutation in [('124-0', 0, dict(pacingEnabled=mode != 'on')),
+                    ('123-1', -1, dict(pacingEnabled=0)), ('123-1', 1, dict(nextDelayUs=1)),
+                    ('123-1', -2, dict(nextDelayUs=1)), ('123-1', 1, dict(dbClaimUs=1)),
+                    ('123-1', 1, dict(dbDueUs=None))]:
+                trace = next((self.same/'message-traces').glob(f'message-fanout-{poller}-*'))
+                rows = list(lines(trace))
+                changed = list(rows)
+                changed[index] = dict(rows[index], **mutation)
+                records(trace, changed)
+                self.assertFalse(report.run(self.same)['measurement_valid'])
+                records(trace, rows)
+
+    def test_fanout_pacing_comparison(self):
+        control = split_fixture(fixture(self.root/'control', 'control'))
+        cross = split_fixture(fixture(self.root/'cross', 'cross', 221))
+        roots = [control, split_fixture(self.same), cross]
+        for root in roots:
+            apply_pacing(root, 'off')
+        self.assertEqual(report.compare(roots)['fanout_pacing'], 'off')
+        apply_pacing(control, 'on')
+        self.assertTrue(report.run(control)['run_valid'])
+        with self.assertRaisesRegex(ValueError, 'incompatible'):
+            report.compare(roots)
+
+    def test_fanout_database_clock(self):
+        split_fixture(self.same)
+        ctx = read(self.same/'probe-context.json')
+        spacing = [180, 185, 191, 197, 202, 208, 214, 220]
+        store(self.same/'probe-context.json', dict(ctx, page_spacing_ms=spacing))
+        self.assertFalse(report.run(self.same)['measurement_valid'])
+        for path in (self.same/'message-traces').glob('message-fanout-*.jsonl'):
+            rows = list(lines(path))
+            for page in rows[1:-1]:
+                i = (page['after']-30000)//2048 if page['after'] else 0
+                if page['after'] and page['shard']:
+                    i += 1
+                due = 1000+i*spacing[page['shard']]*1000
+                page.update(dbDueUs=due, dbClaimUs=due)
+            records(path, rows)
+        result = report.run(self.same)
+        self.assertTrue(result['measurement_valid'], result)
+        self.assertEqual(result['fanout']['timings']['db_claim_gap']['count'], 32)
+        path = next((self.same/'message-traces').glob('message-fanout-123-1-*'))
+        rows = list(lines(path))
+        for mutation in (dict(dbClaimUs=180999), dict(dbDueUs=180999), dict(dbDueUs=0)):
+            changed = list(rows)
+            changed[8] = dict(rows[8], **mutation)
+            records(path, changed)
+            self.assertFalse(report.run(self.same)['measurement_valid'])
+        records(path, rows)
+        store(self.same/'probe-context.json', ctx)
+        self.assertFalse(report.run(self.same)['measurement_valid'])
 
     def test_missing_or_invalid_records(self):
         worker = next((self.same / 'message-traces').glob('message-worker-123-*'))
@@ -436,10 +592,40 @@ class ReportTest(unittest.TestCase):
         path.unlink()
         self.assertFalse(report.run(self.same)['measurement_valid'])
 
+    def test_cache_diagnostics_do_not_mask_failed_pages_or_retries(self):
+        totals = report.Counter()
+        page = dict(viewers=2, committedNs=1, atNs=5, cacheResult="timeout", cacheAttempts=[
+            dict(atNs=2, result="timeout", deleted="1?"), dict(atNs=4, result="timeout", deleted="??")],
+            cacheCheck=dict(startedNs=6, finishedNs=7, commands=4, first="YN", unread="-C"))
+        report.cache_diagnostics(page, totals)
+        self.assertEqual((totals["failed_pages"], totals["failed_attempts"], totals["inspection_gets"]), (1, 2, 4))
+        self.assertEqual(totals["unconfirmed_del_replies"], 3)
+        page.pop('cacheCheck')
+        page['cacheAttempts'][1].update(result='ok', deleted='02')
+        page['cacheResult'] = 'ok'
+        report.cache_diagnostics(page, totals)
+        self.assertEqual((totals["failed_pages"], totals["failed_attempts"]), (1, 3))
+        page['cacheAttempts'][1]['deleted'] = '2'
+        with self.assertRaises(report.InvalidEvidence):
+            report.cache_diagnostics(page, totals)
+
+    def test_timeline_rejects_lost_or_reordered_slots_and_wrong_percentile(self):
+        path = self.same / 'social-timing-1.tsv'
+        rows = path.read_text().splitlines(keepends=True)
+        for changed in (rows[1:], rows[::-1], rows + rows[:1]):
+            path.write_text(''.join(changed))
+            self.assertFalse(report.run(self.same)['measurement_valid'])
+        path.write_text(''.join(rows))
+        data = read(self.same / 'social-hot.json')
+        data['requestGroups']['feed_100']['dispatchP99Ns'] += 1
+        store(self.same / 'social-hot.json', data)
+        self.assertEqual(report.run(self.same)['reason'], 'HTTP timeline P99')
+
     def test_threshold_failure_is_not_an_invalid_measurement(self):
         path = self.same / 'social-hot.json'
         data = read(path)
-        data['requestGroups']['feed_10'].update(p99_ms=50.000001, p99_ns=50*MS + 1)
+        data['requestGroups']['feed_10'].update(p99_ms=50.000001, p99_ns=50*MS + 1, requestAndValidationP99Ns=49*MS+1)
+        http_timeline(self.same, data['requestGroups'])
         store(path, data)
         result = report.run(self.same)
         self.assertTrue(result['measurement_valid'])
@@ -583,6 +769,127 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(report.run(serial)['consumer']['special_post']['sql']['count'], 40)
         with self.assertRaisesRegex(ValueError, 'incompatible'):
             report.compare([control, serial, cross])
+
+    def test_split_group_commit_and_trace_order(self):
+        root = split_fixture(fixture(self.root/'control', 'control', delay=1300))
+        path = next((root/'message-traces').glob('message-worker-123-*'))
+        source = list(lines(path))
+        first, second = source[1:7], source[7:13]
+        at = START + SECOND + 10*MS
+        window = dict(firstOffset=0, fetchNs=[at, at+MS//2], fillNs=at+100)
+        for i, event in enumerate((first, second)):
+            event[0].update(atNs=window['fetchNs'][i])
+            event[1].update(window=window, atNs=at+MS+i)
+            event[2].update(startedNs=at+(i+2)*MS, execDoneNs=at+(i+2)*MS+2000,
+                            groupReadyNs=at+4*MS, groupCommittedNs=at+5*MS,
+                            cacheStartedNs=at+(6+i)*MS, atNs=at+(6+i)*MS+3000)
+            event[3].update(atNs=event[2]['atNs']+1)
+            event[4].update(atNs=at+(8+2*i)*MS)
+            event[5].update(atNs=at+(9+2*i)*MS)
+        rows = [source[0], first[0], second[0], first[1], second[1], *first[2:4],
+                *second[2:4], *first[4:], *second[4:], source[-1]]
+        records(path, rows)
+        result = report.run(root, write=True)
+        self.assertTrue(result['run_valid'], result)
+        self.assertEqual(result['message_windows'], dict(windows_with_probes=1, grouped_probes=2, max_window=2))
+        joined = list(lines(root/'probe-joined.jsonl'))
+        self.assertEqual([j['groupIndex'] for j in joined], [0, 1])
+        self.assertEqual([j['fetchNs'] for j in joined], window['fetchNs'])
+        for i, changes in [
+                (2, dict(partition=1)), (2, dict(offset=0)), (2, dict(offset=2)),
+                (3, dict(window=dict(window, fetchNs=[at]*9))),
+                (3, dict(window=dict(window, fillNs=at-1))),
+                (4, dict(window=dict(window, firstOffset=1))),
+                (4, dict(window=dict(window, fetchNs=[at, at+2*MS]))),
+                (5, dict(groupCommittedNs=at+3*MS)), (5, dict(cacheStartedNs=at+4*MS)),
+                (5, dict(execDoneNs=at+4*MS)), (7, dict(groupReadyNs=at+4*MS+1)),
+                (7, dict(inserted=False)), (7, dict(cacheNs=2*MS)), (9, dict(commitAttempt=2)),
+                (10, dict(result='timeout')), (11, dict(offset=0)), (12, dict(callNs=4*MS))]:
+            with self.subTest(index=i, changes=changes):
+                bad = list(rows)
+                bad[i] = dict(rows[i], **changes)
+                records(path, bad)
+                self.assertFalse(report.run(root)['measurement_valid'])
+        for left, right in ((1, 2), (3, 4), (8, 9), (10, 11)):
+            # Keep the clock monotone so ordering must be checked independently.
+            bad = [dict(r) for r in rows]
+            bad[left], bad[right] = (dict(rows[right], atNs=rows[left]['atNs']),
+                                     dict(rows[left], atNs=rows[right]['atNs']))
+            records(path, bad)
+            self.assertFalse(report.run(root)['measurement_valid'])
+        for bad in (rows[:2]+rows[3:], rows[:7]+rows[8:], rows[:10]+rows[11:], rows[:3]+[rows[2]]+rows[3:]):
+            records(path, bad)
+            self.assertFalse(report.run(root)['measurement_valid'])
+
+    def test_split_boundary_is_fetched_before_previous_handle(self):
+        split_fixture(self.same)
+        path = next((self.same/'message-traces').glob('message-worker-123-*'))
+        rows = list(lines(path))
+        # Move the first ordinary fetch and handler immediately ahead of
+        # the special post. Its prefetch is the sole permitted lookahead.
+        post = rows.pop(7)
+        at = post['atNs']
+        rows[1]['atNs'] = at - MS//2
+        rows[2].update(window=dict(firstOffset=0, fetchNs=[at-MS//2], fillNs=at-MS//2,
+                                   nextProbeNs=at), atNs=at+1)
+        rows[3].update(startedNs=at+2, atNs=at+10000)
+        for i in range(4, 7):
+            rows[i]['atNs'] = at+i*10000
+        rows.insert(2, post)
+        # Audit consumer evidence independently of the synthetic poll clock.
+        snapshots = list(lines(self.same/'probe-kafka.jsonl'))
+        def inspect():
+            records(path, rows)
+            result = dict(fixture=read(self.same/'probe-fixture.json'), partitions=[{} for _ in range(3)])
+            traces = report.trace_files(self.same, [123,124,125], snapshots[0], snapshots[-1], result)
+            events = {e['eventId']: e for e in lines(self.same/'probe-events.jsonl')}
+            return report.consume(events, traces, result['fixture'], snapshots[0], snapshots[-1], result)
+        self.assertEqual(inspect()[post['eventId']]['fetchNs'], at)
+        rows[3]['window'].pop('nextProbeNs')
+        with self.assertRaises(report.InvalidEvidence):
+            inspect()
+        rows[3]['window']['nextProbeNs'] = at+1
+        with self.assertRaises(report.InvalidEvidence):
+            inspect()
+
+    def test_split_background_fetch_before_first_ack(self):
+        # A deadline races a real fetch. Offset 1 has no probe identity
+        # but it is the first slot of the transaction containing offset 2.
+        first = dict(partitions=[dict(end=0) for _ in range(3)])
+        final = dict(partitions=[dict(committed=3) for _ in range(3)])
+        late = dict(partition=0, offset=1, fetchNs=3*MS)
+        prev = dict(firstOffset=0, fetchNs=[MS], fillNs=MS, background=late)
+        current = dict(firstOffset=1, fetchNs=[3*MS, 10*MS], fillNs=10*MS)
+        def check(left, right):
+            rows = [dict(stage='start', atNs=1)]
+            for key, offset, at, window in [('a', 0, 1, left), ('b', 2, 10, right)]:
+                fields = dict(eventId=key, type='like', partition=0, offset=offset)
+                rows.append(dict(fields, stage='fetch', atNs=at*MS))
+                rows.append(dict(fields, stage='handle_start', atNs=(at+2)*MS, window=window))
+                batch = dict(fields, stage='batch', atNs=(at+4)*MS)
+                if len(window['fetchNs']) > 1:
+                    batch.update(startedNs=13*MS, execDoneNs=13*MS+1, sqlNs=1,
+                                 groupReadyNs=13*MS+2, groupCommittedNs=13*MS+3,
+                                 cacheStartedNs=14*MS-1, cacheNs=1)
+                rows.append(batch)
+                for i, stage in enumerate(('handle_end','commit_start','commit_end'), 5):
+                    rows.append(dict(fields, stage=stage, atNs=(at+i)*MS))
+            rows.append(dict(stage='stop', atNs=18*MS))
+            counts = defaultdict(int)
+            report.verify_message_windows(rows, first, final, counts)
+            return counts['grouped_probes']
+        self.assertEqual(check(prev, current), 1)
+        # A transaction containing only background traffic need not appear.
+        self.assertEqual(check(prev, dict(firstOffset=2, fetchNs=[10*MS], fillNs=10*MS)), 0)
+        for mutation in (dict(partition=1), dict(offset=0), dict(offset=2), dict(fetchNs=2*MS),
+                         dict(fetchNs=3*MS-1), dict(fetchNs=4*MS), dict(payload='private')):
+            with self.subTest(mutation=mutation), self.assertRaises(report.InvalidEvidence):
+                check(dict(prev, background=dict(late, **mutation)), current)
+        with self.assertRaises(report.InvalidEvidence):
+            check(dict(prev, nextProbeNs=3*MS), current)
+        prev.pop('background')
+        with self.assertRaises(report.InvalidEvidence):
+            check(prev, current)
 
     def test_split_trace_tampering(self):
         split_fixture(self.same)
