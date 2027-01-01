@@ -8,16 +8,24 @@
 | Social RPC、Social Worker | `hmdp_social` | 帖子、评论、关注、互动计数、特别关注、消息与待发事件、Feed 已看位置和 Fanout 状态、`social_user_profiles` |
 | Payment RPC、Worker 和渠道回调 | `hmdp_payment` | 付款尝试、退款、流水、凭证与对账差异 |
 
+## 共享库初始化与升级
+
+先确认目标。`cmd/all`、`cmd/api` 和 `cmd/worker` 使用共享库，按 [README](../README.md#本地快速启动) 运行 [migrations 根目录](../migrations) 的 25 份 SQL，顺序为 001 至 024、029。025 至 028 只在领域子目录中出现。共享库的 `shop_geo_versions` 在 [008](../migrations/008_social.sql) 创建。请勿再执行分库 Shop 的 008，也不要把五个子目录递归导入同一个库。
+
+- **初始化空库前**，核对连接、库名和空表状态。完成后逐份核对建表和变更结果，启动服务验证就绪。迁移不填充商户和券样本。
+- **升级已有共享库时**，对照上次发布清单、`SHOW CREATE TABLE`、索引和数据变更核实缺失项。先阻断新写、排空异步任务、停后台进程，再按[备份与试恢复](#五域迁移与试恢复)留存状态。只顺序执行确认尚未应用的 SQL。遇到部分成功的 DDL，先核对实际结构，在副本上验证修复步骤后再继续。已恢复写入时按[回退边界](#回退边界)处理。
+- **准备拆库时**，为安装或复制流程提供全新目标库。已有领域库按本页对应章节升级。要体验国内样本可单独用[上海餐饮点位](#上海餐饮门店公开样本)验证门店服务，或打开[叮咚买菜离线问答](architecture.md#叮咚买菜公开数据离线问答)。二者都无需写入现有业务库。
+
 ## 从共享库迁移
 
-从仓库根目录运行。先准备 MySQL 8 迁移账号，把客户端配置文件路径保存到 MIGRATION_CNF，权限设为 0600。脚本在同一 MySQL 实例创建五个新库。安装空环境与复制旧库二选一。
+从仓库根目录运行[迁移脚本](../scripts/migrate-domain-mysql.sh)。准备 Bash、MySQL 8 的 `mysql` 与 `mysqldump` 客户端和专用迁移账号，将权限为 0600 的客户端配置文件路径保存到 `MIGRATION_CNF`。目标前缀以小写字母开头，最多 40 个小写字母、数字或下划线。安装空环境与复制旧库二选一，五个目标库都必须不存在。脚本不创建运行账号。
 
 ```bash
 # 安装空库，前缀 hmdp
 scripts/migrate-domain-mysql.sh "$MIGRATION_CNF" install hmdp
 ```
 
-复制前确认源库已应用根目录 001 至 024 和 [029](../migrations/029_social_messages.sql)，备份目录尚未创建。先停止 HTTP 写入，按[社交升级与回退](social.md#升级与回退)排空待发事件，再停止后台任务。记录 Kafka 位点、Redis 持久化位置、库存及未完成任务。保持两侧停写。
+安装模式成功时应分别看到五条 `Installed`。复制模式在同一 MySQL 实例操作，复制前确认源库已应用根目录 001 至 024 和 [029](../migrations/029_social_messages.sql)，备份目录尚未创建。先停止 HTTP 写入，按[社交升级与回退](social.md#升级与回退)排空待发事件，再停止后台任务。记录 Kafka 位点、Redis 持久化位置、库存及未完成任务。保持两侧停写。
 
 ```bash
 # 参数依次为目标前缀、源库名和备份目录
@@ -25,9 +33,9 @@ scripts/migrate-domain-mysql.sh "$MIGRATION_CNF" copy hmdp hmdp "$BACKUP_DIR"
 test -f "$BACKUP_DIR/complete"
 ```
 
-脚本检查表清单和孤儿行，备份旧库，复制四个业务域并初始化空 Payment 库。逐表核对行数、数据、自增水位和外键后再切换。检查失败时保留源库，修正原因后换新目标前缀重试。已有领域库按 [各域 SQL](../migrations) 文件名顺序补齐缺失迁移。
+复制模式校验源表归属和孤儿行，保存 `source.sql` 与外键清单。四个有源数据的领域先建基础表，Social 的 029 在复制前执行。随后按主键顺序导出、导入，逐表比对行数、数据、自增水位和外键，最后补装分库扩展。Payment 初始化为空库。源数据迁移成功应有四条 `Copied and verified`、一条 `Installed`，且 `complete` 内容为目标前缀。标记只表示脚本成功，还需试恢复备份、核对账号权限并[首次导入资料](#首次导入资料)后才能切换。失败时保持停写，保留源库、失败现场和备份，修正原因后换新前缀和新备份目录重试。
 
-分别为五个运行账号授予所属库的 CRUD 权限。授权时转义库名中的下划线，用独立连接执行 SHOW GRANTS 并验证跨库读取被拒绝。
+以下示例使用前缀 `hmdp`。预先创建受限运行账号并替换 `APP_HOST`，分别授予所属库的 CRUD 权限。授权时转义库名中的下划线，用独立连接执行 SHOW GRANTS 并验证跨库读取被拒绝。
 
 ```sql
 GRANT SELECT, INSERT, UPDATE, DELETE ON `hmdp\_user`.* TO 'hmdp_user'@'APP_HOST';
@@ -37,9 +45,19 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON `hmdp\_social`.* TO 'hmdp_social'@'APP_H
 GRANT SELECT, INSERT, UPDATE, DELETE ON `hmdp\_payment`.* TO 'hmdp_payment'@'APP_HOST';
 ```
 
-User RPC 配置 YAML 的 MySQL 和 `ProfileOutbox: true`。Shop 使用 `HMDP_SHOP_MYSQL_ADDR`、`HMDP_SHOP_MYSQL_USER`、`HMDP_SHOP_MYSQL_DATABASE` 和 MYSQL_PASSWORD。其他服务按域配置 MYSQL_ADDR、MYSQL_DATABASE、MYSQL_USER 和 MYSQL_PASSWORD。
+本机 [User RPC YAML](../app/user/rpc/etc/user.yaml) 默认指向共享库。切换时在独立配置中修改 `MySQL` 的地址、用户和库名，设置 `ProfileOutbox: true`，用 `-f` 指定配置。Shop RPC 使用 `HMDP_SHOP_MYSQL_ADDR`、`HMDP_SHOP_MYSQL_USER`、`HMDP_SHOP_MYSQL_DATABASE` 和 `MYSQL_PASSWORD`。其他进程按域配置 `MYSQL_ADDR`、`MYSQL_DATABASE`、`MYSQL_USER` 和 `MYSQL_PASSWORD`。不要让多个进程继承同一个域的连接信息。
 
 ## 五域迁移与试恢复
+
+当前五域共 58 份 SQL。下表按目录核对文件名编号，跳号是正常的。迁移脚本按 User、Shop、Trade、Social、Payment 的顺序创建空目标库。已有业务数据的跨域升级另按下文的依赖顺序执行。
+
+| 目录 | 文件编号 | 数量 |
+| --- | --- | ---: |
+| [User](../migrations/user) | 003、025–027 | 4 |
+| [Shop](../migrations/shop) | 004、008 | 2 |
+| [Trade](../migrations/trade) | 001、002、005–007、009、010、013、016、018–020、026–036 | 23 |
+| [Social](../migrations/social) | 008、011、012、014、015、017、021–030 | 16 |
+| [Payment](../migrations/payment) | 001–013 | 13 |
 
 **先停写，再验证备份。** 新装见[从共享库迁移](#从共享库迁移)。已有分库按下表各节阻断新写、排空在途任务、记录库存与位点，再停写进程。保持停写，锁定受影响的运行账号，核实无遗留连接，间隔一秒两次检查待办为零。每阶段先备份受影响的库，恢复到不同的空库，核对通过再执行增量 SQL。
 
@@ -304,10 +322,14 @@ profile-sync review --id 42 --operator oncall --reason '已核对原始事件'
 
 ## 分库演练
 
+在隔离 Linux 开发机准备好 MySQL 8、Redis、Kafka、JDK 和 Go 依赖缓存。以下命令用临时实例检查拆库与资料同步，运行前替换路径并确认[脚本端口](../scripts/stage7-local.sh)空闲。
+
 ```bash
 MYSQL_BIN_DIR=/path/to/mysql/bin REDIS_BIN_DIR=/path/to/redis/bin KAFKA_BIN_DIR=/path/to/kafka/bin \
   scripts/stage7-local.sh microservices-db
 ```
+
+确认退出码为 0，并在[资料联测](../scripts/microservices-stage7.sh)输出中找到 `PASS: User creation and relay`。失败时查看临时目录中的迁移记录、消费组位点和进程日志，勿用真实库重放测试。
 
 ## 上海餐饮门店公开样本
 

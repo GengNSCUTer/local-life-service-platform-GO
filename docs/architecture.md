@@ -1,6 +1,35 @@
 # 服务边界与开发验证
 
-从 [HTTP 合约](../app/gateway/api/gateway.api) 找到路由，再按 Handler、RPC Logic、领域用例的顺序阅读。Gateway 校验 Redis 会话，把本人 ID 放进受信的 RPC 元数据。对外接口可使用 Bearer Token。本人资料由 User 实时读取，旧会话中的昵称可能已经过期。
+## 运行方式
+
+| 任务 | 入口和默认监听 | 数据与限制 |
+| --- | --- | --- |
+| 查看经营样例 | [离线工作台](../README.md#离线体验商家工作台)，打开本机 HTML | 合成数据或[叮咚买菜聚合样本](#叮咚买菜公开数据离线问答)，无需登录。两种数据互不混用 |
+| 运行基础业务 | [共享库快速启动](../README.md#本地快速启动)，`cmd/all` 在 `127.0.0.1:8080` 同时运行 Gin 与后台任务 | [共享库迁移](data.md#共享库初始化与升级)，不启用核销、店主分析或公开资料维护 |
+| 单独调试 HTTP 和后台任务 | 分别启动 `go run ./cmd/api` 和 `go run ./cmd/worker`，API 端口 8080，Worker 健康端口 8081 | 两进程使用相同的共享库和中间件配置，先停 `cmd/all`。`EXTERNAL_TRADE_WORKER`、`EXTERNAL_SOCIAL_WORKER` 默认均为 `false`，接管对应后台任务后再调整 |
+| 联调五域业务 | [Gateway](../app/gateway/api/gateway.go) 默认 `127.0.0.1:18888`，先用[隔离验证脚本](#生成与验证) | Gateway 是 HTTP 入口，[分库](data.md#从共享库迁移)另需迁移和独立账号。集群按 [Kubernetes 手册](../deploy/kubernetes/README.md) 使用服务 DNS |
+
+以下是分库模式的主要调用方向。实线表示同步请求，虚线表示经 Kafka 异步投递。各域节点合并展示 RPC 和所属后台进程。
+
+```mermaid
+flowchart LR
+    Client["浏览器 / 客户端"] --> Gateway
+    Gateway --> Redis["Redis 会话与限流"]
+    Gateway --> User
+    Gateway --> Shop
+    Gateway --> Trade
+    Gateway --> Social
+    Trade -->|校验店铺| Shop
+    Social -->|校验用户| User
+    Social -->|校验店铺| Shop
+    User -.资料事件.-> Social
+    Trade -.支付与退款请求.-> Payment
+    Payment -.支付与退款结果.-> Trade
+    Trade -->|试点只读查账| Payment
+    Channel["支付渠道"] -->|独立回调入口| Payment
+```
+
+从 [Gateway HTTP 合约](../app/gateway/api/gateway.api) 找到路由，按 [Handler](../app/gateway/api/internal/handler)、RPC Logic、领域用例的顺序阅读。共享库从 [Gin 注册入口](../internal/app/app.go) 追到各领域的 `Register`。Gateway 通过 Redis 校验会话，把用户 ID 放进受信 RPC 元数据，客户端不能自行指定操作人。
 
 | 领域 | 同步请求 | 后台任务 |
 | --- | --- | --- |
@@ -10,13 +39,18 @@
 | [Social](../internal/social) | 发帖校验店铺，关注校验用户，读取 Feed 和[消息中心](social.md) | 消费资料、分发 Feed 与互动消息、更新计数和榜单。[特别关注分片](social.md#特别关注消息分片)仅限独立 Worker 试验，默认关闭 |
 | [Payment](../internal/payment) | 内部支付与退款 RPC、[只读查账](payments.md#只读查账通道)、独立渠道回调 | 渠道查单、关单、退款和交易结果投递 |
 
-## 运行方式
+**共享库开发配置。** README 用 `--env-file .env.example` 为 Compose 提供本机示例值。宿主机上的 Go 进程按[环境变量](../internal/config/config.go)取值，不自动加载此文件。在干净终端中默认直连 `127.0.0.1:26379`，设置 `REDIS_SENTINEL_ADDRS` 后才使用 Sentinel。若自定义端口，应同时更新应用的地址。`MYSQL_ADDR`、`REDIS_ADDR`、`KAFKA_BROKERS` 会覆盖相应的本地端口设置。不要在有业务连接变量的终端运行演练。
 
-共享库启动见 [快速启动](../README.md)。分进程时分别运行 `go run ./cmd/api` 和 `go run ./cmd/worker`，确保两端加载同一份环境。API 默认监听 8080，Worker 健康端口为 8081。
+### 网关、身份与开关
 
-微服务开发配置见 [Gateway YAML](../app/gateway/api/etc/gateway-api.yaml)。Gateway 监听 18888，直连 User 18081、Trade 18084 和 Social 18086，通过本机 etcd 2379 订阅 Shop。集群按 [Helm 模板](../deploy/helm/hmdp/templates) 使用服务 DNS。分库前先阅读 [数据切换步骤](data.md)。共享库 API 与 Worker 不启用核销，也不依赖核销表。试点通过 Gateway 调用 Trade RPC，Shop 校验门店，Trade 和 Payment 以消息传递[模拟付款结果](payments.md#核销试点的支付与停售)。
+[开发 YAML](../app/gateway/api/etc/gateway-api.yaml) 直连 User 18081、Trade 18084、Social 18086，通过本机 etcd 2379 订阅 `hmdp.shop.rpc`。启动本地 Shop 时应配套设置 `HMDP_SHOP_RPC_PORT`、`HMDP_ETCD_PORT`、MySQL 与 Redis 地址，见 [Shop 配置](../app/shop/rpc/etc/shop.yaml) 和[各域账号](data.md#从共享库迁移)。共享库 Compose 不启动 etcd 或这些 RPC。
 
-隔离开发实例可按下面的示例配置 Gateway 会话权限。ACL 命令会重置同名用户。RPC 和 Gateway 使用同一个调用凭据。
+- `DisableLegacyProxy` 默认 `false`，开发配置由 `HMDP_DISABLE_LEGACY_PROXY` 控制。兼容模式会把部分未接管的路由转发到 `LegacyAPI`，默认是本机 Gin。附近券、核销和商家业务等受保护路径不能靠旧服务兜底，[兼容路由](../app/gateway/api/gateway.go)会拦截对应请求。`GET /merchant/assistant` 由 Gateway 自己提供。
+- 设为 `true` 时必须配置 Shop、Trade、Social 和本地媒体处理，集群要求关闭旧代理。此时 Gateway 自己提供 `/health/live`、`/health/ready`，[就绪检查](../app/gateway/api/internal/handler/health.go)只探测会话 Redis。兼容模式的健康路径会落到旧服务，不能据此判断各 RPC 就绪。共享库 `cmd/all` 的[就绪检查](../internal/app/clients.go)覆盖 MySQL、Redis、Kafka。
+- Gateway、User、Shop、Trade 和 Social 使用一致的 `HMDP_USER_RPC_CALLER_TOKEN`，至少 32 字节。Payment RPC 使用独立的 `HMDP_PAYMENT_RPC_CALLER_TOKEN`，Trade 的[只读查账](payments.md#只读查账通道)另用双向 TLS。服务间凭据和用户 Token 不可互换。
+- [Trade 开关](../internal/config/config.go)默认关闭。模拟核销要求 `TRADE_SIMULATED_PAYMENT=true`、`TRADE_PAYMENT_CHANNEL=simulated` 和 `TRADE_REDEMPTION_ENABLED=true`。退券提醒与核销券新售另有独立开关。经营看板、低峰实验、活动审批和本地审批助手按[启动校验](../internal/app/trade.go)依次依赖前一项，分别对应 `TRADE_GROWTH_ENABLED`、`TRADE_EXPERIMENT_ENABLED`、`TRADE_CAMPAIGN_ENABLED` 和 `TRADE_ASSISTANT_ENABLED`。先按[迁移顺序](data.md#五域迁移与试恢复)准备库表、账号和授权。商家问答另见[单店经营分析](#单店经营分析)。
+
+以下仅用于全新的隔离开发实例。先将 `REDIS_PASSWORD` 设为该实例的管理凭据，核对端口和目标。ACL 命令会重置同名用户。启动对应进程前分别注入生成值，不能在每个终端重新生成。
 
 ```bash
 export HMDP_USER_RPC_CALLER_TOKEN="$(openssl rand -hex 32)"
@@ -27,9 +61,57 @@ REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli -p 26379 ACL SETUSER hmdp-gateway rese
   '(~traffic:limit:auth_code_ip:* +eval +evalsha +get +incr +ttl +expire)'
 ```
 
+## 用户与店铺接口
+
+下表按 [User](../internal/user/http.go)、[Shop](../internal/shop/http.go) 和 [Gateway 处理器](../app/gateway/api/internal/handler) 核对。共享库使用 `http://127.0.0.1:8080`，Gateway 开发入口使用 `http://127.0.0.1:18888`。受保护的请求传 `Authorization: Bearer <Token>`。
+
+| 接口 | 身份、参数与结果 |
+| --- | --- |
+| `POST /user/code?phone=…` → `POST /user/login` | 无需登录。登录 JSON 中 `phone` 和六位 `code` 都用字符串。验证码两分钟内一次有效，同号冷却 30 秒。登录成功的 `data` 为 Token |
+| `GET /user/me`、`GET /user/:id` | 登录后查看本人或指定用户的公开信息。修改或删除本人公开资料使用 [Gateway 的 PATCH 和 DELETE 接口](data.md#公开资料修改与删除)，需先启用 User 资料事件和 Social 投影 |
+| `POST /user/sign`、`GET /user/sign/count`、`POST /user/logout` | 登录后签到、查询本月截至当天的连续签到天数、退出当前会话。签到按上海日期计算 |
+| `GET /shop-type/list`、`GET /shop/:id` | 公开读取分类和正整数 ID 对应的详情。详情成功后尝试记录访问，未登录访客可用 Cookie 去重 |
+| `GET /shop/of/type?typeId=…`、`GET /shop/of/name?name=…` | 公开查询，分类 ID 为正整数，每页 5 条。名称最长 128 个字符，每页 10 条。普通分页 `current` 默认 1，最大 10000。也可从 `afterId=0` 开始，读取 `data.list`，用 `data.nextAfterId` 续查，勿与 `current` 混用 |
+| `GET /shop/of/type?typeId=…&x=…&y=…` | 公开查询，同时提供经度 `x` 和纬度 `y`，按距离从近到远返回 5 公里内的店铺，每页 5 条。仅支持 `current` 1 至 1000。[附近券](orders.md#附近可用券)另有检索范围和游标 |
+| `POST /shop`、`PUT /shop` | 门店管理员登录。新增的 JSON 必填 `name`、`typeId`、`address`、`x`、`y`，分类须存在。修改时附正整数 `id` 和要更新的字段 |
+| `GET /shop/statistics/uv` | 门店管理员登录。必传上海日期 `date=YYYY-MM-DD`，可选 `shopId`。省略时读全站去重估计值。Redis 统计键从当天零点起保留 30 天 |
+
+`SHOP_ADMIN_USER_ID` 和 `VOUCHER_ADMIN_USER_ID` 默认为 0，分别关闭店铺管理和券管理权限。使用分库服务时保持 Gateway 与对应 RPC 的管理员 ID 一致。门店管理员不自动获得指定店铺的[店主或店员授权](data.md#核销迁移与授权)。
+
+**共享库登录演练。** 仅限隔离开发机。按 [README](../README.md#本地快速启动) 准备依赖和数据库，停止原来的 `cmd/all`，以 `AUTH_DEV_LOG_CODES=true go run ./cmd/all` 重启。默认关闭时发码返回 503。这个开关不会配置 User RPC，后者的 `DevCodes` 默认为 `false`，且[服务上下文](../app/user/rpc/internal/svc/servicecontext.go)丢弃开发日志。测试 Gateway 登录可用下文的隔离脚本。
+
+在另一 Bash 终端执行，需要 Python 3。关闭 Shell 调试输出，从应用终端的 `development login code` 读取测试验证码。示例将验证码和令牌通过标准输入传给 curl，结束时退出会话。遇到 429 时按 `Retry-After` 等待，遇到 401 时检查验证码或重新登录。测试后关闭开发日志并清理含验证码的临时记录。
+
+```bash
+(
+  set +x
+  set -eo pipefail
+  base=http://127.0.0.1:8080
+  phone=13800000001
+  curl -fsS -X POST "$base/user/code?phone=$phone"
+  read -rs -p '输入测试验证码 ' code
+  printf '\n'
+  token=$(printf '{"phone":"%s","code":"%s"}' "$phone" "$code" |
+    curl -fsS -H 'Content-Type: application/json' --data-binary @- "$base/user/login" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["data"])')
+  printf 'Authorization: Bearer %s\n' "$token" | curl -fsS -H @- "$base/user/me"
+  printf 'Authorization: Bearer %s\n' "$token" | curl -fsS -X POST -H @- "$base/user/logout"
+)
+```
+
+以下两个只读请求不需要用户凭据。新迁移的空库没有业务样本，返回空列表正常。需要带坐标的真实测试点位时，单独运行[上海餐饮门店隔离联测](data.md#上海餐饮门店公开样本)。
+
+```bash
+base=http://127.0.0.1:8080
+curl -fsS "$base/shop-type/list"
+curl -fsSG "$base/shop/of/name" --data-urlencode 'name=南翔' --data-urlencode 'current=1'
+```
+
 ## 生成与验证
 
-生成器版本由 [生成脚本](../scripts/generate-microservices.sh) 校验。修改 API 或 proto 后运行脚本生成代码，再执行以下检查。
+先检查 `go version` 与 [go.mod](../go.mod)。在仓库根目录执行 `go test ./...` 和 `go vet ./...`，涉及并发时再用 `go test -race -count=1 ./...`（需启用 CGO 并提供 C 编译器）。未配置专用测试库、Redis 或其他集成依赖时，部分测试会跳过。用 `-v` 核对实际运行的用例，避免把单元测试通过当成跨服务验收。
+
+修改 `.api` 或 `.proto` 后，先运行 `bash scripts/generate-microservices.sh`，审查生成差异再执行下列检查。[生成脚本](../scripts/generate-microservices.sh)要求 PATH 中有 goctl 1.11.0、protoc 29.3、protoc-gen-go v1.36.12 与 protoc-gen-go-grpc 1.6.1。`--check` 在临时目录重新生成并比对，版本不符时按 [CI 安装步骤](../.github/workflows/microservices.yml)对齐工具。
 
 ```bash
 bash scripts/generate-microservices.sh --check
@@ -37,7 +119,7 @@ go test ./...
 go vet ./...
 ```
 
-[CI 的 verify 任务](../.github/workflows/microservices.yml)还会离线测试商家工作台、叮咚买菜与上海餐饮门店的数据转换逻辑，以及 SQLBot 文件预检。下列测试使用本地样例，不运行 Playwright，不下载或上传业务数据。未设置 `SQLBOT_ROOT` 时会跳过 SQLBot 原版模块读表用例。
+[CI 的 verify 任务](../.github/workflows/microservices.yml)还会离线测试商家工作台、叮咚买菜与上海餐饮门店的数据转换逻辑，以及 SQLBot 文件预检。使用 Node.js 22 以上、Python 3.11 以上。下列测试使用本地样例，不运行 Playwright，不下载或上传业务数据。未设置 `SQLBOT_ROOT` 时会跳过 SQLBot 原版模块读表用例。
 
 ```bash
 node --test internal/merchantdesk/*_test.mjs
@@ -45,13 +127,20 @@ python3 -B -m unittest scripts.test_public_retail scripts.test_public_shops
 python3 -B -m unittest discover -s scripts -p test_merchant_sqlbot.py
 ```
 
-隔离联调使用 Bash、Python 3、JDK 和本机安装的中间件。将 MYSQL_BIN_DIR、REDIS_BIN_DIR、KAFKA_BIN_DIR、ETCD_BIN_DIR 指向各自包含可执行文件的目录。脚本打印临时结果目录，成功时退出码为 0。
+先验证登录链路，再按需做完整联调。在隔离开发机用普通用户运行，准备 Bash、Python 3、Go 竞态检测工具链和本机二进制，`MYSQL_BIN_DIR` 与 `REDIS_BIN_DIR` 分别指向 MySQL 8 和 Redis 的 bin 目录。`user-gateway-smoke.sh` 启动临时实例，结束时清理。`ETCD_BIN_DIR` 可选，未设置时 `TestShopDiscovery` 会跳过。需要验证 Shop 服务发现时，设为包含 etcd 可执行文件的目录。检查 `TestUserGateway` 和 `TestStockInitializationRecoversAfterRedisFailure` 的 `PASS` 行。若失败先查脚本输出、可执行文件与本机空闲端口。
 
 ```bash
-scripts/user-gateway-smoke.sh
+bash scripts/user-gateway-smoke.sh
+```
+
+以下演练还需 Kafka、JDK 和 `KAFKA_BIN_DIR`，请使用空闲端口和临时目录。`microservices-db` 直接验证[分库与资料同步](data.md#分库演练)，无需 etcd。第二条启用 `SOCIAL_HOT_RPC=1`，需要把 `ETCD_BIN_DIR` 指向同时包含 `etcd` 和 `etcdctl` 的目录。分开执行并核对[脚本](../scripts/stage7-local.sh)退出码和日志。
+
+```bash
 scripts/stage7-local.sh microservices-db
 SOCIAL_HOT_RPC=1 SOCIAL_HOT_WORKLOAD=smoke SOCIAL_HOT_BLOGS=5000 SOCIAL_HOT_COMMENTS=1000 scripts/stage7-local.sh social-hot
 ```
+
+**2027-01-01 本机复核。** 在 Linux 的 `d942cf7` 临时副本使用 Go 1.27.1、Compose v2.35.1、缓存的 MySQL 8.4.10、Redis 7.2、Kafka 4.1.2 和独立端口。七个容器均健康，25 份共享库迁移成功。`cmd/all` 就绪、空库分类和名称查询均返回 200，默认发码返回 503。重启并开启开发验证码后，发码、登录和本人资料各一次均返回 200。另跑 `user-gateway-smoke.sh`，上述两个指定测试通过，未配置 etcd 的服务发现及其他专用场景跳过。[分组验收](performance.md#2027-年-1-月-1-日合并前隔离回归)另行记录。
 
 ### 本地核销联调
 
@@ -193,26 +282,31 @@ HMDP_GROWTH_TEST=1 HMDP_EXPERIMENT_TEST=1 STAGE7_BASE_PORT=17640 bash scripts/re
 
 [单店简报](../internal/merchantinsight/report.go)由本地代码计算和解释指标，店主可按指标查看待核查的问题。单日简报可让 DeepSeek 选择指标并提出排查问题。问答可单独启用模型理解问题。两种模式都无法查询明细、执行 SQL、写入业务数据或发布活动。[活动审批助手](#本地活动审批与助手联调)仍使用独立的 `LocalAdvisor`。
 
-**直接开始对话。** 使用 Go 1.27.1，在仓库根目录运行，无需启动微服务。只需本地问答时，可直接打开下方离线页面。想用 DeepSeek 理解提问时，先将 `DEEPSEEK_ENV_FILE` 指向仓库外仅本人可读的配置文件，包含 `DEEPSEEK_API_KEY` 和可选的 `DEEPSEEK_BASE_URL`。命令只读取这两项，允许等号两侧空格和成对引号。不要执行配置文件或输出凭据。
+**默认离线。** 按 [README](../README.md#离线体验商家工作台) 生成合成页面，或运行下面的命令只查看终端简报。两者都用本地规则，不需要密钥。离线 HTML 内置数据与脚本，问答、试算和导出都在浏览器执行。合成数据只用于演示。
+
+```bash
+go run ./cmd/merchant-brief
+```
+
+**可选的模型模式会向外部服务发送数据，可能产生费用。** 仅在有授权时选择下列一种。使用 Go 1.27.1，在仓库外准备仅本人可读的配置文件，包含 `DEEPSEEK_API_KEY` 和可选的 `DEEPSEEK_BASE_URL`，将路径保存到 `DEEPSEEK_ENV_FILE`。命令只读取这两项，允许等号两侧空格和成对引号。不要执行配置文件或输出凭据。
+
+**方式一，临时问答页面。** 启动时不生成日报，也不请求模型。
 
 ```bash
 go run ./cmd/merchant-brief -chat -deepseek -env-file "${DEEPSEEK_ENV_FILE:?请设置配置文件路径}"
 ```
 
-在同一台电脑打开终端显示的完整链接。服务仅监听 `127.0.0.1` 的临时端口，启动时不生成日报或请求模型。链接含本次进程的会话凭据，请勿转发、截图或保存到日志。页面读取后清除地址栏中的凭据，刷新后需从终端重新打开链接。按 Ctrl+C 停止服务。
+服务仅监听 `127.0.0.1` 的临时端口。在同一台电脑打开终端显示的完整链接。链接含本次进程的会话凭据，请勿转发、截图或保存到日志。页面读取后清除地址栏中的凭据，刷新后需从终端重新打开链接。按 Ctrl+C 停止服务。
 
-在“问问数据”里输入“过去三天店里一共净收了多少钱？”，再问“其中哪天最多？”。默认使用本地规则。勾选“使用 DeepSeek 理解问题”后再提问，识别成功时回答标注“DeepSeek 理解 · 本地计算”。外发请求可能计费，本机每 60 秒最多 6 次。支持取消，已经发出的请求仍可能产生费用。切换日期或清空对话会重置上下文和 AI 选择。
+“问问数据”默认使用本地规则。勾选“使用 DeepSeek 理解问题”后再提问，识别成功时标注“DeepSeek 理解 · 本地计算”。本机每 60 秒最多 6 次，取消已发出的请求仍可能产生费用。切换日期或清空对话会重置上下文和 AI 选择。
 
-**生成离线页面。** 第一条 Go 命令无需密钥。第二条会产生一次付费请求。
+**方式二，生成带模型简报的离线页面。** 命令会尝试一次外部模型调用，使用末日的八项合成指标。打开生成结果时检查排查问题的来源，成功显示 DeepSeek Flash，失败时看本地降级原因。重复打开文件不会发起模型请求，也不能连接门店。
 
 ```bash
 mkdir -p runtime
-go run ./cmd/merchant-brief -html runtime/merchant-demo.html
 go run ./cmd/merchant-brief -deepseek -env-file "${DEEPSEEK_ENV_FILE:?请设置配置文件路径}" \
   -html runtime/merchant-deepseek.html
 ```
-
-第一份网页 `runtime/merchant-demo.html` 使用本地规则。第二份 `runtime/merchant-deepseek.html` 在生成时请求一次模型，打开后核对末日的排查问题来源是否为 DeepSeek Flash。两份网页都内置合成数据和脚本，用支持 BigInt 的现代浏览器即可离线查看。反复打开网页不会调用模型、产生费用或消耗店主分析额度。试算与导出在浏览器执行。合成样本只用于演示，不能据此判断实际经营结果。
 
 **接入店主看板。** 仅限[分库模拟支付试点](data.md#经营看板迁移与回退)，先完成 Trade 034、只读查账和店主授权，启用 `TRADE_GROWTH_ENABLED=true` 并更新 Gateway。共享库没有此路由。只在 Trade RPC 设置 `TRADE_MERCHANT_ANALYSIS`，重启全部 Trade RPC 生效。设为 `local` 可离线分析，设为 `deepseek` 时通过密钥管理向该进程注入上述两项配置。地址默认 `https://api.deepseek.com`，只允许此地址或其 `/v1` 路径，可带末尾斜杠。缺少密钥、地址不合规或前置开关未开会阻止相应模式启动。切回 `local` 并撤去密钥可停止外发，设为 `off` 或留空则关闭接口，返回 503。
 
@@ -239,9 +333,11 @@ printf 'Authorization: Bearer %s\n' "${OWNER_TOKEN:?请设置店主会话}" |
 
 #### 商家工作台
 
+顶部导航可定位问答、概览、助手与试算。选中指标卡可查看同色趋势，聚焦图内日期后用左右键预览、回车选中。日期两侧的箭头可逐天切换，到首尾时对应方向停用。切换经营日会重置问答，再次选择当天保留对话。清空、断开和切换门店会丢弃未完成的问答结果。
+
 在本地 Gateway 打开 [商家工作台](http://127.0.0.1:18888/merchant/assistant)。静态页面默认展示合成示例，读取试点数据需要店主身份。选择“连接门店”，填写门店 ID、截止日期和店主访问令牌，再点“读取看板”。会话只交给受信任的本机或 HTTPS 同源 Gateway，切勿填写模型密钥。读取历史用 `GET /merchant/shops/:id/analysis/history?date=YYYY-MM-DD`，与简报使用相同的店主权限和分析开关。读取历史不调用模型。“生成单日分析”使用上面的 POST 接口，在 `deepseek` 模式下可能计费。
 
-[历史查询](../internal/seckill/analysis_history.go)以所选上海自然日为末日，返回 `data.days` 内按日期升序的连续八天。每项含 `date`、`fallback` 和 `facts`。未封账、存在差异或冲正、数据缺失或矛盾、领取不足十人都会留下缺口。缺口不补零，也不导出。用日期两侧的箭头逐天切换，或在趋势图上用左右键预览、回车选择。切换经营日会清空对话，重复选择当天会保留对话。概览可与前日或上周同日比较。比较两天时先看两边是否都有数据，基期不为正时不计算相对变化。同一用户可能多日领券，请勿跨日相加当作去重人数。
+[历史查询](../internal/seckill/analysis_history.go)以所选上海自然日为末日，返回 `data.days` 内按日期升序的连续八天。每项含 `date`、`fallback` 和 `facts`。未封账、存在差异或冲正、数据缺失或矛盾、领取不足十人都会留下缺口。缺口不补零，也不导出。概览可与前日或上周同日比较。比较两天时先看两边是否都有数据，基期不为正时不计算相对变化。同一用户可能多日领券，请勿跨日相加当作去重人数。
 
 **连续提问。** 可查上表八项指标、单日概览和转化漏斗。可比较前日或上周同日，查询截至所选日的近三天、近七天或完整八天的趋势与极值。明确询问“最近八天”时需选中末日。直接问“哪天净收款最高”会查看整张图的八天。极值列出并列日期。仅当范围内每天都合格时，才可计算净收款、成功退款笔数、净核销的累计或日均。去重人数和比率不能跨日相加。展开简报中的排查问题可查看跟进步骤，例如按券种和原订单日期核对退款记录。简报和历史快照分别取数，比较前先核对截止时间。
 
@@ -294,9 +390,11 @@ go run ./cmd/merchant-brief -dataset "$out/alternate/retail.json" -html "$out/al
 - 缺货商品数统计 06:00 至 22:00 出现缺货的商品种类。问“哪天缺货最严重？”按各商品缺货时长之和比较，单位为商品小时。
 - 平均折扣率按商品等权计算，100% 表示原价，折扣商品数统计 `discount < 1` 的商品。[平台活动标记](https://github.com/Dingdong-Inc/frn-50k-baseline/issues/7)不用于推断单品促销。导出为独立七列 CSV，不能使用上文的 SQLBot 券业务预检脚本。
 
-**2027-01-01 离线验证。** 读取训练集 450 万行和评估集 35 万行，覆盖 18 城、898 店、865 种商品。默认匿名店 2024-06-25 至 07-02 每天 164 种商品，共 1,312 条观测。近三日销量指数依次为 290.010、185.910、220.540，最高日为 06-30。八日内 07-02 缺货时长最多，共 729 商品小时，涉及 97 种商品。另测 2024-03-28 至 04-04 的匿名店 0，每天 74 种商品。在装有 Playwright 和 Chromium 的环境中，运行 `python3 -B scripts/test_public_retail_browser.py "$out"`，再将参数换为 `"$out/alternate"`。两份页面均通过 1280 与 375 像素视口的[离线问答、趋势、拒答及 CSV 逐行核对](../scripts/test_public_retail_browser.py)。样本不代表全店或全部城市，未调用外部模型。
+**2027-01-01 离线验证。** 读取训练集 450 万行和评估集 35 万行，覆盖 18 城、898 店、865 种商品。默认匿名店 2024-06-25 至 07-02 每天 164 种商品，共 1,312 条观测。近三日销量指数依次为 290.010、185.910、220.540，最高日为 06-30。八日内 07-02 缺货时长最多，共 729 商品小时，涉及 97 种商品。另测 2024-03-28 至 04-04 的匿名店 0，每天 74 种商品。在装有 Playwright 和 Chromium 的环境中，运行 `python3 -B scripts/test_public_retail_browser.py "$out"`，再将参数换为 `"$out/alternate"`。两份页面均通过 320、375、768 与 1280 像素视口的[离线问答、趋势、拒答及 CSV 逐行核对](../scripts/test_public_retail_browser.py)。样本不代表全店或全部城市，未调用外部模型。
 
 #### 单店分析验证记录
+
+**2027-01-01 工作台回归。** `d942cf7` 对应的 HTML 在无头 Chromium 的 320、375、768、1280 像素宽度下验证了固定导航、键盘操作与长数字排版。合成页和两套零售样本无横向溢出。模拟同源 Gateway 检查了切店、权限失效、迟到响应和会话清理。此项不使用真实凭据或外部模型，未覆盖真机软键盘、Safari 或真人效率。以下较早记录另列真实模型请求及当时的环境。
 
 **2027-01-01 两轮合成问答。** Playwright 驱动 Chromium 打开本机 `-chat` 页面并勾选 AI，实际调用 DeepSeek Flash 两次，均返回 HTTP 200。首问“过去三天店里一共净收了多少钱？”识别为 `net_cents / sum / last3`，浏览器算出 5,405.00 元。追问“其中哪天最多？”识别为 `net_cents / max / last3`，沿用三天范围，页面显示 6 月 13 日最高，1,920.00 元。此项验证了模型识别、上下文延续和本地答案模板，未连接真实店主或生产看板。
 
@@ -313,7 +411,7 @@ SQLBOT_ROOT="${SQLBOT_ROOT:?请指定 SQLBot 源码根目录}" python3 -B script
 
 **2026-12-31 Trade 服务验证。** MySQL 8.0.33 关闭网络，仅通过独立 Unix 套接字连接，Trade 迁移至 034。`TestAnalysisHistoryTrade`、`TestAnalyzeShopTrade`、`TestDashboardTrade` 通过 3/3，覆盖店主读取、店员拒绝、授权版本变化、跨年、小样本和未封账。两笔支付合并为一次批量查账，使用测试替身，未连接真实 Payment 或外部模型。
 
-**2027-01-01 八日查询复验。** 同样使用独立 MySQL 8.0.33 和 Trade 034。[逐日对照测试](../internal/seckill/analysis_history_test.go)在同一事务读取会话计数 `Com_select`，曝光与封账从 16 条查询降到 2 条。按上海自然日分组并在每天内去重，跨年、同一用户跨天、日界与截止时刻、零曝光和缺封账均与逐日结果一致。该计数只覆盖曝光与封账。单日报告另验证了上海日终前拒收模型结论，模型调用异常时返回本地简报。
+**2027-01-01 八日查询复验。** 独立 MySQL 8.0.33、Trade 034。[逐日对照测试](../internal/seckill/analysis_history_test.go)覆盖上海日界、跨年、同一用户跨天、截止时刻、零曝光和缺封账，查询次数及统计范围见[商家八日看板计算对照](performance.md#2027-年-1-月-1-日商家八日看板计算对照)。单日报告另验证了上海日终前拒收模型结论，模型调用异常时返回本地简报。
 
 ### 本地活动审批与助手联调
 

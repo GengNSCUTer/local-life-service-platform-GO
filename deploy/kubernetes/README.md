@@ -1,10 +1,48 @@
 # Kubernetes 部署与回滚
 
-正式模板在 [Helm chart](../helm/hmdp)。集群需要预先部署 MySQL、Redis、Kafka 和 Ingress Controller。开启 CPU HPA 时需要 `metrics.k8s.io`，开启 Kafka Lag 扩缩容时需要 KEDA。应用镜像支持参数 `COMPONENT`，组件名与 chart 的 `components` 一致。
+**推送到 `master` 只触发验证。** 发布镜像与部署是独立步骤。下列命令从仓库根目录运行，先确认是在做离线检查、隔离集群演练还是正式发布。
 
-发布前先核算[滚动更新连接预算](#滚动更新连接预算)。在隔离环境按需查看 [kind 验收](#kind-验收)、[Social Worker 积压观测](#social-worker-积压观测)和[故障恢复演练](#故障恢复演练)。
+| 任务 | 操作与判断 |
+| --- | --- |
+| 检查改动 | [离线检查](#离线检查)核对模板和测试。通过后仍须验证目标环境的 Secret、网络与容量 |
+| 上线或升级 | [发布条件](#发布条件)、[发布配置](#发布配置)、[连接预算](#滚动更新连接预算)。先核准旧版兼容性、数据库备份与回退目标 |
+| 开通模拟商家功能 | [模板支持范围](#商家功能与模板边界)、[只读查账](#只读查账试点)。先停售验证，不能同时启用微信渠道 |
+| 发布失败或业务异常 | [失败处置与回滚](#失败处置与回滚)，核对实际 revision、数据和消费位点 |
+| 演练 | [kind 验收](#kind-验收)、[Social Worker 积压](#social-worker-积压观测)、[故障恢复](#故障恢复演练)限隔离环境 |
+
+## 离线检查
+
+使用 Helm 3.18.6、Python 3 和 PyYAML，无需连接集群。默认模板关闭 Ingress、HPA、KEDA、微信回调与独立查账，启用普通 RPC 的 mTLS 和入站 NetworkPolicy。第二组检查同时打开 HPA、KEDA 与 Ingress，示例地址仅用于渲染。
+
+```bash
+chart=deploy/helm/hmdp
+scaled='hpa.enabled=true,keda.enabled=true,kafka.scalerBrokers=kafka.example.invalid:9092,ingress.enabled=true,ingress.host=ci.example.invalid'
+helm lint --strict "$chart"
+helm template hmdp "$chart" >/dev/null
+helm lint --strict "$chart" --set "$scaled"
+helm template hmdp "$chart" --set "$scaled" >/dev/null
+python3 -B -m unittest discover -s deploy/kubernetes
+```
+
+逐条确认退出码为 0，Python 输出 `OK`，检查是否有跳过。实际回调和查账配置分开渲染，参考[工作流中的回调样例](../../.github/workflows/microservices.yml)和[查账测试](test_journal_rpc.py)。模板检查不会验证集群中证书内容、权限、账务或网络连通性。
+
+## 发布条件
+
+[Microservices 工作流](../../.github/workflows/microservices.yml)先执行 `verify`，包括生成物、Go 测试与 vet、商家工具和公开数据脚本、Helm 检查及镜像构建。验证会构建 11 个分库组件和共享库的 API、Worker。发布只推送 11 个分库组件，包括可选的 `payment-callback`。
+
+| 触发方式 | 验证成功后的动作 |
+| --- | --- |
+| PR、普通推送到 `master`、手动选择其他分支 | 只验证，现有集群与 GHCR 镜像均不更新 |
+| 手动选择 `master`，不勾选 `deploy`，或推送 `hmdp-release-<SHA 前 12 位>` 标签 | 进入 `release` 发布镜像，跳过部署 |
+| 手动选择 `master` 并勾选 `deploy`，或推送 `hmdp-deploy-<SHA 前 12 位>` 标签 | 先发布镜像，再用 Helm 部署 |
+
+1. 在 `microservices-release` 环境配置审批、允许的分支和标签，设置变量 `HMDP_RELEASE_ENABLED=true`。未启用时发布任务会报错。标签必须匹配发布时远端 `master` 的当前提交和规定后缀。手动执行先核对所选提交，工作流只对标签运行重新核验远端提交的步骤。
+2. 发布任务使用 GitHub 提供的 `GITHUB_TOKEN` 写入 GHCR，按完整提交 SHA 标记镜像。逐项核对任务摘要中的摘要值（digest），私有镜像另配 `image.pullSecrets`。中途失败可能已推送部分组件，不要把单个标签当作整组发布成功。
+3. 部署还需预建命名空间，配置环境 Secret `HMDP_KUBECONFIG_BASE64`、变量 `HMDP_NAMESPACE` 和只含非敏感设置的 `HMDP_HELM_VALUES`。部署固定使用 release `hmdp`，工作流覆盖 `image.repository` 和 `image.tag`，设置 `--atomic --wait --timeout 6m --history-max 10`，成功后将发布历史写入摘要。
 
 ## 发布配置
+
+[Helm chart](../helm/hmdp) 使用外部 MySQL、Redis 和 Kafka。启用入口时需有对应 Ingress Controller，启用 CPU HPA 时需要 `metrics.k8s.io`，使用 Kafka 消费积压扩缩容时需要 KEDA。
 
 - 使用 [领域库迁移](../../docs/data.md)将五个 schema 更新到当前版本，并核对[支付升级顺序](../../docs/payments.md)。应用账号只授予所属领域的运行权限。先执行向后兼容的迁移，再滚动发布。在保留前一版镜像的回退窗口内保留旧版本使用的列、索引、Kafka Topic、Consumer Group 和事件字段。
 - 在发布命名空间创建运行时 Secret。`hmdp-{user,shop,trade,social,payment}-runtime` 读取 `MYSQL_ADDR`、`MYSQL_USER`、`MYSQL_DATABASE`、`MYSQL_PASSWORD` 和需要时的 `REDIS_PASSWORD`。`hmdp-gateway-runtime` 提供 `HMDP_GATEWAY_REDIS_PASSWORD`，Gateway 的 Redis ACL 用户由 `redis.sessionUsername` 指定。媒体上传使用同一 Secret 传入 `MEDIA_S3_ENDPOINT`、`MEDIA_S3_ACCESS_KEY`、`MEDIA_S3_SECRET_KEY`、`MEDIA_S3_BUCKET`、`MEDIA_PUBLIC_URL`。Caller Secret 包含两个独立的至少 32 字节的键 `HMDP_USER_RPC_CALLER_TOKEN` 与 `HMDP_PAYMENT_RPC_CALLER_TOKEN`。
@@ -12,6 +50,18 @@
 - 已有明文环境可先显式保留 `rpcTransport.mode=plaintext` 升级镜像。切换 mTLS 时使用维护窗口停入口写流量，待 RPC 和 Gateway 全部切到同一传输模式、路由通过后恢复流量。演练用的 `stage10-values.yaml` 明确使用明文。
 - Worker 的 KEDA 配置明确指定主 Topic 的实际分区数。`kafka.scalerBrokers` 和 Kafka 广播的地址都需要从 KEDA 命名空间解析。连接预算为同一 MySQL 实例的应用连接配额。用服务的副本上限、完整的上一版终止副本及一个滚动 surge 校验，MySQL 的监控、管理和其他客户端额度需另计。两次滚动之间应等待上一批 Pod 退出。
 - 配置 `ingress.host`、`ingress.className` 和 `ingress.tlsSecret`。NetworkPolicy 匹配 `networkPolicy.ingressNamespaces` 与 `networkPolicy.metricsNamespaces`，由目标集群 CNI 执行。监控发现 `app.kubernetes.io/instance=hmdp` 的 Pod 并抓取命名端口 `metrics` 的 `/metrics`，可复用项目的 [Prometheus](../prometheus) 规则。pprof 保持关闭。
+
+## 商家功能与模板边界
+
+[工作负载模板](../helm/hmdp/templates/workloads.yaml)会把 `components.<组件名>.env` 逐项写入容器环境。通用透传不会替你迁移数据、核验门店授权或验证所有[启动依赖](../../internal/app/trade.go)。以下布尔开关使用字符串 `"true"` 或 `"false"`，修改后确认相关副本都已更新。
+
+| 能力 | 配置位置与限制 |
+| --- | --- |
+| 核销、开售、退券提醒 | Trade RPC 和 Worker 同步设置 `TRADE_REDEMPTION_ENABLED`、`TRADE_REDEMPTION_SALES`。提醒另需 [033](../../docs/data.md#退券提醒迁移与回退) 和 `TRADE_RESTOCK_ENABLED`，停售也会暂停派发 |
+| 评价与看板、低峰实验、活动审批 | 两类 Trade 进程按 [034 至 036](../../docs/data.md#经营看板迁移与回退) 的迁移顺序依次启用 `TRADE_GROWTH_ENABLED`、`TRADE_EXPERIMENT_ENABLED`、`TRADE_CAMPAIGN_ENABLED`。本地规则草案另需 `TRADE_ASSISTANT_ENABLED` |
+| 经营简报与自然语言问答 | [Trade RPC](../../app/trade/rpc/analysis.go) 单独读取 `TRADE_MERCHANT_ANALYSIS`，默认关闭。具备经营看板和查账条件后可先用 `local`。问答另需 `deepseek` 模式及 `TRADE_MERCHANT_QA_ENABLED=true`，见[数据边界与停用](../../docs/architecture.md#单店经营分析) |
+
+**模型凭据需要单独配置。** 当前模板没有只给 Trade RPC 注入 `DEEPSEEK_API_KEY` 的专用配置。通用 `env` 会写入明文值，`secrets.names.trade` 又由 RPC 和 Worker 共同通过 `envFrom` 读取。不要将模型密钥放入 values、命令行或共享的 Trade Secret。需要外部模型时，先由部署方提供仅限 Trade RPC 的 Secret 引用与出站访问控制，并核验渲染结果和实际 Pod。缺少这些条件时保持 `local` 或关闭。[模板中的入站策略](../helm/hmdp/templates/access.yaml)不限制外发流量。
 
 **核销试点仅限隔离的模拟环境。** [Chart 默认值](../helm/hmdp/values.yaml)在 Trade RPC 和 Worker 上已启用模拟支付，两个核销开关仍关闭，`admin.voucher` 默认为 `0`。先按[核销迁移与授权](../../docs/data.md#核销迁移与授权)停写、备份和迁移。先更新 Payment，再更新 Trade 和 Gateway，确认 032 前启动的所有 Trade RPC 和 Worker Pod 已替换。仅执行 SQL 或保持原 Pod 模板的 Helm 升级不会刷新启动探测结果。
 
@@ -22,7 +72,7 @@ helm template hmdp deploy/helm/hmdp -f "${PILOT_VALUES:?}" |
   grep -E 'name: (TRADE_REDEMPTION_|TRADE_SIMULATED_PAYMENT|TRADE_PAYMENT_CHANNEL)'
 ```
 
-**只读查账试点**
+## 只读查账试点
 
 [Chart](../helm/hmdp/templates/journal.yaml) 已支持独立查账服务，`journalRPC.enabled` 默认 `false`，两个 TLS Secret 名默认空。仅用于分库模拟试点，先完成 Payment 011–013 和 Trade 032。
 
@@ -40,12 +90,25 @@ helm template hmdp deploy/helm/hmdp -f "${PILOT_VALUES:?}" |
 - Trade 可建立 TCP 连接。缺证书和错误身份分别收到 `CERTIFICATE_REQUIRED`、`BAD_CERTIFICATE`。有效的 Trade 专属身份可用双向 TLS 执行空查账请求，普通查询和四项写操作均被拒绝。
 - Social 对两个目标均连续四次观察到 `SYN_SENT`，与丢包相符，无法单独证明由 CNI 策略拦截。换集群后仍须重测。空查账也未验证带交易的日结金额或真实支付渠道。
 
-GitHub [发布流水线](../../.github/workflows/microservices.yml) 在 `master` 推送和 PR 上运行生成差异、Go、镜像与 Helm 检查。以 `hmdp-release-<SHA 前 12 位>` 标签触发镜像发布，以 `hmdp-deploy-<SHA 前 12 位>` 标签触发发布并部署。标签指向 `master` 当前提交，发布任务会重新核验该提交。也可在 Actions 手动选择 `master`。在 `microservices-release` 配置审批和允许的分支、标签，然后将环境变量 `HMDP_RELEASE_ENABLED` 设为 `true`。镜像写入 GHCR 并在流水线汇总记录每个 digest。触发部署时，环境还需提供 `HMDP_KUBECONFIG_BASE64`、`HMDP_NAMESPACE` 和只含非密钥设置的 `HMDP_HELM_VALUES`。私有镜像使用 `image.pullSecrets`。发布以 commit SHA 作为镜像标签。
+## 失败处置与回滚
+
+先区分失败阶段。验证失败时检查对应命令，镜像发布失败时对齐全部 digest。部署失败后，先查 `helm history` 和实际工作负载。首次安装失败时 `--atomic` 可能已经删除本次安装，升级失败时可能已自动回退。没有已确认的兼容 revision 时不要盲目再回退。
+
+以下命令需要目标集群权限。先核对上下文和命名空间，检查 Deployment、副本就绪与事件。只有安装了 KEDA 才查询 `scaledobject`。
 
 ```bash
+kubectl config current-context
+helm history hmdp -n "${namespace:?请指定目标命名空间}"
+kubectl -n "$namespace" get deployment,hpa
+kubectl -n "$namespace" get events --sort-by=.lastTimestamp
+```
+
+若仍需人工回退，先暂停新写入或停售，确认目标版本兼容现有表、在途订单、支付和消息协议，保留必要的回调与消费能力。选择已核准的历史版本后再执行。
+
+```bash
+helm rollback hmdp "${previous_revision:?请指定兼容版本}" -n "${namespace:?}" --wait --timeout 6m
 helm history hmdp -n "$namespace"
-helm rollback hmdp "$previous_revision" -n "$namespace" --wait --timeout 6m
-kubectl -n "$namespace" get deployment,hpa,scaledobject
+kubectl -n "$namespace" get deployment,hpa
 ```
 
 回退后比对每个 Deployment 的镜像及副本就绪状态，复核 Gateway 读写和各消费组位点。Helm 回退只调整发布对象，数据库维持兼容迁移后的结构。

@@ -1,5 +1,85 @@
 # 容量与验收记录
 
+## 本轮结论
+
+截至 2027 年 1 月 1 日，`master` 的代码基线为提交 `d942cf7`，对应 Git 树 `03a70f2f83`。[CI verify](https://github.com/GengNSCUTer/local-life-service-platform-GO/actions/runs/53088246467) 成功，`release` 跳过。**本轮验证了功能、缓存操作次数和看板计算成本，未复测生产容量。** 本地支付使用模拟渠道，真人活动审批对照仍待执行。
+
+| 要判断的问题 | 当前结论与证据 |
+|---|---|
+| 功能回归覆盖了哪些版本 | [定稿验证](#2027-年-1-月-1-日定稿验证)列出当前版本的测试和镜像范围。[合并前八组隔离回归](#2027-年-1-月-1-日合并前隔离回归)最终均通过，跨工作区版本。Social 首轮三项失败原因仍未确认。[改动前后四轮](#2027-年-1-月-1-日社交消息回归)均通过。 |
+| 八天看板快在哪里 | [内存计算](#2027-年-1-月-1-日商家八日看板计算对照)三轮中位数从 70.42 ms 降至 21.74 ms。曝光与封账的 SELECT 次数从 16 减至 2，未测整条接口延迟。 |
+| 热券保护能否推广 | [同版配对](#2026-年-12-月-31-日指定热券合桶对照)仅支持指定热券定向结论。[原四组中止](#第-43-轮失败与补验边界)，[均匀负载](#均匀负载与失败记录)仍有退化。合桶、预留和自适应保护保持默认关闭。 |
+| 大作者会不会拖慢普通消息 | [V5 两档复测](#v5-两档复测)未通过。10 万档普通首见 P99 超标，1 万档缺有效对照。分片和错峰保持默认关闭。 |
+| 业务与发布还有哪些边界 | [低峰实验](#2026-年-12-月-30-日低峰实验联调重跑)只验证分组和结算，[活动助手](#人工对照仍待验证)尚无真人效率结论。[固定副本故障演练](#固定副本滚更与五轮故障演练)未覆盖自动扩缩容或跨二进制升级。 |
+
+### 按主题查证
+
+- **订单与库存**　[逐单复验](#开发版秒杀逐单复验) · [基线复测](#2026-年-12-月-30-日订单确认基线复测) · [确认窗口](#2026-年-12-月-30-至-31-日确认窗口对照) · [固定保护](#2026-年-12-月-31-日固定保护对照) · [独立补充观察](#2026-年-12-月-31-日热券独立补充观察)
+- **附近券与检索**　[店名召回](#2026-年-11-月-20-日门店名称检索召回对照) · [分页、延迟与失败样本](#2026-年-12-月-30-日附近可用券与检索召回)
+- **社交与缓存**　[消息中心](#2026-年-12-月-17-日独立消息中心对照) · [Feed 混压](#2026-年-12-月-17-日-feed-完整-900-秒混压验收) · [首见与重启](#2026-年-12-月-30-日消息可见延迟与消费者重启) · [大作者复测](#2026-年-12-月-31-日大作者消息与-feed-复测)
+- **核销与发布**　[审批及助手](#2026-年-12-月-30-日活动审批与助手验证) · [同版合并回归](#2026-年-12-月-31-日阶段-11-同版合并回归与补验) · [退券提醒](#退券提醒补验) · [剩余验收条件](../plan/feature-merchant-growth-1.md#验收条件)
+
+## 2027 年 1 月 1 日合并前隔离回归
+
+**合并前工作区，11:34–11:48（上海时间）。** 本机 Linux amd64、Go 1.27.1、`GOMAXPROCS=6`、MySQL 8.0.33、Redis 7.2.11、Kafka 4.3.1、etcd 3.6.14、JDK 17。每轮新建回环实例，部分套件并行，耗时含编译和启停。各组按启动时工作区构建，期间商家助手和 CI 有变更。部分测试使用测试替身，未连接真实渠道或外部模型。
+
+| 检查 | 分母与结果 |
+|---|---|
+| 八组平台脚本 | 用户网关、资料分库、Trade 交接、退券提醒、支付核销至活动审批、原版 Social、分片错峰关和开。共启动 10 次，9 次退出 0，原版 Social 首次失败，两次重跑通过。25/25 个顶层契约用例最终通过，10 次库存审计一致。 |
+| 普通全仓及跳过项 | 干净归档树 `14d9a39b9c` 运行 `go test -json -count=1 ./...`，30 包通过、54 包无测试。顶层通过 291、跳过 130，子项通过 310、跳过 20，失败均为 0。130/130 个顶层与 20/20 个子项按完整名称匹配到独立通过记录，含商家分析、国内门店导入和附近券补验。 |
+| 附近券独立验证 | 合成数据 91 页，第 2 页为空仍可继续。核对 900 条距离，改变查询、旧版本游标、重新开始分别返回 400、409、200。未用公开门店样本推算附近券延迟。 |
+
+**保留失败。** 首轮原版 Social 33 个顶层通过、7 个跳过，`TestMessageConsumerRestart`、`TestMessageWorkerDelivery`、`TestMessageReadsIntegration` 失败。相同参数换空库重跑，随后用上述归档副本重复，三项均通过。原始错误行未保留，无法依据耗时判定 Kafka 超时。重启和投递用例共用测试 Outbox，提前退出可能留下待发事件。读取测试另用一套库和 Redis，不能用同一队列解释。**根因未确认。**
+
+归档树与 `a6f214b` 的树 `4d0350807e` 相比，452 个 Go 文件一致，后者根 Dockerfile 增加 `COPY app ./app`，修复共享库镜像漏复制依赖。前述跨版本补验仅表示逐项有通过证据。原始分组与用例对照见本机 `../runtime/premerge-0101/platform/{report.md,runs.tsv,skips.tsv,contracts.tsv}`。
+
+## 2027 年 1 月 1 日定稿验证
+
+**提交 `d942cf7` 与 Git 树 `03a70f2f83` 是同一份代码。** 本机 Linux amd64、Go 1.27.1，按验证对象分别计数。上节的 130/130 属于合并前补验，本次未在定稿上重跑全部中间件套件。
+
+| 范围 | 通过记录与限制 |
+|---|---|
+| 全仓 Go | `go test -count=1 ./...` 和 `go test -race -count=1 ./...` 各 30 包通过。vet、tidy 差异检查及生成一致性检查通过。生成检查先遇到缺少 protoc 和工作区配置问题，补齐工具与环境后通过。 |
+| 局部验证 | 隔离 MySQL 下 23 个顶层用例通过竞态检查，含下文的八日曝光与封账查询。Python 138 项、Node 9 项通过。 |
+| 构建 | 本机构建 Gateway、Trade RPC、Social Worker、共享库 API 与 Worker 共 5 个受影响镜像。[CI verify](https://github.com/GengNSCUTer/local-life-service-platform-GO/actions/runs/53088246467) 覆盖 13 个构建目标，跳过 release，未验证生产部署。 |
+
+本机记录在 `../runtime/finalreview-0101/` 下的 `final/{status.tsv,normal.log,race.log,images.tsv}`、`backend/optimized-race.log` 和 `ui/final-{python,node}.log`。
+
+## 2027 年 1 月 1 日社交消息回归
+
+**从 `a6f214b` 至 `d942cf7` 的开发迭代。** 12:12–12:19 在工作区构建，改后 Social 目录与最终树 `03a70f2f83` 一致。沿用上节本机中间件和并发配置，每次使用独立实例、双 Gateway、5,000 篇帖子和 1,000 条评论，执行 [smoke 与集成竞态检查](social.md#feed-回归)。原版共享库开启消费者重启，分库开启消息分片、错峰及分片重启。下表按脚本内 Go 用例计数，四次均退出 0，失败均为 0。
+
+| 模式 | 改前顶层通过 / 跳过 | 改后顶层通过 / 跳过 | 改前 / 改后子项通过 |
+|---|---:|---:|---:|
+| 原版 | 36 / 7 | 37 / 7 | 16 / 21 |
+| 分片 | 7 / 0 | 7 / 0 | 0 / 0 |
+
+原版两次各跳过 3 项分片与 4 项资料投影用例。分片另验，本轮未重跑资料分库。四次均核对 27 条消息、1 条已读、7 种类型、待发 0。两轮分片业务审计各 1 项任务、1 个分片，异常均为 0。重启测试现仅在失败时清理本次帖子的待发事件，避免连带影响后续测试，未证明已消除上节偶发失败。
+
+[Redis 钩子测试](../internal/social/message_group_test.go)用同组 8 条消息、3 名不同收件人核对成功时执行 1 次 Pipeline、3 条同槽 `DEL`，重试或不可用时共尝试 2 次。SQL 失败或提交结果不明时不走批量删除，保留逐条回退和原序确认。首次钩子回退用例因测试服务缺少日志器失败，修正初始化后普通及 `messagebench` 构建的包测试、竞态检查和 `go vet` 均通过，40 项探针报告测试通过。这里只验证调用方式，未测网络往返时延，未重跑 900 秒大作者混压。记录见本机 `../runtime/finalreview-0101/platform/report.md`。
+
+## 2027 年 1 月 1 日商家八日看板计算对照
+
+[基准用例](../internal/seckill/dashboard_history_test.go)使用同样的 1,600 笔模拟收款，每天 200 笔。旧版从 `git archive a6f214b` 解出，只加入同一组测试数据及循环八次单日看板的基准函数。新版对应 `d942cf7` 的计算路径，先跳过发生日与原订单日都不在当天的事件，保留全店差异核对。[八日查询](../internal/seckill/analysis_history.go)进一步在一次请求内复用流水核对结果与订单、付款尝试索引。
+
+本机 Linux amd64、Xeon Silver 4214R、Go 1.27.1。下表为三轮中位数，每次操作计算连续八日。只测内存计算，不含数据库、RPC、模型调用或浏览器渲染，不能据此推算接口延迟。
+
+| 路径 | 耗时（毫秒） | 分配字节 | 分配次数 |
+|---|---:|---:|---:|
+| 旧版逐日对账 | 70.42 | 53,946,213 | 104,287 |
+| 新版逐日对账 | 53.09 | 35,549,609 | 103,548 |
+| 新版请求内复用 | 21.74 | 8,725,962 | 24,501 |
+
+```bash
+GOMAXPROCS=4 go test ./internal/seckill -run '^$' -bench '^BenchmarkDashboardHistory$' -benchmem -count=3
+```
+
+本地原始结果在 `../runtime/finalreview-0101/backend/{old,new}.log`。另用正常、跨日付款、重复分录、迟到、金额不符、查账不可用、确认时间未知和跨日冲销八组数据逐日比对，新旧单日看板的 64 份 JSON 均一致。已入账却发生在截止时间之后的异常分录另按[看板口径](payments.md#经营看板口径)验证。
+
+**曝光和封账查询单独计数。** `a6f214b` 已将逐日查询合并，[TestAnalysisHistoryExposuresTrade](../internal/seckill/analysis_history_test.go)在 `d942cf7` 迭代复验通过。隔离 MySQL 8.0.33、Trade 034，在同一事务以会话 `Com_select` 差值比较连续八日。逐日读取为 8 × 2 次 SELECT，合并后为曝光分组 1 次、封账 1 次，八天结果逐日一致。覆盖跨年、同一用户跨日、日界与截止时刻、零曝光和缺封账。**16 → 2 仅统计这两类读取**，不含授权、订单、付款尝试或 Payment 查账。不可把这一变化与上表内存耗时相乘。证据见本机 `../runtime/premerge-0101/backend/race-mysql.log` 与 `../runtime/finalreview-0101/backend/optimized-race.log`。
+
+## 历史压测口径
+
 历史测试的数字和配置对应各轮实测版本。开发版操作示例见[秒杀逐单复验](#开发版秒杀逐单复验)。当前版本由独立消息中心展示互动消息，Feed 展示关注动态。切换前的迁移、写端版本要求及回退步骤见 [社交读写与消息中心](social.md#升级与回退)。
 
 `3c298c0` 共享 Redis 混压跑满 900 秒，社交失败率 **0.042%，通过 0.1% 预算**。Feed 和通知四档 P99 均超过各自的 50 ms、200 ms 目标，延迟验收未通过。失败率以计划操作为分母，计入发压漏发和已发错误。评论发布后立即删除合计一次操作。各接口 P99 只统计成功请求，包含调度延迟。
@@ -174,7 +254,7 @@
 
 ## 开发版秒杀逐单复验
 
-按[阶段 1 和 TEST-001](../plan/feature-merchant-growth-1.md#6-testing) 在 Linux 准备 Go、JDK、Python 3、OpenSSL 和本机中间件。[资源采样](../scripts/order-profile.sh#L165)需要可读的 `/proc/diskstats`、`/proc/meminfo` 和 ripgrep（`rg`）。导出 `MYSQL_BIN_DIR`、`KAFKA_BIN_DIR`。在开发副本根目录用空闲端口和快速临时盘上的独立短路径目录，除数据和日志外另留 50 GiB。以下仅为小样本操作示例，走 Gateway、Trade RPC 和 Worker 共享库，不含支付。每次调用[本地脚本](../scripts/stage7-local.sh) 都单独建库，加权或过载场景每轮只跑一档，串行复验。
+按[TEST-001](../plan/feature-merchant-growth-1.md#验收条件) 在 Linux 准备 Go、JDK、Python 3、OpenSSL 和本机中间件。[资源采样](../scripts/order-profile.sh#L176)需要可读的 `/proc/diskstats`、`/proc/meminfo` 和 ripgrep（`rg`）。导出 `MYSQL_BIN_DIR`、`KAFKA_BIN_DIR`。在开发副本根目录用空闲端口和快速临时盘上的独立短路径目录，除数据和日志外另留 50 GiB。以下仅为小样本操作示例，走 Gateway、Trade RPC 和 Worker 共享库，不含支付。每次调用[本地脚本](../scripts/stage7-local.sh) 都单独建库，加权或过载场景每轮只跑一档，串行复验。
 
 ```bash
 run=$(mktemp -d /tmp/p0-dev.XXXXXX) && export STAGE7_RUNTIME_DIR="$run"
@@ -226,7 +306,23 @@ ORDER_TEST_AUDIT_MODE=overload ORDER_TEST_PENDING_LIMIT=1 ORDER_TEST_CONFIRMATIO
 
 ## 2026 年 12 月 30 日订单确认基线复测
 
-在 `79fbf97` 干净副本上按[基线配置](../plan/feature-merchant-growth-1.md#6-testing)串行跑两轮，每轮新建独立实例。Gateway → Trade RPC → Trade Worker 共用测试库，不含支付。本机 Xeon Silver 4214R、48 逻辑核、251 GiB 内存，工作目录在 NVMe。Go 1.27.1，`GOMAXPROCS=12`。MySQL 8.0.33 每次提交同步 redo 和 binlog，Redis 7.2.11 三节点 Cluster 用 AOF `everysec`，100 个活动各 16 桶。Kafka 4.3.1 订单 24 分区，每分区并行度 4，批量确认。
+在 `79fbf97` 干净副本上按下列基线配置串行跑两轮，每轮新建独立实例。Gateway → Trade RPC → Trade Worker 共用测试库，不含支付。本机 Xeon Silver 4214R、48 逻辑核、251 GiB 内存，工作目录在 NVMe。Go 1.27.1，`GOMAXPROCS=12`。MySQL 8.0.33 每次提交同步 redo 和 binlog，Redis 7.2.11 三节点 Cluster 用 AOF `everysec`，100 个活动各 16 桶。Kafka 4.3.1 订单 24 分区，每分区并行度 4，批量确认。
+
+复测须先准备[逐单复验环境](#开发版秒杀逐单复验)，使用独立干净副本与快速临时盘。先跑小样本，退出 0 且逐笔对账通过后再执行完整轮。失败时保留本次日志，检查版本、资源与差异，切勿将失败轮并入后续成绩。
+
+```bash
+(
+  set -eu
+  STAGE7_RUNTIME_DIR=$(mktemp -d /tmp/p0-run.XXXXXX) || exit 1
+  export STAGE7_RUNTIME_DIR
+  export GOMAXPROCS=12 ORDER_TEST_TRADE_RPC=1 ORDER_TEST_DURABLE=1 ORDER_TEST_CLUSTER=1
+  export KAFKA_ORDER_PROCESS_CONCURRENCY=4 KAFKA_ORDER_MYSQL_BATCH=true KAFKA_RELAY_BATCH=16
+  export ORDER_TEST_BUCKETS=16 ORDER_TEST_REDO_CAPACITY=536870912 ORDER_TEST_MAX_ORDERS=10000000
+  export ORDER_TEST_ACCEPTED_IDS=1 ORDER_TEST_ALLOW_MISSED_PPM=1000
+  ORDER_TEST_USERS=30 ORDER_TEST_ACTIVITIES=100 ORDER_TEST_SCHEDULE=100@30 bash scripts/stage7-local.sh orders
+  ORDER_TEST_USERS=36000 ORDER_TEST_ACTIVITIES=100 ORDER_TEST_SCHEDULE=2000@1800 bash scripts/stage7-local.sh orders
+)
+```
 
 | 开环负载 | 计划 | 漏发 | 实发、受理、确认及领取资格各计 | HTTP P95 / P99 | 停发至采样排空 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -996,24 +1092,6 @@ FIXED 的 481,034 笔背压中，年龄触发 452,921 笔、待确认数触发 2
 [计分规则](../cmd/campaign-trial/trial.go)包含错误决策耗时，未完成仍在计划分母中。全组与应发布子集分别计时，各自缺决策时不报该中位数。首次手填不算修正，每次替换为不同表单（含修改预填）或无效指令计一次。正确发布率按正确发布数除以 4，另核对正确拒绝数与误确认数。
 
 2026-12-31 已完成[只读报告](../cmd/campaign-trial/report.go)的合成自动化验证，覆盖完整配对、中断、缺项及记录不一致。`-report` 核对原始记录中的案例、排程、工具、引用和操作轨迹，重算决策、修正、耗时及两组汇总。缺项或未完成时不判定达标。程序无法核验参与者身份，当前没有真人计时或操作记录。须经同案真人配对验证全组完成时间中位数下降、修正次数不增加、正确发布率不下降且无未授权发布，才考虑保留助手。当前[保持助手关闭](data.md#活动审批迁移与回退)，保留独立普通表单。
-
-## 2027 年 1 月 1 日商家八日看板计算对照
-
-[基准用例](../internal/seckill/dashboard_history_test.go)使用同样的 1,600 笔模拟收款，每天 200 笔。旧版从 `git archive a6f214b` 解出，只加入同一组测试数据及循环八次单日看板的基准函数。新版先跳过发生日与原订单日都不在当天的事件，保留全店差异核对。[八日查询](../internal/seckill/analysis_history.go)进一步在一次请求内复用流水核对结果与订单、付款尝试索引。
-
-本机 Linux amd64、Xeon Silver 4214R、Go 1.27.1。下表为三轮中位数，每次操作计算连续八日。只测内存计算，不含数据库、RPC、模型调用或浏览器渲染，不能据此推算接口延迟。
-
-| 路径 | 耗时（毫秒） | 分配字节 | 分配次数 |
-|---|---:|---:|---:|
-| 旧版逐日对账 | 70.42 | 53,946,213 | 104,287 |
-| 新版逐日对账 | 53.09 | 35,549,609 | 103,548 |
-| 新版请求内复用 | 21.74 | 8,725,962 | 24,501 |
-
-```bash
-GOMAXPROCS=4 go test ./internal/seckill -run '^$' -bench '^BenchmarkDashboardHistory$' -benchmem -count=3
-```
-
-本地原始结果在 `../runtime/finalreview-0101/backend/{old,new}.log`。另用正常、跨日付款、重复分录、迟到、金额不符、查账不可用、确认时间未知和跨日冲销八组数据逐日比对，新旧单日看板的 64 份 JSON 均一致。已入账却发生在截止时间之后的异常分录另按[看板口径](payments.md#经营看板口径)验证。
 
 ## 2026 年 12 月 31 日阶段 11 同版合并回归与补验
 
