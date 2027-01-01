@@ -112,6 +112,11 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 			},
 			{
 				Method:  http.MethodGet,
+				Path:    "/merchant/assistant",
+				Handler: MerchantAssistantHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
 				Path:    "/merchant/receipts/:requestId",
 				Handler: GetRedemptionReceiptHandler(serverCtx),
 			},
@@ -119,6 +124,21 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 				Method:  http.MethodPost,
 				Path:    "/merchant/redeem",
 				Handler: RedeemVoucherHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/merchant/shops/:id/analysis",
+				Handler: AnalyzeShopHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/merchant/shops/:id/analysis/history",
+				Handler: GetShopAnalysisHistoryHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/merchant/shops/:id/analysis/question",
+				Handler: InterpretShopQuestionHandler(serverCtx),
 			},
 			{
 				Method:  http.MethodPost,

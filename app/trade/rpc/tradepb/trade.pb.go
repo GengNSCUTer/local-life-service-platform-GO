@@ -5015,6 +5015,466 @@ func (x *CampaignReferenceFacts) GetLiftSupported() bool {
 	return false
 }
 
+type ShopAnalysis struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShopId        uint64                 `protobuf:"varint,1,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	Date          string                 `protobuf:"bytes,2,opt,name=date,proto3" json:"date,omitempty"`
+	Cutoff        *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=cutoff,proto3" json:"cutoff,omitempty"`
+	Simulated     bool                   `protobuf:"varint,4,opt,name=simulated,proto3" json:"simulated,omitempty"`
+	Source        string                 `protobuf:"bytes,5,opt,name=source,proto3" json:"source,omitempty"`
+	Fallback      string                 `protobuf:"bytes,6,opt,name=fallback,proto3" json:"fallback,omitempty"`
+	Facts         []*AnalysisFact        `protobuf:"bytes,7,rep,name=facts,proto3" json:"facts,omitempty"`
+	Suggestions   []*AnalysisSuggestion  `protobuf:"bytes,8,rep,name=suggestions,proto3" json:"suggestions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ShopAnalysis) Reset() {
+	*x = ShopAnalysis{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[66]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShopAnalysis) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShopAnalysis) ProtoMessage() {}
+
+func (x *ShopAnalysis) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[66]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ShopAnalysis.ProtoReflect.Descriptor instead.
+func (*ShopAnalysis) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{66}
+}
+
+func (x *ShopAnalysis) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *ShopAnalysis) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+func (x *ShopAnalysis) GetCutoff() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Cutoff
+	}
+	return nil
+}
+
+func (x *ShopAnalysis) GetSimulated() bool {
+	if x != nil {
+		return x.Simulated
+	}
+	return false
+}
+
+func (x *ShopAnalysis) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *ShopAnalysis) GetFallback() string {
+	if x != nil {
+		return x.Fallback
+	}
+	return ""
+}
+
+func (x *ShopAnalysis) GetFacts() []*AnalysisFact {
+	if x != nil {
+		return x.Facts
+	}
+	return nil
+}
+
+func (x *ShopAnalysis) GetSuggestions() []*AnalysisSuggestion {
+	if x != nil {
+		return x.Suggestions
+	}
+	return nil
+}
+
+type AnalysisFact struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Value         *int64                 `protobuf:"varint,2,opt,name=value,proto3,oneof" json:"value,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AnalysisFact) Reset() {
+	*x = AnalysisFact{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[67]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AnalysisFact) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AnalysisFact) ProtoMessage() {}
+
+func (x *AnalysisFact) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[67]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AnalysisFact.ProtoReflect.Descriptor instead.
+func (*AnalysisFact) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{67}
+}
+
+func (x *AnalysisFact) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *AnalysisFact) GetValue() int64 {
+	if x != nil && x.Value != nil {
+		return *x.Value
+	}
+	return 0
+}
+
+type AnalysisSuggestion struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Question      string                 `protobuf:"bytes,2,opt,name=question,proto3" json:"question,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AnalysisSuggestion) Reset() {
+	*x = AnalysisSuggestion{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[68]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AnalysisSuggestion) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AnalysisSuggestion) ProtoMessage() {}
+
+func (x *AnalysisSuggestion) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[68]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AnalysisSuggestion.ProtoReflect.Descriptor instead.
+func (*AnalysisSuggestion) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{68}
+}
+
+func (x *AnalysisSuggestion) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *AnalysisSuggestion) GetQuestion() string {
+	if x != nil {
+		return x.Question
+	}
+	return ""
+}
+
+type ShopAnalysisHistory struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShopId        uint64                 `protobuf:"varint,1,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	Date          string                 `protobuf:"bytes,2,opt,name=date,proto3" json:"date,omitempty"`
+	Cutoff        *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=cutoff,proto3" json:"cutoff,omitempty"`
+	Simulated     bool                   `protobuf:"varint,4,opt,name=simulated,proto3" json:"simulated,omitempty"`
+	Days          []*ShopAnalysisDay     `protobuf:"bytes,5,rep,name=days,proto3" json:"days,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ShopAnalysisHistory) Reset() {
+	*x = ShopAnalysisHistory{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[69]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShopAnalysisHistory) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShopAnalysisHistory) ProtoMessage() {}
+
+func (x *ShopAnalysisHistory) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[69]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ShopAnalysisHistory.ProtoReflect.Descriptor instead.
+func (*ShopAnalysisHistory) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{69}
+}
+
+func (x *ShopAnalysisHistory) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *ShopAnalysisHistory) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+func (x *ShopAnalysisHistory) GetCutoff() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Cutoff
+	}
+	return nil
+}
+
+func (x *ShopAnalysisHistory) GetSimulated() bool {
+	if x != nil {
+		return x.Simulated
+	}
+	return false
+}
+
+func (x *ShopAnalysisHistory) GetDays() []*ShopAnalysisDay {
+	if x != nil {
+		return x.Days
+	}
+	return nil
+}
+
+type ShopAnalysisDay struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Date          string                 `protobuf:"bytes,1,opt,name=date,proto3" json:"date,omitempty"`
+	Fallback      string                 `protobuf:"bytes,2,opt,name=fallback,proto3" json:"fallback,omitempty"`
+	Facts         []*AnalysisFact        `protobuf:"bytes,3,rep,name=facts,proto3" json:"facts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ShopAnalysisDay) Reset() {
+	*x = ShopAnalysisDay{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[70]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShopAnalysisDay) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShopAnalysisDay) ProtoMessage() {}
+
+func (x *ShopAnalysisDay) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[70]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ShopAnalysisDay.ProtoReflect.Descriptor instead.
+func (*ShopAnalysisDay) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{70}
+}
+
+func (x *ShopAnalysisDay) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+func (x *ShopAnalysisDay) GetFallback() string {
+	if x != nil {
+		return x.Fallback
+	}
+	return ""
+}
+
+func (x *ShopAnalysisDay) GetFacts() []*AnalysisFact {
+	if x != nil {
+		return x.Facts
+	}
+	return nil
+}
+
+type ShopQuestionRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShopId        uint64                 `protobuf:"varint,1,opt,name=shop_id,json=shopId,proto3" json:"shop_id,omitempty"`
+	Question      string                 `protobuf:"bytes,2,opt,name=question,proto3" json:"question,omitempty"`
+	Previous      *ShopQuestionIntent    `protobuf:"bytes,3,opt,name=previous,proto3" json:"previous,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ShopQuestionRequest) Reset() {
+	*x = ShopQuestionRequest{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[71]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShopQuestionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShopQuestionRequest) ProtoMessage() {}
+
+func (x *ShopQuestionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[71]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ShopQuestionRequest.ProtoReflect.Descriptor instead.
+func (*ShopQuestionRequest) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{71}
+}
+
+func (x *ShopQuestionRequest) GetShopId() uint64 {
+	if x != nil {
+		return x.ShopId
+	}
+	return 0
+}
+
+func (x *ShopQuestionRequest) GetQuestion() string {
+	if x != nil {
+		return x.Question
+	}
+	return ""
+}
+
+func (x *ShopQuestionRequest) GetPrevious() *ShopQuestionIntent {
+	if x != nil {
+		return x.Previous
+	}
+	return nil
+}
+
+type ShopQuestionIntent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Metric        string                 `protobuf:"bytes,1,opt,name=metric,proto3" json:"metric,omitempty"`
+	Operation     string                 `protobuf:"bytes,2,opt,name=operation,proto3" json:"operation,omitempty"`
+	Period        string                 `protobuf:"bytes,3,opt,name=period,proto3" json:"period,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ShopQuestionIntent) Reset() {
+	*x = ShopQuestionIntent{}
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[72]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShopQuestionIntent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShopQuestionIntent) ProtoMessage() {}
+
+func (x *ShopQuestionIntent) ProtoReflect() protoreflect.Message {
+	mi := &file_app_trade_rpc_trade_proto_msgTypes[72]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ShopQuestionIntent.ProtoReflect.Descriptor instead.
+func (*ShopQuestionIntent) Descriptor() ([]byte, []int) {
+	return file_app_trade_rpc_trade_proto_rawDescGZIP(), []int{72}
+}
+
+func (x *ShopQuestionIntent) GetMetric() string {
+	if x != nil {
+		return x.Metric
+	}
+	return ""
+}
+
+func (x *ShopQuestionIntent) GetOperation() string {
+	if x != nil {
+		return x.Operation
+	}
+	return ""
+}
+
+func (x *ShopQuestionIntent) GetPeriod() string {
+	if x != nil {
+		return x.Period
+	}
+	return ""
+}
+
 var File_app_trade_rpc_trade_proto protoreflect.FileDescriptor
 
 const file_app_trade_rpc_trade_proto_rawDesc = "" +
@@ -5539,7 +5999,41 @@ const file_app_trade_rpc_trade_proto_rawDesc = "" +
 	"\x0e_control_usersB\x12\n" +
 	"\x10_treatment_usersB\x15\n" +
 	"\x13_off_peak_supportedB\x11\n" +
-	"\x0f_lift_supported2\x8a\x15\n" +
+	"\x0f_lift_supported\"\xb9\x02\n" +
+	"\fShopAnalysis\x12\x17\n" +
+	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12\x12\n" +
+	"\x04date\x18\x02 \x01(\tR\x04date\x122\n" +
+	"\x06cutoff\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x06cutoff\x12\x1c\n" +
+	"\tsimulated\x18\x04 \x01(\bR\tsimulated\x12\x16\n" +
+	"\x06source\x18\x05 \x01(\tR\x06source\x12\x1a\n" +
+	"\bfallback\x18\x06 \x01(\tR\bfallback\x121\n" +
+	"\x05facts\x18\a \x03(\v2\x1b.hmdp.trade.v1.AnalysisFactR\x05facts\x12C\n" +
+	"\vsuggestions\x18\b \x03(\v2!.hmdp.trade.v1.AnalysisSuggestionR\vsuggestions\"E\n" +
+	"\fAnalysisFact\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x19\n" +
+	"\x05value\x18\x02 \x01(\x03H\x00R\x05value\x88\x01\x01B\b\n" +
+	"\x06_value\"B\n" +
+	"\x12AnalysisSuggestion\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1a\n" +
+	"\bquestion\x18\x02 \x01(\tR\bquestion\"\xc8\x01\n" +
+	"\x13ShopAnalysisHistory\x12\x17\n" +
+	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12\x12\n" +
+	"\x04date\x18\x02 \x01(\tR\x04date\x122\n" +
+	"\x06cutoff\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x06cutoff\x12\x1c\n" +
+	"\tsimulated\x18\x04 \x01(\bR\tsimulated\x122\n" +
+	"\x04days\x18\x05 \x03(\v2\x1e.hmdp.trade.v1.ShopAnalysisDayR\x04days\"t\n" +
+	"\x0fShopAnalysisDay\x12\x12\n" +
+	"\x04date\x18\x01 \x01(\tR\x04date\x12\x1a\n" +
+	"\bfallback\x18\x02 \x01(\tR\bfallback\x121\n" +
+	"\x05facts\x18\x03 \x03(\v2\x1b.hmdp.trade.v1.AnalysisFactR\x05facts\"\x89\x01\n" +
+	"\x13ShopQuestionRequest\x12\x17\n" +
+	"\ashop_id\x18\x01 \x01(\x04R\x06shopId\x12\x1a\n" +
+	"\bquestion\x18\x02 \x01(\tR\bquestion\x12=\n" +
+	"\bprevious\x18\x03 \x01(\v2!.hmdp.trade.v1.ShopQuestionIntentR\bprevious\"b\n" +
+	"\x12ShopQuestionIntent\x12\x16\n" +
+	"\x06metric\x18\x01 \x01(\tR\x06metric\x12\x1c\n" +
+	"\toperation\x18\x02 \x01(\tR\toperation\x12\x16\n" +
+	"\x06period\x18\x03 \x01(\tR\x06period2\x9e\x17\n" +
 	"\x05Trade\x12M\n" +
 	"\fListVouchers\x12!.hmdp.trade.v1.VoucherListRequest\x1a\x1a.hmdp.trade.v1.VoucherList\x12N\n" +
 	"\rCreateVoucher\x12#.hmdp.trade.v1.CreateVoucherRequest\x1a\x18.hmdp.trade.v1.VoucherID\x12G\n" +
@@ -5574,7 +6068,10 @@ const file_app_trade_rpc_trade_proto_rawDesc = "" +
 	"\x10GetCampaignRules\x12#.hmdp.trade.v1.CampaignRulesRequest\x1a\x1c.hmdp.trade.v1.CampaignRules\x12R\n" +
 	"\rDraftCampaign\x12#.hmdp.trade.v1.DraftCampaignRequest\x1a\x1c.hmdp.trade.v1.CampaignDraft\x12X\n" +
 	"\x0fPreviewCampaign\x12%.hmdp.trade.v1.PreviewCampaignRequest\x1a\x1e.hmdp.trade.v1.CampaignPreview\x12X\n" +
-	"\x0fPublishCampaign\x12%.hmdp.trade.v1.PublishCampaignRequest\x1a\x1e.hmdp.trade.v1.CampaignReceiptB\vZ\t./tradepbb\x06proto3"
+	"\x0fPublishCampaign\x12%.hmdp.trade.v1.PublishCampaignRequest\x1a\x1e.hmdp.trade.v1.CampaignReceipt\x12O\n" +
+	"\vAnalyzeShop\x12#.hmdp.trade.v1.MerchantDailyRequest\x1a\x1b.hmdp.trade.v1.ShopAnalysis\x12a\n" +
+	"\x16GetShopAnalysisHistory\x12#.hmdp.trade.v1.MerchantDailyRequest\x1a\".hmdp.trade.v1.ShopAnalysisHistory\x12^\n" +
+	"\x15InterpretShopQuestion\x12\".hmdp.trade.v1.ShopQuestionRequest\x1a!.hmdp.trade.v1.ShopQuestionIntentB\vZ\t./tradepbb\x06proto3"
 
 var (
 	file_app_trade_rpc_trade_proto_rawDescOnce sync.Once
@@ -5588,7 +6085,7 @@ func file_app_trade_rpc_trade_proto_rawDescGZIP() []byte {
 	return file_app_trade_rpc_trade_proto_rawDescData
 }
 
-var file_app_trade_rpc_trade_proto_msgTypes = make([]protoimpl.MessageInfo, 66)
+var file_app_trade_rpc_trade_proto_msgTypes = make([]protoimpl.MessageInfo, 73)
 var file_app_trade_rpc_trade_proto_goTypes = []any{
 	(*VoucherID)(nil),                      // 0: hmdp.trade.v1.VoucherID
 	(*VoucherListRequest)(nil),             // 1: hmdp.trade.v1.VoucherListRequest
@@ -5656,27 +6153,34 @@ var file_app_trade_rpc_trade_proto_goTypes = []any{
 	(*CampaignDiagnosis)(nil),              // 63: hmdp.trade.v1.CampaignDiagnosis
 	(*CampaignDashboardFacts)(nil),         // 64: hmdp.trade.v1.CampaignDashboardFacts
 	(*CampaignReferenceFacts)(nil),         // 65: hmdp.trade.v1.CampaignReferenceFacts
-	(*timestamppb.Timestamp)(nil),          // 66: google.protobuf.Timestamp
+	(*ShopAnalysis)(nil),                   // 66: hmdp.trade.v1.ShopAnalysis
+	(*AnalysisFact)(nil),                   // 67: hmdp.trade.v1.AnalysisFact
+	(*AnalysisSuggestion)(nil),             // 68: hmdp.trade.v1.AnalysisSuggestion
+	(*ShopAnalysisHistory)(nil),            // 69: hmdp.trade.v1.ShopAnalysisHistory
+	(*ShopAnalysisDay)(nil),                // 70: hmdp.trade.v1.ShopAnalysisDay
+	(*ShopQuestionRequest)(nil),            // 71: hmdp.trade.v1.ShopQuestionRequest
+	(*ShopQuestionIntent)(nil),             // 72: hmdp.trade.v1.ShopQuestionIntent
+	(*timestamppb.Timestamp)(nil),          // 73: google.protobuf.Timestamp
 }
 var file_app_trade_rpc_trade_proto_depIdxs = []int32{
 	3,   // 0: hmdp.trade.v1.VoucherList.items:type_name -> hmdp.trade.v1.Voucher
-	66,  // 1: hmdp.trade.v1.Voucher.created_at:type_name -> google.protobuf.Timestamp
-	66,  // 2: hmdp.trade.v1.Voucher.updated_at:type_name -> google.protobuf.Timestamp
-	66,  // 3: hmdp.trade.v1.Voucher.begin_time:type_name -> google.protobuf.Timestamp
-	66,  // 4: hmdp.trade.v1.Voucher.end_time:type_name -> google.protobuf.Timestamp
-	66,  // 5: hmdp.trade.v1.CreateVoucherRequest.begin_time:type_name -> google.protobuf.Timestamp
-	66,  // 6: hmdp.trade.v1.CreateVoucherRequest.end_time:type_name -> google.protobuf.Timestamp
+	73,  // 1: hmdp.trade.v1.Voucher.created_at:type_name -> google.protobuf.Timestamp
+	73,  // 2: hmdp.trade.v1.Voucher.updated_at:type_name -> google.protobuf.Timestamp
+	73,  // 3: hmdp.trade.v1.Voucher.begin_time:type_name -> google.protobuf.Timestamp
+	73,  // 4: hmdp.trade.v1.Voucher.end_time:type_name -> google.protobuf.Timestamp
+	73,  // 5: hmdp.trade.v1.CreateVoucherRequest.begin_time:type_name -> google.protobuf.Timestamp
+	73,  // 6: hmdp.trade.v1.CreateVoucherRequest.end_time:type_name -> google.protobuf.Timestamp
 	5,   // 7: hmdp.trade.v1.CreateVoucherRequest.redemption:type_name -> hmdp.trade.v1.RedemptionWindow
-	66,  // 8: hmdp.trade.v1.RedemptionWindow.from:type_name -> google.protobuf.Timestamp
-	66,  // 9: hmdp.trade.v1.RedemptionWindow.until:type_name -> google.protobuf.Timestamp
-	66,  // 10: hmdp.trade.v1.VoucherCode.expires_at:type_name -> google.protobuf.Timestamp
-	66,  // 11: hmdp.trade.v1.VoucherVerification.valid_from:type_name -> google.protobuf.Timestamp
-	66,  // 12: hmdp.trade.v1.VoucherVerification.valid_until:type_name -> google.protobuf.Timestamp
-	66,  // 13: hmdp.trade.v1.RedemptionReceipt.redeemed_at:type_name -> google.protobuf.Timestamp
-	66,  // 14: hmdp.trade.v1.Offer.expires_at:type_name -> google.protobuf.Timestamp
+	73,  // 8: hmdp.trade.v1.RedemptionWindow.from:type_name -> google.protobuf.Timestamp
+	73,  // 9: hmdp.trade.v1.RedemptionWindow.until:type_name -> google.protobuf.Timestamp
+	73,  // 10: hmdp.trade.v1.VoucherCode.expires_at:type_name -> google.protobuf.Timestamp
+	73,  // 11: hmdp.trade.v1.VoucherVerification.valid_from:type_name -> google.protobuf.Timestamp
+	73,  // 12: hmdp.trade.v1.VoucherVerification.valid_until:type_name -> google.protobuf.Timestamp
+	73,  // 13: hmdp.trade.v1.RedemptionReceipt.redeemed_at:type_name -> google.protobuf.Timestamp
+	73,  // 14: hmdp.trade.v1.Offer.expires_at:type_name -> google.protobuf.Timestamp
 	20,  // 15: hmdp.trade.v1.OrderList.items:type_name -> hmdp.trade.v1.Order
-	66,  // 16: hmdp.trade.v1.Order.created_at:type_name -> google.protobuf.Timestamp
-	66,  // 17: hmdp.trade.v1.Order.cancelled_at:type_name -> google.protobuf.Timestamp
+	73,  // 16: hmdp.trade.v1.Order.created_at:type_name -> google.protobuf.Timestamp
+	73,  // 17: hmdp.trade.v1.Order.cancelled_at:type_name -> google.protobuf.Timestamp
 	20,  // 18: hmdp.trade.v1.Cancellation.order:type_name -> hmdp.trade.v1.Order
 	29,  // 19: hmdp.trade.v1.DailyReport.captured:type_name -> hmdp.trade.v1.DailyTotal
 	29,  // 20: hmdp.trade.v1.DailyReport.refunded:type_name -> hmdp.trade.v1.DailyTotal
@@ -5685,21 +6189,21 @@ var file_app_trade_rpc_trade_proto_depIdxs = []int32{
 	29,  // 23: hmdp.trade.v1.DailyReport.refund_pending:type_name -> hmdp.trade.v1.DailyTotal
 	30,  // 24: hmdp.trade.v1.DailyReport.entries:type_name -> hmdp.trade.v1.DailyEntry
 	31,  // 25: hmdp.trade.v1.DailyReport.differences:type_name -> hmdp.trade.v1.DailyDifference
-	66,  // 26: hmdp.trade.v1.DailyEntry.occurred_at:type_name -> google.protobuf.Timestamp
-	66,  // 27: hmdp.trade.v1.DailyEntry.recorded_at:type_name -> google.protobuf.Timestamp
+	73,  // 26: hmdp.trade.v1.DailyEntry.occurred_at:type_name -> google.protobuf.Timestamp
+	73,  // 27: hmdp.trade.v1.DailyEntry.recorded_at:type_name -> google.protobuf.Timestamp
 	36,  // 28: hmdp.trade.v1.RestockAlertPage.alerts:type_name -> hmdp.trade.v1.RestockAlert
-	66,  // 29: hmdp.trade.v1.RestockAlert.sent_at:type_name -> google.protobuf.Timestamp
-	66,  // 30: hmdp.trade.v1.RestockAlert.clicked_at:type_name -> google.protobuf.Timestamp
-	66,  // 31: hmdp.trade.v1.BatchAvailableVouchersRequest.use_from:type_name -> google.protobuf.Timestamp
-	66,  // 32: hmdp.trade.v1.BatchAvailableVouchersRequest.use_until:type_name -> google.protobuf.Timestamp
+	73,  // 29: hmdp.trade.v1.RestockAlert.sent_at:type_name -> google.protobuf.Timestamp
+	73,  // 30: hmdp.trade.v1.RestockAlert.clicked_at:type_name -> google.protobuf.Timestamp
+	73,  // 31: hmdp.trade.v1.BatchAvailableVouchersRequest.use_from:type_name -> google.protobuf.Timestamp
+	73,  // 32: hmdp.trade.v1.BatchAvailableVouchersRequest.use_until:type_name -> google.protobuf.Timestamp
 	39,  // 33: hmdp.trade.v1.BatchAvailableVouchersResponse.items:type_name -> hmdp.trade.v1.AvailableVoucher
-	66,  // 34: hmdp.trade.v1.AvailableVoucher.begin_time:type_name -> google.protobuf.Timestamp
-	66,  // 35: hmdp.trade.v1.AvailableVoucher.end_time:type_name -> google.protobuf.Timestamp
-	66,  // 36: hmdp.trade.v1.AvailableVoucher.valid_from:type_name -> google.protobuf.Timestamp
-	66,  // 37: hmdp.trade.v1.AvailableVoucher.valid_until:type_name -> google.protobuf.Timestamp
-	66,  // 38: hmdp.trade.v1.Review.created_at:type_name -> google.protobuf.Timestamp
-	66,  // 39: hmdp.trade.v1.Exposure.occurred_at:type_name -> google.protobuf.Timestamp
-	66,  // 40: hmdp.trade.v1.ShopDashboard.cutoff:type_name -> google.protobuf.Timestamp
+	73,  // 34: hmdp.trade.v1.AvailableVoucher.begin_time:type_name -> google.protobuf.Timestamp
+	73,  // 35: hmdp.trade.v1.AvailableVoucher.end_time:type_name -> google.protobuf.Timestamp
+	73,  // 36: hmdp.trade.v1.AvailableVoucher.valid_from:type_name -> google.protobuf.Timestamp
+	73,  // 37: hmdp.trade.v1.AvailableVoucher.valid_until:type_name -> google.protobuf.Timestamp
+	73,  // 38: hmdp.trade.v1.Review.created_at:type_name -> google.protobuf.Timestamp
+	73,  // 39: hmdp.trade.v1.Exposure.occurred_at:type_name -> google.protobuf.Timestamp
+	73,  // 40: hmdp.trade.v1.ShopDashboard.cutoff:type_name -> google.protobuf.Timestamp
 	45,  // 41: hmdp.trade.v1.ShopDashboard.observed_exposure:type_name -> hmdp.trade.v1.GrowthMetric
 	46,  // 42: hmdp.trade.v1.ShopDashboard.occurred:type_name -> hmdp.trade.v1.GrowthFunnel
 	46,  // 43: hmdp.trade.v1.ShopDashboard.cohort:type_name -> hmdp.trade.v1.GrowthFunnel
@@ -5712,102 +6216,115 @@ var file_app_trade_rpc_trade_proto_depIdxs = []int32{
 	45,  // 50: hmdp.trade.v1.GrowthFunnel.refunded:type_name -> hmdp.trade.v1.GrowthMetric
 	45,  // 51: hmdp.trade.v1.GrowthFunnel.reversed:type_name -> hmdp.trade.v1.GrowthMetric
 	45,  // 52: hmdp.trade.v1.GrowthFunnel.financial_reversal:type_name -> hmdp.trade.v1.GrowthMetric
-	66,  // 53: hmdp.trade.v1.ExperimentReport.starts_at:type_name -> google.protobuf.Timestamp
-	66,  // 54: hmdp.trade.v1.ExperimentReport.observe_until:type_name -> google.protobuf.Timestamp
-	66,  // 55: hmdp.trade.v1.ExperimentReport.data_cutoff:type_name -> google.protobuf.Timestamp
+	73,  // 53: hmdp.trade.v1.ExperimentReport.starts_at:type_name -> google.protobuf.Timestamp
+	73,  // 54: hmdp.trade.v1.ExperimentReport.observe_until:type_name -> google.protobuf.Timestamp
+	73,  // 55: hmdp.trade.v1.ExperimentReport.data_cutoff:type_name -> google.protobuf.Timestamp
 	51,  // 56: hmdp.trade.v1.ExperimentReport.control:type_name -> hmdp.trade.v1.ExperimentArmFacts
 	51,  // 57: hmdp.trade.v1.ExperimentReport.treatment:type_name -> hmdp.trade.v1.ExperimentArmFacts
 	52,  // 58: hmdp.trade.v1.ExperimentReport.bootstrap:type_name -> hmdp.trade.v1.ExperimentBootstrap
 	53,  // 59: hmdp.trade.v1.ExperimentReport.estimate:type_name -> hmdp.trade.v1.ExperimentIncrement
-	66,  // 60: hmdp.trade.v1.CampaignForm.starts_at:type_name -> google.protobuf.Timestamp
-	66,  // 61: hmdp.trade.v1.CampaignForm.claim_until:type_name -> google.protobuf.Timestamp
-	66,  // 62: hmdp.trade.v1.CampaignForm.observe_until:type_name -> google.protobuf.Timestamp
+	73,  // 60: hmdp.trade.v1.CampaignForm.starts_at:type_name -> google.protobuf.Timestamp
+	73,  // 61: hmdp.trade.v1.CampaignForm.claim_until:type_name -> google.protobuf.Timestamp
+	73,  // 62: hmdp.trade.v1.CampaignForm.observe_until:type_name -> google.protobuf.Timestamp
 	56,  // 63: hmdp.trade.v1.CampaignRules.form:type_name -> hmdp.trade.v1.CampaignForm
-	66,  // 64: hmdp.trade.v1.CampaignRules.expires_at:type_name -> google.protobuf.Timestamp
+	73,  // 64: hmdp.trade.v1.CampaignRules.expires_at:type_name -> google.protobuf.Timestamp
 	56,  // 65: hmdp.trade.v1.PreviewCampaignRequest.form:type_name -> hmdp.trade.v1.CampaignForm
 	56,  // 66: hmdp.trade.v1.CampaignPreview.form:type_name -> hmdp.trade.v1.CampaignForm
-	66,  // 67: hmdp.trade.v1.CampaignPreview.expires_at:type_name -> google.protobuf.Timestamp
+	73,  // 67: hmdp.trade.v1.CampaignPreview.expires_at:type_name -> google.protobuf.Timestamp
 	56,  // 68: hmdp.trade.v1.PublishCampaignRequest.form:type_name -> hmdp.trade.v1.CampaignForm
-	66,  // 69: hmdp.trade.v1.CampaignReceipt.published_at:type_name -> google.protobuf.Timestamp
+	73,  // 69: hmdp.trade.v1.CampaignReceipt.published_at:type_name -> google.protobuf.Timestamp
 	63,  // 70: hmdp.trade.v1.CampaignDraft.diagnosis:type_name -> hmdp.trade.v1.CampaignDiagnosis
 	56,  // 71: hmdp.trade.v1.CampaignDraft.form:type_name -> hmdp.trade.v1.CampaignForm
 	64,  // 72: hmdp.trade.v1.CampaignDiagnosis.dashboard:type_name -> hmdp.trade.v1.CampaignDashboardFacts
 	65,  // 73: hmdp.trade.v1.CampaignDiagnosis.reference:type_name -> hmdp.trade.v1.CampaignReferenceFacts
-	66,  // 74: hmdp.trade.v1.CampaignDashboardFacts.starts_at:type_name -> google.protobuf.Timestamp
-	66,  // 75: hmdp.trade.v1.CampaignDashboardFacts.ends_at:type_name -> google.protobuf.Timestamp
-	66,  // 76: hmdp.trade.v1.CampaignDashboardFacts.cutoff:type_name -> google.protobuf.Timestamp
-	66,  // 77: hmdp.trade.v1.CampaignReferenceFacts.starts_at:type_name -> google.protobuf.Timestamp
-	66,  // 78: hmdp.trade.v1.CampaignReferenceFacts.observe_until:type_name -> google.protobuf.Timestamp
-	66,  // 79: hmdp.trade.v1.CampaignReferenceFacts.data_cutoff:type_name -> google.protobuf.Timestamp
-	1,   // 80: hmdp.trade.v1.Trade.ListVouchers:input_type -> hmdp.trade.v1.VoucherListRequest
-	4,   // 81: hmdp.trade.v1.Trade.CreateVoucher:input_type -> hmdp.trade.v1.CreateVoucherRequest
-	0,   // 82: hmdp.trade.v1.Trade.InitializeVoucher:input_type -> hmdp.trade.v1.VoucherID
-	15,  // 83: hmdp.trade.v1.Trade.Submit:input_type -> hmdp.trade.v1.SubmitRequest
-	17,  // 84: hmdp.trade.v1.Trade.GetOrder:input_type -> hmdp.trade.v1.OrderID
-	18,  // 85: hmdp.trade.v1.Trade.ListOrders:input_type -> hmdp.trade.v1.OrderListRequest
-	17,  // 86: hmdp.trade.v1.Trade.CancelOrder:input_type -> hmdp.trade.v1.OrderID
-	21,  // 87: hmdp.trade.v1.Trade.StartPayment:input_type -> hmdp.trade.v1.StartPaymentRequest
-	4,   // 88: hmdp.trade.v1.Trade.CreateRedemptionVoucher:input_type -> hmdp.trade.v1.CreateVoucherRequest
-	17,  // 89: hmdp.trade.v1.Trade.IssueVoucherCode:input_type -> hmdp.trade.v1.OrderID
-	7,   // 90: hmdp.trade.v1.Trade.VerifyVoucher:input_type -> hmdp.trade.v1.VerifyVoucherRequest
-	9,   // 91: hmdp.trade.v1.Trade.RedeemVoucher:input_type -> hmdp.trade.v1.RedeemVoucherRequest
-	10,  // 92: hmdp.trade.v1.Trade.GetRedemptionReceipt:input_type -> hmdp.trade.v1.RedemptionReceiptRequest
-	25,  // 93: hmdp.trade.v1.Trade.GrantMerchantStaff:input_type -> hmdp.trade.v1.MerchantStaffRequest
-	25,  // 94: hmdp.trade.v1.Trade.RevokeMerchantStaff:input_type -> hmdp.trade.v1.MerchantStaffRequest
-	27,  // 95: hmdp.trade.v1.Trade.GetMerchantDailyReport:input_type -> hmdp.trade.v1.MerchantDailyRequest
-	0,   // 96: hmdp.trade.v1.Trade.SubscribeRestock:input_type -> hmdp.trade.v1.VoucherID
-	0,   // 97: hmdp.trade.v1.Trade.UnsubscribeRestock:input_type -> hmdp.trade.v1.VoucherID
-	0,   // 98: hmdp.trade.v1.Trade.GetRestockSubscription:input_type -> hmdp.trade.v1.VoucherID
-	33,  // 99: hmdp.trade.v1.Trade.ListRestockAlerts:input_type -> hmdp.trade.v1.RestockAlertListRequest
-	35,  // 100: hmdp.trade.v1.Trade.ClickRestockAlert:input_type -> hmdp.trade.v1.RestockAlertID
-	37,  // 101: hmdp.trade.v1.Trade.BatchAvailableVouchers:input_type -> hmdp.trade.v1.BatchAvailableVouchersRequest
-	40,  // 102: hmdp.trade.v1.Trade.CreateReview:input_type -> hmdp.trade.v1.CreateReviewRequest
-	42,  // 103: hmdp.trade.v1.Trade.RecordExposure:input_type -> hmdp.trade.v1.RecordExposureRequest
-	27,  // 104: hmdp.trade.v1.Trade.GetShopDashboard:input_type -> hmdp.trade.v1.MerchantDailyRequest
-	12,  // 105: hmdp.trade.v1.Trade.ClaimOffer:input_type -> hmdp.trade.v1.ClaimOfferRequest
-	14,  // 106: hmdp.trade.v1.Trade.SubmitWithOffer:input_type -> hmdp.trade.v1.SubmitWithOfferRequest
-	49,  // 107: hmdp.trade.v1.Trade.GetExperimentReport:input_type -> hmdp.trade.v1.ExperimentReportRequest
-	54,  // 108: hmdp.trade.v1.Trade.GetCampaignRules:input_type -> hmdp.trade.v1.CampaignRulesRequest
-	55,  // 109: hmdp.trade.v1.Trade.DraftCampaign:input_type -> hmdp.trade.v1.DraftCampaignRequest
-	58,  // 110: hmdp.trade.v1.Trade.PreviewCampaign:input_type -> hmdp.trade.v1.PreviewCampaignRequest
-	60,  // 111: hmdp.trade.v1.Trade.PublishCampaign:input_type -> hmdp.trade.v1.PublishCampaignRequest
-	2,   // 112: hmdp.trade.v1.Trade.ListVouchers:output_type -> hmdp.trade.v1.VoucherList
-	0,   // 113: hmdp.trade.v1.Trade.CreateVoucher:output_type -> hmdp.trade.v1.VoucherID
-	0,   // 114: hmdp.trade.v1.Trade.InitializeVoucher:output_type -> hmdp.trade.v1.VoucherID
-	16,  // 115: hmdp.trade.v1.Trade.Submit:output_type -> hmdp.trade.v1.Submission
-	20,  // 116: hmdp.trade.v1.Trade.GetOrder:output_type -> hmdp.trade.v1.Order
-	19,  // 117: hmdp.trade.v1.Trade.ListOrders:output_type -> hmdp.trade.v1.OrderList
-	23,  // 118: hmdp.trade.v1.Trade.CancelOrder:output_type -> hmdp.trade.v1.Cancellation
-	22,  // 119: hmdp.trade.v1.Trade.StartPayment:output_type -> hmdp.trade.v1.OrderPayment
-	0,   // 120: hmdp.trade.v1.Trade.CreateRedemptionVoucher:output_type -> hmdp.trade.v1.VoucherID
-	6,   // 121: hmdp.trade.v1.Trade.IssueVoucherCode:output_type -> hmdp.trade.v1.VoucherCode
-	8,   // 122: hmdp.trade.v1.Trade.VerifyVoucher:output_type -> hmdp.trade.v1.VoucherVerification
-	11,  // 123: hmdp.trade.v1.Trade.RedeemVoucher:output_type -> hmdp.trade.v1.RedemptionReceipt
-	11,  // 124: hmdp.trade.v1.Trade.GetRedemptionReceipt:output_type -> hmdp.trade.v1.RedemptionReceipt
-	26,  // 125: hmdp.trade.v1.Trade.GrantMerchantStaff:output_type -> hmdp.trade.v1.StaffAuthorization
-	26,  // 126: hmdp.trade.v1.Trade.RevokeMerchantStaff:output_type -> hmdp.trade.v1.StaffAuthorization
-	28,  // 127: hmdp.trade.v1.Trade.GetMerchantDailyReport:output_type -> hmdp.trade.v1.DailyReport
-	32,  // 128: hmdp.trade.v1.Trade.SubscribeRestock:output_type -> hmdp.trade.v1.RestockSubscription
-	32,  // 129: hmdp.trade.v1.Trade.UnsubscribeRestock:output_type -> hmdp.trade.v1.RestockSubscription
-	32,  // 130: hmdp.trade.v1.Trade.GetRestockSubscription:output_type -> hmdp.trade.v1.RestockSubscription
-	34,  // 131: hmdp.trade.v1.Trade.ListRestockAlerts:output_type -> hmdp.trade.v1.RestockAlertPage
-	36,  // 132: hmdp.trade.v1.Trade.ClickRestockAlert:output_type -> hmdp.trade.v1.RestockAlert
-	38,  // 133: hmdp.trade.v1.Trade.BatchAvailableVouchers:output_type -> hmdp.trade.v1.BatchAvailableVouchersResponse
-	41,  // 134: hmdp.trade.v1.Trade.CreateReview:output_type -> hmdp.trade.v1.Review
-	43,  // 135: hmdp.trade.v1.Trade.RecordExposure:output_type -> hmdp.trade.v1.Exposure
-	44,  // 136: hmdp.trade.v1.Trade.GetShopDashboard:output_type -> hmdp.trade.v1.ShopDashboard
-	13,  // 137: hmdp.trade.v1.Trade.ClaimOffer:output_type -> hmdp.trade.v1.Offer
-	16,  // 138: hmdp.trade.v1.Trade.SubmitWithOffer:output_type -> hmdp.trade.v1.Submission
-	50,  // 139: hmdp.trade.v1.Trade.GetExperimentReport:output_type -> hmdp.trade.v1.ExperimentReport
-	57,  // 140: hmdp.trade.v1.Trade.GetCampaignRules:output_type -> hmdp.trade.v1.CampaignRules
-	62,  // 141: hmdp.trade.v1.Trade.DraftCampaign:output_type -> hmdp.trade.v1.CampaignDraft
-	59,  // 142: hmdp.trade.v1.Trade.PreviewCampaign:output_type -> hmdp.trade.v1.CampaignPreview
-	61,  // 143: hmdp.trade.v1.Trade.PublishCampaign:output_type -> hmdp.trade.v1.CampaignReceipt
-	112, // [112:144] is the sub-list for method output_type
-	80,  // [80:112] is the sub-list for method input_type
-	80,  // [80:80] is the sub-list for extension type_name
-	80,  // [80:80] is the sub-list for extension extendee
-	0,   // [0:80] is the sub-list for field type_name
+	73,  // 74: hmdp.trade.v1.CampaignDashboardFacts.starts_at:type_name -> google.protobuf.Timestamp
+	73,  // 75: hmdp.trade.v1.CampaignDashboardFacts.ends_at:type_name -> google.protobuf.Timestamp
+	73,  // 76: hmdp.trade.v1.CampaignDashboardFacts.cutoff:type_name -> google.protobuf.Timestamp
+	73,  // 77: hmdp.trade.v1.CampaignReferenceFacts.starts_at:type_name -> google.protobuf.Timestamp
+	73,  // 78: hmdp.trade.v1.CampaignReferenceFacts.observe_until:type_name -> google.protobuf.Timestamp
+	73,  // 79: hmdp.trade.v1.CampaignReferenceFacts.data_cutoff:type_name -> google.protobuf.Timestamp
+	73,  // 80: hmdp.trade.v1.ShopAnalysis.cutoff:type_name -> google.protobuf.Timestamp
+	67,  // 81: hmdp.trade.v1.ShopAnalysis.facts:type_name -> hmdp.trade.v1.AnalysisFact
+	68,  // 82: hmdp.trade.v1.ShopAnalysis.suggestions:type_name -> hmdp.trade.v1.AnalysisSuggestion
+	73,  // 83: hmdp.trade.v1.ShopAnalysisHistory.cutoff:type_name -> google.protobuf.Timestamp
+	70,  // 84: hmdp.trade.v1.ShopAnalysisHistory.days:type_name -> hmdp.trade.v1.ShopAnalysisDay
+	67,  // 85: hmdp.trade.v1.ShopAnalysisDay.facts:type_name -> hmdp.trade.v1.AnalysisFact
+	72,  // 86: hmdp.trade.v1.ShopQuestionRequest.previous:type_name -> hmdp.trade.v1.ShopQuestionIntent
+	1,   // 87: hmdp.trade.v1.Trade.ListVouchers:input_type -> hmdp.trade.v1.VoucherListRequest
+	4,   // 88: hmdp.trade.v1.Trade.CreateVoucher:input_type -> hmdp.trade.v1.CreateVoucherRequest
+	0,   // 89: hmdp.trade.v1.Trade.InitializeVoucher:input_type -> hmdp.trade.v1.VoucherID
+	15,  // 90: hmdp.trade.v1.Trade.Submit:input_type -> hmdp.trade.v1.SubmitRequest
+	17,  // 91: hmdp.trade.v1.Trade.GetOrder:input_type -> hmdp.trade.v1.OrderID
+	18,  // 92: hmdp.trade.v1.Trade.ListOrders:input_type -> hmdp.trade.v1.OrderListRequest
+	17,  // 93: hmdp.trade.v1.Trade.CancelOrder:input_type -> hmdp.trade.v1.OrderID
+	21,  // 94: hmdp.trade.v1.Trade.StartPayment:input_type -> hmdp.trade.v1.StartPaymentRequest
+	4,   // 95: hmdp.trade.v1.Trade.CreateRedemptionVoucher:input_type -> hmdp.trade.v1.CreateVoucherRequest
+	17,  // 96: hmdp.trade.v1.Trade.IssueVoucherCode:input_type -> hmdp.trade.v1.OrderID
+	7,   // 97: hmdp.trade.v1.Trade.VerifyVoucher:input_type -> hmdp.trade.v1.VerifyVoucherRequest
+	9,   // 98: hmdp.trade.v1.Trade.RedeemVoucher:input_type -> hmdp.trade.v1.RedeemVoucherRequest
+	10,  // 99: hmdp.trade.v1.Trade.GetRedemptionReceipt:input_type -> hmdp.trade.v1.RedemptionReceiptRequest
+	25,  // 100: hmdp.trade.v1.Trade.GrantMerchantStaff:input_type -> hmdp.trade.v1.MerchantStaffRequest
+	25,  // 101: hmdp.trade.v1.Trade.RevokeMerchantStaff:input_type -> hmdp.trade.v1.MerchantStaffRequest
+	27,  // 102: hmdp.trade.v1.Trade.GetMerchantDailyReport:input_type -> hmdp.trade.v1.MerchantDailyRequest
+	0,   // 103: hmdp.trade.v1.Trade.SubscribeRestock:input_type -> hmdp.trade.v1.VoucherID
+	0,   // 104: hmdp.trade.v1.Trade.UnsubscribeRestock:input_type -> hmdp.trade.v1.VoucherID
+	0,   // 105: hmdp.trade.v1.Trade.GetRestockSubscription:input_type -> hmdp.trade.v1.VoucherID
+	33,  // 106: hmdp.trade.v1.Trade.ListRestockAlerts:input_type -> hmdp.trade.v1.RestockAlertListRequest
+	35,  // 107: hmdp.trade.v1.Trade.ClickRestockAlert:input_type -> hmdp.trade.v1.RestockAlertID
+	37,  // 108: hmdp.trade.v1.Trade.BatchAvailableVouchers:input_type -> hmdp.trade.v1.BatchAvailableVouchersRequest
+	40,  // 109: hmdp.trade.v1.Trade.CreateReview:input_type -> hmdp.trade.v1.CreateReviewRequest
+	42,  // 110: hmdp.trade.v1.Trade.RecordExposure:input_type -> hmdp.trade.v1.RecordExposureRequest
+	27,  // 111: hmdp.trade.v1.Trade.GetShopDashboard:input_type -> hmdp.trade.v1.MerchantDailyRequest
+	12,  // 112: hmdp.trade.v1.Trade.ClaimOffer:input_type -> hmdp.trade.v1.ClaimOfferRequest
+	14,  // 113: hmdp.trade.v1.Trade.SubmitWithOffer:input_type -> hmdp.trade.v1.SubmitWithOfferRequest
+	49,  // 114: hmdp.trade.v1.Trade.GetExperimentReport:input_type -> hmdp.trade.v1.ExperimentReportRequest
+	54,  // 115: hmdp.trade.v1.Trade.GetCampaignRules:input_type -> hmdp.trade.v1.CampaignRulesRequest
+	55,  // 116: hmdp.trade.v1.Trade.DraftCampaign:input_type -> hmdp.trade.v1.DraftCampaignRequest
+	58,  // 117: hmdp.trade.v1.Trade.PreviewCampaign:input_type -> hmdp.trade.v1.PreviewCampaignRequest
+	60,  // 118: hmdp.trade.v1.Trade.PublishCampaign:input_type -> hmdp.trade.v1.PublishCampaignRequest
+	27,  // 119: hmdp.trade.v1.Trade.AnalyzeShop:input_type -> hmdp.trade.v1.MerchantDailyRequest
+	27,  // 120: hmdp.trade.v1.Trade.GetShopAnalysisHistory:input_type -> hmdp.trade.v1.MerchantDailyRequest
+	71,  // 121: hmdp.trade.v1.Trade.InterpretShopQuestion:input_type -> hmdp.trade.v1.ShopQuestionRequest
+	2,   // 122: hmdp.trade.v1.Trade.ListVouchers:output_type -> hmdp.trade.v1.VoucherList
+	0,   // 123: hmdp.trade.v1.Trade.CreateVoucher:output_type -> hmdp.trade.v1.VoucherID
+	0,   // 124: hmdp.trade.v1.Trade.InitializeVoucher:output_type -> hmdp.trade.v1.VoucherID
+	16,  // 125: hmdp.trade.v1.Trade.Submit:output_type -> hmdp.trade.v1.Submission
+	20,  // 126: hmdp.trade.v1.Trade.GetOrder:output_type -> hmdp.trade.v1.Order
+	19,  // 127: hmdp.trade.v1.Trade.ListOrders:output_type -> hmdp.trade.v1.OrderList
+	23,  // 128: hmdp.trade.v1.Trade.CancelOrder:output_type -> hmdp.trade.v1.Cancellation
+	22,  // 129: hmdp.trade.v1.Trade.StartPayment:output_type -> hmdp.trade.v1.OrderPayment
+	0,   // 130: hmdp.trade.v1.Trade.CreateRedemptionVoucher:output_type -> hmdp.trade.v1.VoucherID
+	6,   // 131: hmdp.trade.v1.Trade.IssueVoucherCode:output_type -> hmdp.trade.v1.VoucherCode
+	8,   // 132: hmdp.trade.v1.Trade.VerifyVoucher:output_type -> hmdp.trade.v1.VoucherVerification
+	11,  // 133: hmdp.trade.v1.Trade.RedeemVoucher:output_type -> hmdp.trade.v1.RedemptionReceipt
+	11,  // 134: hmdp.trade.v1.Trade.GetRedemptionReceipt:output_type -> hmdp.trade.v1.RedemptionReceipt
+	26,  // 135: hmdp.trade.v1.Trade.GrantMerchantStaff:output_type -> hmdp.trade.v1.StaffAuthorization
+	26,  // 136: hmdp.trade.v1.Trade.RevokeMerchantStaff:output_type -> hmdp.trade.v1.StaffAuthorization
+	28,  // 137: hmdp.trade.v1.Trade.GetMerchantDailyReport:output_type -> hmdp.trade.v1.DailyReport
+	32,  // 138: hmdp.trade.v1.Trade.SubscribeRestock:output_type -> hmdp.trade.v1.RestockSubscription
+	32,  // 139: hmdp.trade.v1.Trade.UnsubscribeRestock:output_type -> hmdp.trade.v1.RestockSubscription
+	32,  // 140: hmdp.trade.v1.Trade.GetRestockSubscription:output_type -> hmdp.trade.v1.RestockSubscription
+	34,  // 141: hmdp.trade.v1.Trade.ListRestockAlerts:output_type -> hmdp.trade.v1.RestockAlertPage
+	36,  // 142: hmdp.trade.v1.Trade.ClickRestockAlert:output_type -> hmdp.trade.v1.RestockAlert
+	38,  // 143: hmdp.trade.v1.Trade.BatchAvailableVouchers:output_type -> hmdp.trade.v1.BatchAvailableVouchersResponse
+	41,  // 144: hmdp.trade.v1.Trade.CreateReview:output_type -> hmdp.trade.v1.Review
+	43,  // 145: hmdp.trade.v1.Trade.RecordExposure:output_type -> hmdp.trade.v1.Exposure
+	44,  // 146: hmdp.trade.v1.Trade.GetShopDashboard:output_type -> hmdp.trade.v1.ShopDashboard
+	13,  // 147: hmdp.trade.v1.Trade.ClaimOffer:output_type -> hmdp.trade.v1.Offer
+	16,  // 148: hmdp.trade.v1.Trade.SubmitWithOffer:output_type -> hmdp.trade.v1.Submission
+	50,  // 149: hmdp.trade.v1.Trade.GetExperimentReport:output_type -> hmdp.trade.v1.ExperimentReport
+	57,  // 150: hmdp.trade.v1.Trade.GetCampaignRules:output_type -> hmdp.trade.v1.CampaignRules
+	62,  // 151: hmdp.trade.v1.Trade.DraftCampaign:output_type -> hmdp.trade.v1.CampaignDraft
+	59,  // 152: hmdp.trade.v1.Trade.PreviewCampaign:output_type -> hmdp.trade.v1.CampaignPreview
+	61,  // 153: hmdp.trade.v1.Trade.PublishCampaign:output_type -> hmdp.trade.v1.CampaignReceipt
+	66,  // 154: hmdp.trade.v1.Trade.AnalyzeShop:output_type -> hmdp.trade.v1.ShopAnalysis
+	69,  // 155: hmdp.trade.v1.Trade.GetShopAnalysisHistory:output_type -> hmdp.trade.v1.ShopAnalysisHistory
+	72,  // 156: hmdp.trade.v1.Trade.InterpretShopQuestion:output_type -> hmdp.trade.v1.ShopQuestionIntent
+	122, // [122:157] is the sub-list for method output_type
+	87,  // [87:122] is the sub-list for method input_type
+	87,  // [87:87] is the sub-list for extension type_name
+	87,  // [87:87] is the sub-list for extension extendee
+	0,   // [0:87] is the sub-list for field type_name
 }
 
 func init() { file_app_trade_rpc_trade_proto_init() }
@@ -5830,13 +6347,14 @@ func file_app_trade_rpc_trade_proto_init() {
 	file_app_trade_rpc_trade_proto_msgTypes[63].OneofWrappers = []any{}
 	file_app_trade_rpc_trade_proto_msgTypes[64].OneofWrappers = []any{}
 	file_app_trade_rpc_trade_proto_msgTypes[65].OneofWrappers = []any{}
+	file_app_trade_rpc_trade_proto_msgTypes[67].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_app_trade_rpc_trade_proto_rawDesc), len(file_app_trade_rpc_trade_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   66,
+			NumMessages:   73,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

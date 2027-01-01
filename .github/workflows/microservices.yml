@@ -43,6 +43,11 @@ jobs:
           bash scripts/generate-microservices.sh --check
           go test ./...
           go vet ./...
+      - name: Test merchant tools and public data offline
+        run: |
+          node --test internal/merchantdesk/*_test.mjs
+          python3 -B -m unittest scripts.test_public_retail scripts.test_public_shops
+          python3 -B -m unittest discover -s scripts -p test_merchant_sqlbot.py
       - name: Install pinned Helm
         run: bash deploy/kubernetes/install-helm.sh "$HELM_VERSION" "$RUNNER_TEMP/helm-bin"
       - name: Lint and render both deployment modes

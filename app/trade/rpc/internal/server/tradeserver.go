@@ -184,3 +184,18 @@ func (s *TradeServer) PublishCampaign(ctx context.Context, in *tradepb.PublishCa
 	l := logic.NewPublishCampaignLogic(ctx, s.svcCtx)
 	return l.PublishCampaign(in)
 }
+
+func (s *TradeServer) AnalyzeShop(ctx context.Context, in *tradepb.MerchantDailyRequest) (*tradepb.ShopAnalysis, error) {
+	l := logic.NewAnalyzeShopLogic(ctx, s.svcCtx)
+	return l.AnalyzeShop(in)
+}
+
+func (s *TradeServer) GetShopAnalysisHistory(ctx context.Context, in *tradepb.MerchantDailyRequest) (*tradepb.ShopAnalysisHistory, error) {
+	l := logic.NewGetShopAnalysisHistoryLogic(ctx, s.svcCtx)
+	return l.GetShopAnalysisHistory(in)
+}
+
+func (s *TradeServer) InterpretShopQuestion(ctx context.Context, in *tradepb.ShopQuestionRequest) (*tradepb.ShopQuestionIntent, error) {
+	l := logic.NewInterpretShopQuestionLogic(ctx, s.svcCtx)
+	return l.InterpretShopQuestion(in)
+}

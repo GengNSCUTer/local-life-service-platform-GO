@@ -222,6 +222,18 @@ service gateway-api {
     @handler GetShopDashboard
     get /merchant/shops/:id/dashboard
 
+    @handler AnalyzeShop
+    post /merchant/shops/:id/analysis
+
+    @handler GetShopAnalysisHistory
+    get /merchant/shops/:id/analysis/history
+
+    @handler InterpretShopQuestion
+    post /merchant/shops/:id/analysis/question
+
+    @handler MerchantAssistant
+    get /merchant/assistant
+
     @handler GetExperimentReport
     get /merchant/shops/:id/experiments/:experimentId/report
 

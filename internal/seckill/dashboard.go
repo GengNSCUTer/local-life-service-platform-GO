@@ -57,7 +57,7 @@ type growthSnapshot struct {
 
 // Read all Trade evidence from one snapshot, then release the connection
 // before calling Payment. Never write a derived total back over these facts.
-func readGrowthSnapshot(tx *gorm.DB, shopID uint64, date string, day dailyWindow) (growthSnapshot, error) {
+func readGrowthSnapshot(tx *gorm.DB, shopID uint64) (growthSnapshot, error) {
 	var snap growthSnapshot
 	if err := tx.Raw("SELECT UTC_TIMESTAMP(3) FROM merchant_shops WHERE shop_id=?", shopID).Row().Scan(&snap.cutoff); err != nil {
 		return snap, err
@@ -109,9 +109,15 @@ func readGrowthSnapshot(tx *gorm.DB, shopID uint64, date string, day dailyWindow
 			snap.inbox[r.EventID] = r.OrderID + ":" + r.State
 		}
 	}
+	return snap, nil
+}
+
+// The caller copies the common snapshot once per requested day. Never reuse
+// the previous date's exposure count or seal when the next seal is missing.
+func (snap growthSnapshot) withExposure(tx *gorm.DB, shopID uint64, date string, day dailyWindow) (growthSnapshot, error) {
 	// Source / event digest already guarantees one persisted row per view.
 	// Count in MySQL so traffic volume cannot disable the rest of the report.
-	err = tx.Raw(`SELECT COUNT(*),COUNT(DISTINCT user_id) FROM growth_events
+	err := tx.Raw(`SELECT COUNT(*),COUNT(DISTINCT user_id) FROM growth_events
 		WHERE shop_id=? AND source='exposure' AND occurred_at>=? AND occurred_at<? AND occurred_at<=?`,
 		shopID, day.start, day.end, snap.cutoff).Row().Scan(&snap.exposures.Count, &snap.exposures.Users)
 	if err != nil {
@@ -149,8 +155,11 @@ func (s *Service) GetShopDashboard(ctx context.Context, actorID, shopID uint64, 
 	}
 	var snap growthSnapshot
 	err = db.Transaction(func(tx *gorm.DB) error {
-		var err error
-		snap, err = readGrowthSnapshot(tx, shopID, date, day)
+		base, err := readGrowthSnapshot(tx, shopID)
+		if err != nil {
+			return err
+		}
+		snap, err = base.withExposure(tx, shopID, date, day)
 		return err
 	}, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {

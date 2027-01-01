@@ -6,6 +6,7 @@ COPY go.mod go.sum ./
 COPY cmd ./cmd
 COPY internal ./internal
 COPY common ./common
+COPY app ./app
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -o /out/hmdp-api ./cmd/api && \
     CGO_ENABLED=0 go build -trimpath -o /out/hmdp-worker ./cmd/worker

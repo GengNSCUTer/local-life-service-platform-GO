@@ -40,6 +40,9 @@ service Trade {
   rpc DraftCampaign(DraftCampaignRequest) returns (CampaignDraft);
   rpc PreviewCampaign(PreviewCampaignRequest) returns (CampaignPreview);
   rpc PublishCampaign(PublishCampaignRequest) returns (CampaignReceipt);
+  rpc AnalyzeShop(MerchantDailyRequest) returns (ShopAnalysis);
+  rpc GetShopAnalysisHistory(MerchantDailyRequest) returns (ShopAnalysisHistory);
+  rpc InterpretShopQuestion(ShopQuestionRequest) returns (ShopQuestionIntent);
 }
 
 message VoucherID { uint64 id = 1; }
@@ -501,4 +504,47 @@ message CampaignReferenceFacts {
   optional uint64 treatment_users = 10;
   optional bool off_peak_supported = 11;
   optional bool lift_supported = 12;
+}
+
+message ShopAnalysis {
+  uint64 shop_id = 1;
+  string date = 2;
+  google.protobuf.Timestamp cutoff = 3;
+  bool simulated = 4;
+  string source = 5;
+  string fallback = 6;
+  repeated AnalysisFact facts = 7;
+  repeated AnalysisSuggestion suggestions = 8;
+}
+message AnalysisFact {
+  string key = 1;
+  optional int64 value = 2;
+}
+message AnalysisSuggestion {
+  string key = 1;
+  string question = 2;
+}
+
+message ShopAnalysisHistory {
+  uint64 shop_id = 1;
+  string date = 2;
+  google.protobuf.Timestamp cutoff = 3;
+  bool simulated = 4;
+  repeated ShopAnalysisDay days = 5;
+}
+message ShopAnalysisDay {
+  string date = 1;
+  string fallback = 2;
+  repeated AnalysisFact facts = 3;
+}
+
+message ShopQuestionRequest {
+  uint64 shop_id = 1;
+  string question = 2;
+  ShopQuestionIntent previous = 3;
+}
+message ShopQuestionIntent {
+  string metric = 1;
+  string operation = 2;
+  string period = 3;
 }

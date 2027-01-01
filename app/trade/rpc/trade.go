@@ -44,6 +44,11 @@ func main() {
 	}
 	c.Middlewares.Stat = false
 	cfg := platform.Load()
+	analysisEnabled, reviewer, err := loadAnalysis(cfg.TradeGrowthEnabled)
+	logx.Must(err)
+	interpreter, err := loadQuestionInterpreter(reviewer)
+	logx.Must(err)
+	zrpc.DontLogContentForMethod(tradepb.Trade_InterpretShopQuestion_FullMethodName)
 	c.Telemetry.Disabled = true
 	c.Middlewares.Trace = false
 	registry := observability.NewRegistry()
@@ -58,6 +63,8 @@ func main() {
 	logx.Must(err)
 	defer shops.Conn().Close()
 	services := &svc.ServiceContext{TradeAPI: api, Shop: shop.NewShop(shops), CallerToken: c.CallerToken, AdminID: cfg.VoucherAdminUserID, UserLimit: cfg.SeckillUserLimit}
+	services.AnalysisEnabled, services.AnalysisReviewer = analysisEnabled, reviewer
+	services.QuestionInterpreter = interpreter
 	rpc := zrpc.MustNewServer(c.RpcServerConf, func(g *grpc.Server) { tradepb.RegisterTradeServer(g, server.NewTradeServer(services)) })
 	defer rpc.Stop()
 	logx.Must(deployment.ConfigureRPCServer(rpc))

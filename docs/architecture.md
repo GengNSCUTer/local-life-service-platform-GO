@@ -37,6 +37,14 @@ go test ./...
 go vet ./...
 ```
 
+[CI 的 verify 任务](../.github/workflows/microservices.yml)还会离线测试商家工作台、叮咚买菜与上海餐饮门店的数据转换逻辑，以及 SQLBot 文件预检。下列测试使用本地样例，不运行 Playwright，不下载或上传业务数据。未设置 `SQLBOT_ROOT` 时会跳过 SQLBot 原版模块读表用例。
+
+```bash
+node --test internal/merchantdesk/*_test.mjs
+python3 -B -m unittest scripts.test_public_retail scripts.test_public_shops
+python3 -B -m unittest discover -s scripts -p test_merchant_sqlbot.py
+```
+
 隔离联调使用 Bash、Python 3、JDK 和本机安装的中间件。将 MYSQL_BIN_DIR、REDIS_BIN_DIR、KAFKA_BIN_DIR、ETCD_BIN_DIR 指向各自包含可执行文件的目录。脚本打印临时结果目录，成功时退出码为 0。
 
 ```bash
@@ -180,6 +188,132 @@ HMDP_GROWTH_TEST=1 HMDP_EXPERIMENT_TEST=1 STAGE7_BASE_PORT=17640 bash scripts/re
 | 预占与库存 | 停售时有效资格不能新购。恢复销售、停 Trade Worker 预占后，夹具主动提前截止领取，再起 Worker 核对 Redis 补偿与数据库处理结果。购买后和补偿后均为总量 5、确认 2、MySQL 与 Redis 各余 3。 |
 
 `experiment-evidence.json` 分列契约断言和持久化汇总。观察窗尚未结束，库存与曝光覆盖未知，[实验报告](data.md#低峰实验报告)返回 `observation_open`、`inventory_unknown`、`exposure_unknown`，没有估计、区间或单位成本。只验证模拟路径和统计规则，未验证真实用户收益、真实支付渠道或集群发布。
+
+### 单店经营分析
+
+[单店简报](../internal/merchantinsight/report.go)由本地代码计算和解释指标，店主可按指标查看待核查的问题。单日简报可让 DeepSeek 选择指标并提出排查问题。问答可单独启用模型理解问题。两种模式都无法查询明细、执行 SQL、写入业务数据或发布活动。[活动审批助手](#本地活动审批与助手联调)仍使用独立的 `LocalAdvisor`。
+
+**直接开始对话。** 使用 Go 1.27.1，在仓库根目录运行，无需启动微服务。只需本地问答时，可直接打开下方离线页面。想用 DeepSeek 理解提问时，先将 `DEEPSEEK_ENV_FILE` 指向仓库外仅本人可读的配置文件，包含 `DEEPSEEK_API_KEY` 和可选的 `DEEPSEEK_BASE_URL`。命令只读取这两项，允许等号两侧空格和成对引号。不要执行配置文件或输出凭据。
+
+```bash
+go run ./cmd/merchant-brief -chat -deepseek -env-file "${DEEPSEEK_ENV_FILE:?请设置配置文件路径}"
+```
+
+在同一台电脑打开终端显示的完整链接。服务仅监听 `127.0.0.1` 的临时端口，启动时不生成日报或请求模型。链接含本次进程的会话凭据，请勿转发、截图或保存到日志。页面读取后清除地址栏中的凭据，刷新后需从终端重新打开链接。按 Ctrl+C 停止服务。
+
+在“问问数据”里输入“过去三天店里一共净收了多少钱？”，再问“其中哪天最多？”。默认使用本地规则。勾选“使用 DeepSeek 理解问题”后再提问，识别成功时回答标注“DeepSeek 理解 · 本地计算”。外发请求可能计费，本机每 60 秒最多 6 次。支持取消，已经发出的请求仍可能产生费用。切换日期或清空对话会重置上下文和 AI 选择。
+
+**生成离线页面。** 第一条 Go 命令无需密钥。第二条会产生一次付费请求。
+
+```bash
+mkdir -p runtime
+go run ./cmd/merchant-brief -html runtime/merchant-demo.html
+go run ./cmd/merchant-brief -deepseek -env-file "${DEEPSEEK_ENV_FILE:?请设置配置文件路径}" \
+  -html runtime/merchant-deepseek.html
+```
+
+第一份网页 `runtime/merchant-demo.html` 使用本地规则。第二份 `runtime/merchant-deepseek.html` 在生成时请求一次模型，打开后核对末日的排查问题来源是否为 DeepSeek Flash。两份网页都内置合成数据和脚本，用支持 BigInt 的现代浏览器即可离线查看。反复打开网页不会调用模型、产生费用或消耗店主分析额度。试算与导出在浏览器执行。合成样本只用于演示，不能据此判断实际经营结果。
+
+**接入店主看板。** 仅限[分库模拟支付试点](data.md#经营看板迁移与回退)，先完成 Trade 034、只读查账和店主授权，启用 `TRADE_GROWTH_ENABLED=true` 并更新 Gateway。共享库没有此路由。只在 Trade RPC 设置 `TRADE_MERCHANT_ANALYSIS`，重启全部 Trade RPC 生效。设为 `local` 可离线分析，设为 `deepseek` 时通过密钥管理向该进程注入上述两项配置。地址默认 `https://api.deepseek.com`，只允许此地址或其 `/v1` 路径，可带末尾斜杠。缺少密钥、地址不合规或前置开关未开会阻止相应模式启动。切回 `local` 并撤去密钥可停止外发，设为 `off` 或留空则关闭接口，返回 503。
+
+使用试点店主会话 `OWNER_TOKEN`、所管门店 `SHOP_ID` 和上海自然日 `SHOP_DATE`（如 `2026-12-30`）。请求只接受日期，不接收查询参数、提示词或自报身份。请求头从标准输入传递。
+
+```bash
+printf 'Authorization: Bearer %s\n' "${OWNER_TOKEN:?请设置店主会话}" |
+  curl --silent --show-error --write-out '\nHTTP %{http_code}\n' -H @- -H 'Content-Type: application/json' \
+    --data "{\"date\":\"${SHOP_DATE:?请设置日期}\"}" \
+    "http://127.0.0.1:18888/merchant/shops/${SHOP_ID:?请设置门店}/analysis"
+```
+
+成功时 HTTP 200 且 `success=true`，`data` 含 `shopId`、`date`、`cutoff`、`simulated`、`source`、`fallback`、`summary`、`facts` 和按 `key` 引用事实的 `suggestions`。400 检查日期格式和请求体，401 需重新登录，403 核对店主授权及版本，422 超出[看板试点上限](payments.md#经营看板口径)须线下核账，503 检查开关及上游服务。[Trade](../internal/seckill/analysis.go)在调用前后复核店主权限，期间释放看板快照。
+
+| 口径 | 指标 |
+| --- | --- |
+| 发生日流水 | `net_cents` 收款减退款（分），`refunds` 成功退款笔数，`net_redemptions` 核销减撤销笔数 |
+| 当日领取的同批用户，截至快照 | `claimed_users` 领取、`paid_users` 成功付款、`redeemed_users` 核销的去重人数 |
+| 同批占比 | `pay_bps` 付款人数、`redeem_bps` 核销人数分别除以领取人数，按万分比向下取整 |
+
+**单日简报的外发条件。** 只有模拟看板日终后曝光已封账、数据完整一致、无支付差异和资金冲正、同批领取至少 10 人时，才允许调用模型。仅发送固定说明和上述八项键值，不传店铺、用户、日期、会话、订单或评论。每个店主跨店、跨副本共用 Redis 每 60 秒一次额度，单进程最多并发 4 次。服务预算 6 秒，[模型调用](../internal/merchantinsight/deepseek.go)最多 3 秒，不重试，固定 `deepseek-flash`，关闭思考，输出上限 256 token，响应体上限 32 KiB。合成命令独立于服务配额，每次显式调用都可能计费。
+
+`source=deepseek` 表示通过校验的 1 至 3 个中文问题。问题仅供核查，不能据此认定原因。`source=local` 时查看 `fallback`。如 `disabled` 表示本地模式，`unsealed`、`small_sample` 或 `differences` 需先核对数据，`rate_limited` 或 `busy` 可稍后再查，`timeout`、`unavailable` 或 `rejected` 表示超时、调用不可用或结果未通过校验。不要记录模型原文或上游错误正文。
+
+#### 商家工作台
+
+在本地 Gateway 打开 [商家工作台](http://127.0.0.1:18888/merchant/assistant)。静态页面默认展示合成示例，读取试点数据需要店主身份。选择“连接门店”，填写门店 ID、截止日期和店主访问令牌，再点“读取看板”。会话只交给受信任的本机或 HTTPS 同源 Gateway，切勿填写模型密钥。读取历史用 `GET /merchant/shops/:id/analysis/history?date=YYYY-MM-DD`，与简报使用相同的店主权限和分析开关。读取历史不调用模型。“生成单日分析”使用上面的 POST 接口，在 `deepseek` 模式下可能计费。
+
+[历史查询](../internal/seckill/analysis_history.go)以所选上海自然日为末日，返回 `data.days` 内按日期升序的连续八天。每项含 `date`、`fallback` 和 `facts`。未封账、存在差异或冲正、数据缺失或矛盾、领取不足十人都会留下缺口。缺口不补零，也不导出。点击趋势图中的日期可切换概览，支持较前日、较上周同日比较。比较两天时先看两边是否都有数据，基期不为正时不计算相对变化。同一用户可能多日领券，请勿跨日相加当作去重人数。
+
+**连续提问。** 可查上表八项指标、单日概览和转化漏斗。可比较前日或上周同日，查询截至所选日的近三天、近七天或完整八天的趋势与极值。极值列出并列日期。仅当范围内每天都合格时，才可计算净收款、成功退款笔数、净核销的累计或日均。去重人数和比率不能跨日相加。展开简报中的排查问题可查看跟进步骤，例如按券种和原订单日期核对退款记录。简报和历史快照分别取数，比较前先核对截止时间。
+
+**问答数据边界。** 本地模式由浏览器匹配规则，问题不离开页面。开启 AI 后，帮助和指标定义等仍由本地回答。需要模型识别时只发送当前中文短问题和可选的上轮查询条件，不附历史原文、店主身份、门店、订单、快照或试算表单。请输入 1 至 120 字的经营问题，勿输入姓名、电话、凭据、交易明细或成本等敏感内容。过滤规则无法识别所有敏感信息。[模型只返回指标、操作和时间范围](../internal/merchantinsight/question.go)，浏览器用当前快照计算，并在答案旁注明日期和指标。排查方向不代表原因。
+
+**试点问答开关。** 在 `TRADE_MERCHANT_ANALYSIS=deepseek` 前提下，为 Trade RPC 设置 `TRADE_MERCHANT_QA_ENABLED=true`，重启所有实例。留空或设为 `false` 并重启可单独关闭问答接口。切回 `local` 或 `off` 前须同时关闭问答开关。店主连接后勾选 AI 才会请求 `POST /merchant/shops/:id/analysis/question`。[Trade](../internal/seckill/analysis_question.go)在识别前后核验店主授权版本，每位店主跨门店和副本共用每 60 秒 6 次额度，与单日简报分开。每进程最多并发 4 次问答，模型调用最多 3 秒。400 请缩短问题并移除敏感信息，401 或 403 请核对身份后重新连接，429 请稍后再问，503 请检查开关和模型可用性。限流或模型不可用时页面会标注回退到本地规则。
+
+**单券试算。** [计算器](../internal/merchantdesk/tools.js)界面按元和百分数输入，内部使用整数分和基点，100 基点等于 1%。输入正售价、单券成本、比例费率、一次性固定费用和目标利润率。费率和目标利润率各限 0 至 100%，请按本店条件填写。单券贡献等于售价减去向上取整至分的手续费和单券成本。固定费用单独摊销，保本销量为固定费用除以单券贡献后向上取整。固定费用为零时需要摊销的销量为零，仍需看单券贡献是否为正。有固定费用且单券贡献不为正时，当前售价无法收回固定费用。
+
+保本价和目标价都按正整数分求最低售价。先按比例公式向上取整，再逐分代回实际扣费规则，确保单券贡献占售价的比例达到目标。保本价按目标为零计算。费率与目标之和超过 100% 时不可达。恰好 100% 时仅零成本可达，取手续费恰好整分的最小正售价。例如售价 39.90 元、单券成本 22 元、费率 5%、固定费用 800 元、目标利润率 20%，单券贡献 15.90 元，保本价 23.16 元，需摊销 51 张，目标售价 29.34 元。试算不会改动在售券。
+
+**在本机预检 SQLBot 文件。** 导出的 UTF-8 CSV 只有 `date` 和上表八个整数列，按日期升序，最多八行数据。没有合格日时不能导出。CSV 含经营汇总，请按本店数据权限保管。可选的[预检脚本](../scripts/merchant_sqlbot.py)已用 Python 3.13.11、pandas 2.3.3 和仓库外的 [SQLBot 固定版本](https://github.com/dataease/SQLBot/tree/df51643e774d49c5d1c08e6f9e6cea7951c52be7) 验证。将 `SQLBOT_ROOT` 指向该源码根目录，`MERCHANT_CSV` 指向浏览器下载的文件。
+
+```bash
+python3 -I scripts/merchant_sqlbot.py --sqlbot-root "${SQLBOT_ROOT:?请指定 SQLBot 源码根目录}" "${MERCHANT_CSV:?请指定导出文件}"
+```
+
+脚本核验 `backend/apps/datasource/utils/excel.py` 的 SHA-256，调用原版预览和读取函数，按日期和八个整数列核对内容。不会上传、联网或打印行数据。退出码 0 且显示“预检通过”代表本地解析一致。失败先核对版本、换行格式、依赖和原始导出文件，不要跳过校验。
+
+若另有获准使用的 SQLBot 实例，可参照[官方导入步骤](https://www.dataease.cn/sqlbot/v1/user_manual/datasource_excel.html)新建“本地 Excel/CSV”数据源，选择文件并命名，在预览中确认 `date` 为日期、其余列为整数。创建后可在智能问数中尝试以下问题。先核对数据及模型外发授权，预检不需要这一步。
+
+- 哪一天的净收款最高？按 `net_cents` 除以 100 换算成元，并列出并列日期。
+- 请按日期展示付款率和核销率，将 `pay_bps`、`redeem_bps` 分别除以 100 后加百分号，缺测日期不要补零。
+
+#### 叮咚买菜公开数据离线问答
+
+在仓库根目录使用 Go 1.27.1、Python 3.11 以上版本和 PyArrow 23.0.1。数据来自叮咚买菜 [FreshRetailNet-50K 固定版本](https://huggingface.co/datasets/Dingdong-Inc/FreshRetailNet-50K/tree/c374e85975c82816c495acfa904cc55ab14a47d3)，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 聚合改编，分享时保留署名、链接与改编说明。下载需要网络，之后的导入和问答可离线运行，无需数据库或密钥。
+
+```bash
+out=../runtime/public-sim/retail
+mkdir -p "$out"
+base=https://huggingface.co/datasets/Dingdong-Inc/FreshRetailNet-50K/resolve/c374e85975c82816c495acfa904cc55ab14a47d3/data
+for split in train eval; do
+  curl --fail --location --proto '=https' "$base/$split.parquet" -o "$out/$split.parquet"
+done
+python3 -B scripts/public_retail.py "$out"
+go run ./cmd/merchant-brief -dataset "$out/retail.json" -html "$out/merchant-public.html"
+```
+
+打开 `merchant-public.html`，先问“近三天销量怎么样？”，再问“哪天最高？”或“那折扣呢？”。选中图上的日期可切换当天数据并清空追问。默认选截止 2024-07-02 的八天，取覆盖商品种类最多的匿名店，并列时取编码最小者。要换店和日期，可用以下命令。匿名编码范围为 0 至 897，截止日范围为 2024-04-04 至 2024-07-02。
+
+```bash
+python3 -B scripts/public_retail.py "$out" --store-id 0 --end 2024-04-04 --output "$out/alternate"
+go run ./cmd/merchant-brief -dataset "$out/alternate/retail.json" -html "$out/alternate/merchant-public.html"
+```
+
+[转换器](../scripts/public_retail.py)检查两个文件的 SHA-256 和每天相同的商品集合，拒绝重复或缺失的商品日记录。输出 `stats.json` 留存匿名店号供复核，`report.md` 说明筛选与统计口径，页面只接收八日汇总。[导入入口](../cmd/merchant-brief/main.go)检查结构、日期和指标范围，拒绝联网模式及未知字段。校验失败先重新下载固定版本、核对日期和编码，勿把上次生成的文件当作新结果。
+
+- 销量指数加总归一化销量。[数据方说明](https://github.com/Dingdong-Inc/frn-50k-baseline/issues/6#issuecomment-6076889211)未提供单价或收入，无法还原件数、净收款或核销率。
+- 缺货商品数统计 06:00 至 22:00 出现缺货的商品种类。问“哪天缺货最严重？”按各商品缺货时长之和比较，单位为商品小时。
+- 平均折扣率按商品等权计算，100% 表示原价，折扣商品数统计 `discount < 1` 的商品。[平台活动标记](https://github.com/Dingdong-Inc/frn-50k-baseline/issues/7)不用于推断单品促销。导出为独立七列 CSV，不能使用上文的 SQLBot 券业务预检脚本。
+
+**2027-01-01 离线验证。** 读取训练集 450 万行和评估集 35 万行，覆盖 18 城、898 店、865 种商品。默认匿名店 2024-06-25 至 07-02 每天 164 种商品，共 1,312 条观测。近三日销量指数依次为 290.010、185.910、220.540，最高日为 06-30。八日内 07-02 缺货时长最多，共 729 商品小时，涉及 97 种商品。另测 2024-03-28 至 04-04 的匿名店 0，每天 74 种商品。在装有 Playwright 和 Chromium 的环境中，运行 `python3 -B scripts/test_public_retail_browser.py "$out"`，再将参数换为 `"$out/alternate"`。两份页面均通过 1280 与 375 像素视口的[离线问答、趋势、拒答及 CSV 逐行核对](../scripts/test_public_retail_browser.py)。样本不代表全店或全部城市，未调用外部模型。
+
+#### 单店分析验证记录
+
+**2027-01-01 两轮合成问答。** Playwright 驱动 Chromium 打开本机 `-chat` 页面并勾选 AI，实际调用 DeepSeek Flash 两次，均返回 HTTP 200。首问“过去三天店里一共净收了多少钱？”识别为 `net_cents / sum / last3`，浏览器算出 5,405.00 元。追问“其中哪天最多？”识别为 `net_cents / max / last3`，沿用三天范围，页面显示 6 月 13 日最高，1,920.00 元。此项验证了模型识别、上下文延续和本地答案模板，未连接真实店主或生产看板。
+
+**2026-12-31 工作台与导出验证。** Node.js 24.14.0 通过 [5 项试算和 CSV 测试](../internal/merchantdesk/tools_test.mjs)。设置 `SQLBOT_ROOT` 后 [4 项预检测试](../scripts/test_merchant_sqlbot.py)均通过，包含原版 SQLBot 读取器。Chromium 已通过桌面和手机视口的离线回归。HTTPS 模拟网关验证了切换门店收到 403 时清空旧数据、仅点击“生成单日分析”才请求分析接口。未使用真实店主会话联调。浏览器导出一份合成 CSV，8 日 × 8 项指标与 SQLBot 预览和读取结果逐行一致，未上传文件、部署 SQLBot 或验证在线问数。
+
+```bash
+node --test internal/merchantdesk/tools_test.mjs
+SQLBOT_ROOT="${SQLBOT_ROOT:?请指定 SQLBot 源码根目录}" python3 -B scripts/test_merchant_sqlbot.py
+```
+
+另可在已安装 Playwright、Chromium 且 Go 依赖已缓存的环境运行 [浏览器回归](../scripts/test_merchant_desk.py) `python3 scripts/test_merchant_desk.py`。可通过 `MERCHANT_DESK_HTML` 指定已有合成页，`MERCHANT_DESK_CHROMIUM` 指定本机浏览器。检查桌面与移动用例均通过且无跳过。
+
+**2026-12-31 合成验证。** Go 1.27.1、SDK v1.5.0，本地命令对同一组合成指标发起两次付费请求，均收到并展示问题。首次有一问越出单店范围，随后收紧提示词和校验。复验一次通过，模型提示按券面额核查已付未核销用户。合成样本领取 120 人、付款 78 人、核销 30 人，付款率 65%、核销率 25%。随后使用相同样本追加一次 `-deepseek -html` 付费请求，成功生成包含三个排查问题的离线网页。三次调用均通过命令行完成，不计入 Gateway 和 Trade RPC 的服务测试。真人效果、生产数据和生产部署均未验证。
+
+**2026-12-31 Trade 服务验证。** MySQL 8.0.33 关闭网络，仅通过独立 Unix 套接字连接，Trade 迁移至 034。`TestAnalysisHistoryTrade`、`TestAnalyzeShopTrade`、`TestDashboardTrade` 通过 3/3，覆盖店主读取、店员拒绝、授权版本变化、跨年、小样本和未封账。两笔支付合并为一次批量查账，使用测试替身，未连接真实 Payment 或外部模型。
+
+**2027-01-01 八日查询复验。** 同样使用独立 MySQL 8.0.33 和 Trade 034。[逐日对照测试](../internal/seckill/analysis_history_test.go)在同一事务读取会话计数 `Com_select`，曝光与封账从 16 条查询降到 2 条。按上海自然日分组并在每天内去重，跨年、同一用户跨天、日界与截止时刻、零曝光和缺封账均与逐日结果一致。该计数只覆盖曝光与封账。单日报告另验证了上海日终前拒收模型结论，模型调用异常时返回本地简报。
 
 ### 本地活动审批与助手联调
 

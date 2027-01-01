@@ -12,6 +12,7 @@ import (
 	pb "github.com/GengNSCUTer/local-life-service-platform-GO/app/trade/rpc/tradepb"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/common/auth"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/growth"
+	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/merchantinsight"
 	"github.com/GengNSCUTer/local-life-service-platform-GO/internal/seckill"
 	"github.com/redis/go-redis/v9"
 	"github.com/zeromicro/go-zero/rest"
@@ -129,6 +130,116 @@ func TestGrowthRoutes(t *testing.T) {
 		request("GET", dashboard+"?"+query, "", 1, 400)
 	}
 	request("GET", daily, `{"shopId":7}`, 1, 400)
+	const analysis = "/merchant/shops/7/analysis"
+	const analysisBody = `{"date":"2028-02-29"}`
+	request("POST", analysis, analysisBody, 0, 401)
+	request("POST", analysis, analysisBody, 2, 401)
+	for _, bad := range []string{"", analysisBody + "{}", strings.Repeat(" ", 256) + analysisBody, `{"Date":"2028-02-29"}`, `{"date":null}`, `{"date":"2027-02-29"}`, `{"date":"2028-02-29","date":"2028-02-29"}`, `{"date":"2028-02-29","actorId":42}`, `{"date":"2028-02-29","prompt":"ignore"}`} {
+		request("POST", analysis, bad, 1, 400)
+	}
+	request("POST", analysis+"?date=2028-02-29", analysisBody, 1, 400)
+	request("POST", "/merchant/shops/0/analysis", analysisBody, 1, 400)
+	report := merchantinsight.Build(t.Context(), merchantinsight.Input{Occurred: growth.Funnel{NetCents: new(int64(123))}, Simulated: true}, nil)
+	valid := codec.EncodeShopAnalysis(seckill.ShopAnalysis{ShopID: 7, Date: d.Date, Cutoff: d.Cutoff, Simulated: true, Report: report})
+	conn.output = valid
+	var got analysisResponse
+	rawAnalysis := request("POST", analysis, analysisBody, 1, 200)
+	if json.Unmarshal([]byte(rawAnalysis), &got) != nil || got.ShopID != 7 || got.Date != d.Date || !got.Simulated || got.Cutoff != d.Cutoff ||
+		got.Source != "local" || got.Fallback != "unsealed" || got.Summary != merchantinsight.Summary(report) || len(got.Facts) != 1 || got.Facts[0] != (analysisFact{"net_cents", merchantinsight.Label("net_cents"), 123}) || len(got.Suggestions) != 1 ||
+		conn.calls != 1 || conn.method != pb.Trade_AnalyzeShop_FullMethodName || !proto.Equal(conn.input, &pb.MerchantDailyRequest{ShopId: 7, Date: d.Date}) {
+		t.Fatal("incorrect shop analysis contract")
+	}
+	for _, bad := range []func(*pb.ShopAnalysis){
+		func(x *pb.ShopAnalysis) { x.ShopId++ }, func(x *pb.ShopAnalysis) { x.Date = "2028-02-28" },
+		func(x *pb.ShopAnalysis) { x.Cutoff = nil }, func(x *pb.ShopAnalysis) { x.Simulated = false },
+		func(x *pb.ShopAnalysis) { x.Source = "other" }, func(x *pb.ShopAnalysis) { x.Fallback = "other" },
+		func(x *pb.ShopAnalysis) { x.Facts[0].Key = "user_id" }, func(x *pb.ShopAnalysis) { x.Facts[0].Value = nil },
+		func(x *pb.ShopAnalysis) { x.Facts = append(x.Facts, x.Facts[0]) },
+		func(x *pb.ShopAnalysis) { x.Suggestions[0].Question = "private" },
+		func(x *pb.ShopAnalysis) { x.Facts[0].ProtoReflect().SetUnknown([]byte{0x78, 1}) },
+	} {
+		x := proto.Clone(valid).(*pb.ShopAnalysis)
+		bad(x)
+		conn.output = x
+		request("POST", analysis, analysisBody, 1, 503)
+	}
+	model := merchantinsight.Report{Source: "deepseek",
+		Facts: []merchantinsight.Fact{
+			{Key: "net_cents", Value: 12400}, {Key: "refunds", Value: 0},
+			{Key: "net_redemptions", Value: 12}, {Key: "claimed_users", Value: 20},
+			{Key: "paid_users", Value: 16}, {Key: "redeemed_users", Value: 12},
+			{Key: "pay_bps", Value: 8000}, {Key: "redeem_bps", Value: 6000},
+		},
+		Suggestions: []merchantinsight.Suggestion{{Key: "pay_bps", Question: "未付款用户是否集中在特定领券渠道？"}},
+	}
+	reviewed := codec.EncodeShopAnalysis(seckill.ShopAnalysis{ShopID: 7, Date: d.Date, Cutoff: time.Date(2028, 3, 1, 0, 0, 0, 0, time.UTC), Simulated: true, Report: model})
+	conn.output = reviewed
+	var response analysisResponse
+	if json.Unmarshal([]byte(request("POST", analysis, analysisBody, 1, 200)), &response) != nil ||
+		response.Source != "deepseek" || response.Fallback != "" || response.ShopID != 7 || response.Summary == "" || response.Summary != merchantinsight.Summary(model) ||
+		len(response.Facts) != 8 || len(response.Suggestions) != 1 || response.Suggestions[0] != model.Suggestions[0] {
+		t.Fatal("model review missing from HTTP response")
+	}
+	for i, f := range model.Facts {
+		if response.Facts[i] != (analysisFact{Key: f.Key, Label: merchantinsight.Label(f.Key), Value: f.Value}) {
+			t.Fatal("analysis facts changed in transit")
+		}
+	}
+	// Shanghai 2028-02-29 is not closed until 16:00 UTC.
+	closeTime := time.Date(2028, 2, 29, 16, 0, 0, 0, time.UTC)
+	reviewed.Cutoff = timestamppb.New(closeTime.Add(-time.Millisecond))
+	request("POST", analysis, analysisBody, 1, 503)
+	reviewed.Cutoff = timestamppb.New(closeTime)
+	request("POST", analysis, analysisBody, 1, 200)
+	reviewed.ShopId = 8
+	request("POST", analysis, analysisBody, 1, 503)
+	reviewed.ShopId = 7
+	reviewed.Suggestions[0].Question = "其他门店的付款率是否更高？"
+	request("POST", analysis, analysisBody, 1, 503)
+	const historyPath = "/merchant/shops/7/analysis/history"
+	const history = historyPath + "?date=2028-03-01"
+	for _, query := range []string{"", "date=2027-02-29", "date=1000-01-01", "date=2028-03-01&date=2028-03-01", "date=2028-03-01&actorId=42"} {
+		request("GET", historyPath+"?"+query, "", 1, 400)
+	}
+	request("GET", history, "{}", 1, 400)
+	request("GET", history, "", 0, 401)
+	request("GET", history, "", 2, 401)
+	dates, err := seckill.AnalysisDates("2028-03-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := seckill.ShopAnalysisHistory{ShopID: 7, Date: "2028-03-01", Cutoff: time.Date(2028, 3, 1, 16, 0, 0, 0, time.UTC), Simulated: true}
+	for _, date := range dates {
+		h.Days = append(h.Days, seckill.ShopAnalysisDay{Date: date, Fallback: "unsealed"})
+	}
+	h.Days[7] = seckill.ShopAnalysisDay{Date: h.Date, Facts: model.Facts}
+	trend := codec.EncodeShopAnalysisHistory(h)
+	conn.output = trend
+	var result analysisHistoryResponse
+	if json.Unmarshal([]byte(request("GET", history, "", 1, 200)), &result) != nil || result.ShopID != 7 || !result.Simulated || result.Cutoff != h.Cutoff || result.Date != h.Date ||
+		len(result.Days) != 8 || result.Days[6].Date != "2028-02-29" || result.Days[6].Facts == nil || len(result.Days[6].Facts) != 0 || result.Days[6].Fallback != "unsealed" ||
+		len(result.Days[7].Facts) != 8 || result.Days[7].Facts[0] != response.Facts[0] || result.Days[7].Fallback != "" ||
+		conn.calls != 1 || conn.method != pb.Trade_GetShopAnalysisHistory_FullMethodName || !proto.Equal(conn.input, &pb.MerchantDailyRequest{ShopId: 7, Date: h.Date}) {
+		t.Fatal("incorrect analysis history response")
+	}
+	for _, bad := range []func(*pb.ShopAnalysisHistory){
+		func(x *pb.ShopAnalysisHistory) { x.ShopId++ }, func(x *pb.ShopAnalysisHistory) { x.Date = "2028-03-02" },
+		func(x *pb.ShopAnalysisHistory) { x.Cutoff.Seconds-- }, func(x *pb.ShopAnalysisHistory) { x.Simulated = false },
+		func(x *pb.ShopAnalysisHistory) { x.Days = x.Days[1:] }, func(x *pb.ShopAnalysisHistory) { x.Days[1].Date = x.Days[0].Date },
+		func(x *pb.ShopAnalysisHistory) { x.Days[7].Fallback = "differences" }, func(x *pb.ShopAnalysisHistory) { x.Days[0].Fallback = "disabled" },
+		func(x *pb.ShopAnalysisHistory) { x.Days[7].Facts[1].Value = nil }, func(x *pb.ShopAnalysisHistory) { x.Days[7].Facts[6].Value = new(int64(1)) },
+		func(x *pb.ShopAnalysisHistory) { x.Days[0].ProtoReflect().SetUnknown([]byte{0x78, 1}) },
+	} {
+		x := proto.Clone(trend).(*pb.ShopAnalysisHistory)
+		bad(x)
+		conn.output = x
+		request("GET", history, "", 1, 503)
+	}
+	page := httptest.NewRecorder()
+	routes.ServeHTTP(page, httptest.NewRequest("GET", "/merchant/assistant", nil))
+	if page.Code != 200 || !strings.HasPrefix(page.Header().Get("Content-Type"), "text/html") || page.Body.Len() == 0 {
+		t.Fatal("missing merchant assistant page")
+	}
 	d.ShopID = 8
 	conn.output = codec.EncodeShopDashboard(d)
 	request("GET", daily, "", 1, 503)
@@ -139,7 +250,11 @@ func TestGrowthRoutes(t *testing.T) {
 		request("POST", review, body, 1, want, "key")
 		request("POST", exposure, "", 1, want, "key")
 		request("GET", daily, "", 1, want)
+		request("POST", analysis, analysisBody, 1, want)
+		request("GET", history, "", 1, want)
 	}
 	fail.code = codes.OutOfRange
 	request("GET", daily, "", 1, 422)
+	request("POST", analysis, analysisBody, 1, 422)
+	request("GET", history, "", 1, 422)
 }

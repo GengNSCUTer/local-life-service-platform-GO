@@ -1,0 +1,10 @@
+<button id="disconnect" hidden>断开连接</button>
+<button class="primary" id="open">连接门店</button>
+<dialog id="login">
+<form id="auth" autocomplete="off">
+<h2>连接门店</h2><p>读取截止所选日期的 8 天试点数据。凭证只保留在当前页面内存中。</p>
+<label>门店 ID<input id="shopid" inputmode="numeric" required pattern="[1-9][0-9]{0,19}" maxlength="20"></label>
+<label>截止日期（上海时间）<input type="date" id="end" required></label>
+<label>店主访问令牌<input id="token" type="password" required autocomplete="off" maxlength="2048"></label>
+<div class="row"><button type="button" id="close">取消并清空</button><button class="primary">读取看板</button></div>
+</form></dialog>

@@ -308,3 +308,27 @@ profile-sync review --id 42 --operator oncall --reason '已核对原始事件'
 MYSQL_BIN_DIR=/path/to/mysql/bin REDIS_BIN_DIR=/path/to/redis/bin KAFKA_BIN_DIR=/path/to/kafka/bin \
   scripts/stage7-local.sh microservices-db
 ```
+
+## 上海餐饮门店公开样本
+
+**© [OpenStreetMap 贡献者](https://www.openstreetmap.org/copyright)**。使用 Geofabrik [上海 2026-01-01 快照](https://download.geofabrik.de/asia/china/shanghai/shanghai-260101.osm.pbf)。筛选、映射后的门店数据和种子 SQL 也按 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) 开放。再发布时保留署名、来源与许可链接，按同一许可提供衍生数据库或重建所需的修改。门店信息来自众包快照，未核实营业状态。模拟券与商家无关。
+
+[转换脚本](../scripts/public_shops.py) 仅取上海中心片区 WGS84 经度 121.42 至 121.54、纬度 31.18 至 31.27 内的餐厅节点。名称优先取 `name:zh`，缺失时取 `name`。名称和街道必须含汉字，门牌号必填。城市标签存在时须指向上海。用街道和门牌拼接地址，仅给纯数字门牌补“号”。保留 OSM 节点 ID，经度写入 `x`、纬度写入 `y`，无坐标偏移。统一归入“上海餐饮”，不导入图片、联系方式和商户经营数据，表中销量等默认值无统计意义。
+
+在仓库根目录用普通用户运行。转换需要 Python 3.11 以上和 `osmium==4.2.0`。联测需要 Linux、MySQL 8、支持 GEOSEARCH 的 Redis、项目 Go 工具链和已缓存的 Go 依赖。将两个二进制目录变量设为实际路径。以下输出目录仅用于此次演练，别把数据提交到仓库。
+
+```bash
+out=../runtime/public-sim/shops
+mkdir -p "$out"
+curl -fL https://download.geofabrik.de/asia/china/shanghai/shanghai-260101.osm.pbf -o "$out/shanghai-260101.osm.pbf"
+python3 -m venv "$out/venv"
+"$out/venv/bin/python" -m pip install osmium==4.2.0
+python3 -B -m unittest scripts.test_public_shops
+"$out/venv/bin/python" scripts/public_shops.py "$out/shanghai-260101.osm.pbf" "$out"
+MYSQL_BIN_DIR=/path/to/mysql/bin REDIS_BIN_DIR=/path/to/redis/bin \
+  "$out/venv/bin/python" scripts/public_shops_verify.py "$out/shanghai-260101.osm.pbf" "$out"
+```
+
+转换前校验固定 SHA-256，内容变化会停止。历史文件不可用时使用已保存的同一快照，不可直接换成 `latest`。输出 `shops.json` 含筛选统计和文件摘要，`shops.sql` 只在当前库为 `hmdp_public_shops` 且店铺、分类、GEO 版本三表为空时插入。只在新建隔离库、无并发写入的情况下执行。[联测脚本](../scripts/public_shops_verify.py) 自动重建相同种子，启动临时 MySQL、三个独立 Redis，仅通过私有 Unix 套接字访问。公开门店和既有 Shop 测试分库，公开门店、Shop 测试、验证码分别用独立缓存。运行结束自动关闭实例并移除临时目录。失败时检查依赖、文件摘要和用例输出，修正后重新运行即可。
+
+2027-01-01 在 Go 1.27.1、MySQL 8.0.33、Redis 7.2.11 上实测。3,898 个餐厅节点中排除窗口外 2,610 个、无中文名 640 个、缺街道或门牌 507 个、无中文街道 5 个。余下 136 个中 43 个没有城市标签，按窗口补上海市。错误库、首次导入、重复导入分别新增 0、136、0 行。搜索“南翔馒头”返回南翔馒头店，详情为上海市豫园路85号。[服务用例](../internal/shop/public_shops_test.go) 在其 5 公里内核对了 97 个点的顺序和距离，每页最多 5 条，共 20 页，第 21 页为空。普通券子用例检查创建、幂等重放、按店查询和不存在店铺拒绝后回滚。成功标志为 `PASS: isolated servers stopped and data removed`。独立的 `stage7-local.sh nearby` 使用合成样本，不能用其吞吐或分页数描述上海数据。

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="@policy@">
+<title>商家经营工作台</title>
+<style>@css@</style>
+</head>
+<body>
+<header><div class="wrap bar">
+<a class="brand" href="#top"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#087968"/><path d="M8 17L11 10H25L28 17M10 20V26H26V20M8 17Q11 23 15 17Q18 23 21 17Q25 23 28 17" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/><path d="M17 22H21V27H17Z" fill="#fff"/></svg>商家工作台</a>
+<nav><a href="#chat">问问数据</a><a href="#top">经营概览</a><a href="#review">经营助手</a><a href="#calculator">活动试算</a></nav>
+<div class="right">@form@<span id="mode">离线演示</span></div>
+</div></header>
+<main id="top" class="wrap">
+<div id="notice" role="alert" hidden></div>
+<div id="dashboard">
+<div class="row title"><div><div class="flex"><h1 id="shop"></h1><span id="demo" class="badge"></span></div><p id="snapshot"></p></div>
+<div class="flex choices"><label class="field"><svg class="icon" viewBox="0 0 24 24"><path d="M4 6H20V21H4ZM4 11H20M8 3V8M16 3V8"/></svg><select aria-label="查看经营日" id="day"></select></label>
+<button id="download" title="导出全部合格日期，供 SQLBot 文件数据源使用"><svg class="icon" viewBox="0 0 24 24"><path d="M12 3V16M7 11L12 16L17 11M4 16V21H20V16"/></svg>导出 CSV</button></div></div>
+<section id="chat">
+<div class="row"><div class="flex"><h2><svg class="icon" viewBox="0 0 24 24"><path d="M5 4H19Q22 4 22 7V15Q22 18 19 18H11L5 22V18Q2 18 2 15V7Q2 4 5 4ZM7 9H17M7 13H13"/></svg>问问数据</h2><span id="chatSource" class="badge">本地解答</span></div>
+<div class="flex"><label id="aiOption" hidden><input type="checkbox" id="ai"> 使用 DeepSeek 理解问题</label><button id="clear" type="button">清空对话</button></div></div>
+<p id="privacy"></p>
+<div id="conversation" role="log" aria-label="问答记录" aria-live="polite"></div>
+<form id="ask" class="flex"><input required id="query" maxlength="120" placeholder="例如，最近三天净收款怎么样？" aria-label="经营问题" autocomplete="off"><button class="primary" id="send">提问</button><button type="button" id="cancel" hidden>取消</button></form>
+<div role="status" id="chatStatus"></div>
+<div id="examples"></div>
+</section>
+<div class="row subhead"><h2>单日经营概览</h2><div id="comparison" class="switch"><button data-lag="1" aria-pressed="true">较前日</button><button data-lag="7" aria-pressed="false">较上周同日</button></div></div>
+<p id="warning" role="status" hidden></p>
+<div id="cards"></div>
+<div class="grid">
+<section><div class="row"><h2>经营趋势</h2><select id="metric" aria-label="趋势指标"></select></div>
+<div class="row meta"><span id="period"></span><span id="hover"></span></div>
+<div id="chart"></div>
+<div class="row meta chartnote"><span>选择数据点查看当日概览</span><span id="gaps"></span></div></section>
+<section><div class="row"><h2>领券转化</h2><span class="muted" id="fdate"></span></div><p id="funnelTitle">同批领券用户 · 按人数去重</p><div id="funnel"></div><p class="fine" id="funnelNote">同批按原订单创建日归组，统一跟踪到看板截止，较早批次有更多核销时间。</p></section>
+</div>
+<div id="review">
+<section class="insight"><div class="row"><h2><svg class="icon" viewBox="0 0 24 24"><path d="M10 3Q11 12 20 13Q11 14 10 23Q9 14 1 13Q9 12 10 3ZM19 1V8M15.5 4.5H22.5"/></svg>经营助手</h2><span class="badge" id="source"></span></div>
+<div id="analysis" aria-live="polite"></div><button id="analyze" class="primary" hidden>生成单日分析</button></section>
+
+</div>
+</div>
+<section id="calculator"><div class="row"><h2 id="calculatorTitle">活动保本试算</h2><span class="muted">独立假设 · 不会发布活动</span></div>
+<form id="costs">
+<label>单券售价（元）<input value="39.9" type="number" step=".01" min=".01" required></label>
+<label>单券成本（元）<input value="22" type="number" step=".01" min="0" required></label>
+<label>平台费率（%）<input value="5" type="number" step=".01" min="0" max="100" required></label>
+<label>固定成本（元）<input value="800" type="number" step=".01" min="0" required></label>
+<label>目标利润率（%）<input value="20" type="number" step=".01" min="0" max="100" required></label>
+</form><div id="results" role="status"></div>
+<p>单券净贡献按比例扣费后向下取整至分，单券保本价和目标价不摊固定成本，价格与销量向上取整。固定成本为零时无需回收固定成本，不代表单券盈利。</p></section>
+<footer><details><summary>指标口径与 SQLBot 导出</summary><p id="basis">上海自然日。净收款为发生日收款减退款，净核销为发生日核销减撤销。两者都可能为负。同批付款率和核销率均以领取人数为分母，按万分比向下取整。</p>
+<p id="exportNote">CSV 仅含合格日的日期和八项指标。可在 SQLBot 中手动导入为文件数据源，金额单位为分，比例单位为万分比。请妥善保管导出的文件。</p></details>
+<details><summary>开源组件与许可</summary><p>趋势计算移植自 Rill，单券试算移植自 Nexscope。源文件与修改说明见本页脚本。</p><h3>Rill · Apache 2.0</h3><pre>@rill@</pre><h3>Nexscope · MIT</h3><pre>@nexscope@</pre></details></footer>
+</main>
+<script>@script@</script>
+</body></html>

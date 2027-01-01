@@ -169,7 +169,7 @@ func (r *compatRouter) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	nearbyRoute := requestPath == "/nearby-vouchers"
 	shopRoute := nearbyRoute || requestPath == "/shop" || strings.HasPrefix(requestPath, "/shop/") || requestPath == "/shop-type/list"
 	tradeRoute := nearbyRoute || requestPath == "/voucher" || strings.HasPrefix(requestPath, "/voucher/") || requestPath == "/voucher-order" || strings.HasPrefix(requestPath, "/voucher-order/") ||
-		strings.HasPrefix(requestPath, "/experiments/") || strings.HasPrefix(requestPath, "/merchant/") || requestPath == "/restock-alerts" || strings.HasPrefix(requestPath, "/restock-alerts/")
+		strings.HasPrefix(requestPath, "/experiments/") || (strings.HasPrefix(requestPath, "/merchant/") && requestPath != "/merchant/assistant") || requestPath == "/restock-alerts" || strings.HasPrefix(requestPath, "/restock-alerts/")
 	socialRoute := requestPath == "/blog" || strings.HasPrefix(requestPath, "/blog/") || strings.HasPrefix(requestPath, "/follow/") ||
 		requestPath == "/messages" || strings.HasPrefix(requestPath, "/messages/")
 	mediaRoute := requestPath == "/media/images"

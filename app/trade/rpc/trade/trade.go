@@ -14,6 +14,8 @@ import (
 )
 
 type (
+	AnalysisFact                   = tradepb.AnalysisFact
+	AnalysisSuggestion             = tradepb.AnalysisSuggestion
 	AvailableVoucher               = tradepb.AvailableVoucher
 	BatchAvailableVouchersRequest  = tradepb.BatchAvailableVouchersRequest
 	BatchAvailableVouchersResponse = tradepb.BatchAvailableVouchersResponse
@@ -67,7 +69,12 @@ type (
 	RestockSubscription            = tradepb.RestockSubscription
 	Review                         = tradepb.Review
 	ReviewSummary                  = tradepb.ReviewSummary
+	ShopAnalysis                   = tradepb.ShopAnalysis
+	ShopAnalysisDay                = tradepb.ShopAnalysisDay
+	ShopAnalysisHistory            = tradepb.ShopAnalysisHistory
 	ShopDashboard                  = tradepb.ShopDashboard
+	ShopQuestionIntent             = tradepb.ShopQuestionIntent
+	ShopQuestionRequest            = tradepb.ShopQuestionRequest
 	StaffAuthorization             = tradepb.StaffAuthorization
 	StartPaymentRequest            = tradepb.StartPaymentRequest
 	Submission                     = tradepb.Submission
@@ -116,6 +123,9 @@ type (
 		DraftCampaign(ctx context.Context, in *DraftCampaignRequest, opts ...grpc.CallOption) (*CampaignDraft, error)
 		PreviewCampaign(ctx context.Context, in *PreviewCampaignRequest, opts ...grpc.CallOption) (*CampaignPreview, error)
 		PublishCampaign(ctx context.Context, in *PublishCampaignRequest, opts ...grpc.CallOption) (*CampaignReceipt, error)
+		AnalyzeShop(ctx context.Context, in *MerchantDailyRequest, opts ...grpc.CallOption) (*ShopAnalysis, error)
+		GetShopAnalysisHistory(ctx context.Context, in *MerchantDailyRequest, opts ...grpc.CallOption) (*ShopAnalysisHistory, error)
+		InterpretShopQuestion(ctx context.Context, in *ShopQuestionRequest, opts ...grpc.CallOption) (*ShopQuestionIntent, error)
 	}
 
 	defaultTrade struct {
@@ -289,4 +299,19 @@ func (m *defaultTrade) PreviewCampaign(ctx context.Context, in *PreviewCampaignR
 func (m *defaultTrade) PublishCampaign(ctx context.Context, in *PublishCampaignRequest, opts ...grpc.CallOption) (*CampaignReceipt, error) {
 	client := tradepb.NewTradeClient(m.cli.Conn())
 	return client.PublishCampaign(ctx, in, opts...)
+}
+
+func (m *defaultTrade) AnalyzeShop(ctx context.Context, in *MerchantDailyRequest, opts ...grpc.CallOption) (*ShopAnalysis, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.AnalyzeShop(ctx, in, opts...)
+}
+
+func (m *defaultTrade) GetShopAnalysisHistory(ctx context.Context, in *MerchantDailyRequest, opts ...grpc.CallOption) (*ShopAnalysisHistory, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.GetShopAnalysisHistory(ctx, in, opts...)
+}
+
+func (m *defaultTrade) InterpretShopQuestion(ctx context.Context, in *ShopQuestionRequest, opts ...grpc.CallOption) (*ShopQuestionIntent, error) {
+	client := tradepb.NewTradeClient(m.cli.Conn())
+	return client.InterpretShopQuestion(ctx, in, opts...)
 }

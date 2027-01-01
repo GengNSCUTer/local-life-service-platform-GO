@@ -79,7 +79,7 @@ func TestGrowthNeverFallsBack(t *testing.T) {
 	r := &compatRouter{legacy: legacyFallback(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Fatal("private growth request forwarded to legacy")
 	}))}
-	for _, target := range []string{"/voucher-order/order/review", "/voucher-order/order/review/", "/voucher/8/exposure", "/merchant/shops/9/dashboard?date=2028-02-29"} {
+	for _, target := range []string{"/voucher-order/order/review", "/voucher-order/order/review/", "/voucher/8/exposure", "/merchant/shops/9/dashboard?date=2028-02-29", "/merchant/shops/9/analysis/question", "/merchant/shops/9/analysis/question/"} {
 		for _, method := range []string{"GET", "POST"} {
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, httptest.NewRequest(method, target, nil))

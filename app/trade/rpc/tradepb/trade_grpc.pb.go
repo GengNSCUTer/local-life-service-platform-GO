@@ -51,6 +51,9 @@ const (
 	Trade_DraftCampaign_FullMethodName           = "/hmdp.trade.v1.Trade/DraftCampaign"
 	Trade_PreviewCampaign_FullMethodName         = "/hmdp.trade.v1.Trade/PreviewCampaign"
 	Trade_PublishCampaign_FullMethodName         = "/hmdp.trade.v1.Trade/PublishCampaign"
+	Trade_AnalyzeShop_FullMethodName             = "/hmdp.trade.v1.Trade/AnalyzeShop"
+	Trade_GetShopAnalysisHistory_FullMethodName  = "/hmdp.trade.v1.Trade/GetShopAnalysisHistory"
+	Trade_InterpretShopQuestion_FullMethodName   = "/hmdp.trade.v1.Trade/InterpretShopQuestion"
 )
 
 // TradeClient is the client API for Trade service.
@@ -91,6 +94,9 @@ type TradeClient interface {
 	DraftCampaign(ctx context.Context, in *DraftCampaignRequest, opts ...grpc.CallOption) (*CampaignDraft, error)
 	PreviewCampaign(ctx context.Context, in *PreviewCampaignRequest, opts ...grpc.CallOption) (*CampaignPreview, error)
 	PublishCampaign(ctx context.Context, in *PublishCampaignRequest, opts ...grpc.CallOption) (*CampaignReceipt, error)
+	AnalyzeShop(ctx context.Context, in *MerchantDailyRequest, opts ...grpc.CallOption) (*ShopAnalysis, error)
+	GetShopAnalysisHistory(ctx context.Context, in *MerchantDailyRequest, opts ...grpc.CallOption) (*ShopAnalysisHistory, error)
+	InterpretShopQuestion(ctx context.Context, in *ShopQuestionRequest, opts ...grpc.CallOption) (*ShopQuestionIntent, error)
 }
 
 type tradeClient struct {
@@ -421,6 +427,36 @@ func (c *tradeClient) PublishCampaign(ctx context.Context, in *PublishCampaignRe
 	return out, nil
 }
 
+func (c *tradeClient) AnalyzeShop(ctx context.Context, in *MerchantDailyRequest, opts ...grpc.CallOption) (*ShopAnalysis, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ShopAnalysis)
+	err := c.cc.Invoke(ctx, Trade_AnalyzeShop_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) GetShopAnalysisHistory(ctx context.Context, in *MerchantDailyRequest, opts ...grpc.CallOption) (*ShopAnalysisHistory, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ShopAnalysisHistory)
+	err := c.cc.Invoke(ctx, Trade_GetShopAnalysisHistory_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tradeClient) InterpretShopQuestion(ctx context.Context, in *ShopQuestionRequest, opts ...grpc.CallOption) (*ShopQuestionIntent, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ShopQuestionIntent)
+	err := c.cc.Invoke(ctx, Trade_InterpretShopQuestion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // TradeServer is the server API for Trade service.
 // All implementations must embed UnimplementedTradeServer
 // for forward compatibility.
@@ -459,6 +495,9 @@ type TradeServer interface {
 	DraftCampaign(context.Context, *DraftCampaignRequest) (*CampaignDraft, error)
 	PreviewCampaign(context.Context, *PreviewCampaignRequest) (*CampaignPreview, error)
 	PublishCampaign(context.Context, *PublishCampaignRequest) (*CampaignReceipt, error)
+	AnalyzeShop(context.Context, *MerchantDailyRequest) (*ShopAnalysis, error)
+	GetShopAnalysisHistory(context.Context, *MerchantDailyRequest) (*ShopAnalysisHistory, error)
+	InterpretShopQuestion(context.Context, *ShopQuestionRequest) (*ShopQuestionIntent, error)
 	mustEmbedUnimplementedTradeServer()
 }
 
@@ -564,6 +603,15 @@ func (UnimplementedTradeServer) PreviewCampaign(context.Context, *PreviewCampaig
 }
 func (UnimplementedTradeServer) PublishCampaign(context.Context, *PublishCampaignRequest) (*CampaignReceipt, error) {
 	return nil, status.Error(codes.Unimplemented, "method PublishCampaign not implemented")
+}
+func (UnimplementedTradeServer) AnalyzeShop(context.Context, *MerchantDailyRequest) (*ShopAnalysis, error) {
+	return nil, status.Error(codes.Unimplemented, "method AnalyzeShop not implemented")
+}
+func (UnimplementedTradeServer) GetShopAnalysisHistory(context.Context, *MerchantDailyRequest) (*ShopAnalysisHistory, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetShopAnalysisHistory not implemented")
+}
+func (UnimplementedTradeServer) InterpretShopQuestion(context.Context, *ShopQuestionRequest) (*ShopQuestionIntent, error) {
+	return nil, status.Error(codes.Unimplemented, "method InterpretShopQuestion not implemented")
 }
 func (UnimplementedTradeServer) mustEmbedUnimplementedTradeServer() {}
 func (UnimplementedTradeServer) testEmbeddedByValue()               {}
@@ -1162,6 +1210,60 @@ func _Trade_PublishCampaign_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Trade_AnalyzeShop_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MerchantDailyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).AnalyzeShop(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_AnalyzeShop_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).AnalyzeShop(ctx, req.(*MerchantDailyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_GetShopAnalysisHistory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MerchantDailyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).GetShopAnalysisHistory(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_GetShopAnalysisHistory_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).GetShopAnalysisHistory(ctx, req.(*MerchantDailyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Trade_InterpretShopQuestion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ShopQuestionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TradeServer).InterpretShopQuestion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Trade_InterpretShopQuestion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TradeServer).InterpretShopQuestion(ctx, req.(*ShopQuestionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Trade_ServiceDesc is the grpc.ServiceDesc for Trade service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1296,6 +1398,18 @@ var Trade_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PublishCampaign",
 			Handler:    _Trade_PublishCampaign_Handler,
+		},
+		{
+			MethodName: "AnalyzeShop",
+			Handler:    _Trade_AnalyzeShop_Handler,
+		},
+		{
+			MethodName: "GetShopAnalysisHistory",
+			Handler:    _Trade_GetShopAnalysisHistory_Handler,
+		},
+		{
+			MethodName: "InterpretShopQuestion",
+			Handler:    _Trade_InterpretShopQuestion_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
