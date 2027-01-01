@@ -154,6 +154,41 @@ class MerchantDesk(unittest.TestCase):
         ask('<svg id="unexpected-markup"></svg>净收款')
         self.assertEqual(page.locator("#unexpected-markup").count(), 0)
 
+    def test_navigation_keyboard_and_window(self):
+        page = self.open_desk(320, True)
+        for width in (320, 768, 1280):
+            page.set_viewport_size(dict(width=width, height=812))
+            page.click('nav a[href="#overview"]')
+            page.wait_for_selector('nav a[aria-current][href="#overview"]')
+            self.assertGreaterEqual(page.locator("#overview").bounding_box()["y"],
+                                    page.locator("header").bounding_box()["height"])
+            page.click('nav a[href="#chat"]')
+            page.wait_for_selector('nav a[aria-current][href="#chat"]')
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.assertTrue(page.is_disabled("#nextDay"))
+        page.fill("#query", "净收款")
+        page.press("#query", "Enter")
+        self.assertTrue(page.locator("#query:focus").count())
+        button = page.locator("#cards button").nth(1)
+        button.press("Enter")
+        self.assertEqual(button.get_attribute("aria-pressed"), "true")
+        self.assertTrue(button.evaluate("e => e===document.activeElement"))
+        point = page.locator("#chart rect").last
+        point.press("Enter")
+        self.assertIn("净收款", page.inner_text("#conversation"))
+        point.press("ArrowLeft")
+        self.assertIn("06/14", page.inner_text("#hover"))
+        page.keyboard.press("Enter")
+        self.assertEqual(page.input_value("#day"), "2026-06-14")
+        self.assertTrue(page.locator('#chart rect[aria-pressed="true"]:focus').count())
+        self.assertEqual(page.inner_text("#conversation"), "")
+        page.fill("#query", "最近八天净收款")
+        page.press("#query", "Enter")
+        self.assertIn("历史不足八天", page.inner_text("#answer"))
+        page.click("#nextDay")
+        self.assertTrue(page.is_disabled("#nextDay"))
+        self.assertEqual(page.inner_text("#conversation"), "")
+
     def test_conversation(self):
         page = self.open_desk(1280, False)
 
@@ -227,9 +262,13 @@ func TestRenderFixture(t *testing.T){
                 return
             if req.url.endswith("/analysis/history?date=2026-06-15"):
                 values = [10000, 7, 12, 120, 78, 30, 6500, 2500]
+                if "/shops/9/" in req.url:
+                    values = [2**53 - 1, 7, 2**53 - 1, 10**15, 65*10**13, 25*10**13, 6500, 2500]
                 facts = [dict(key=k, value=v) for k, v in zip(COLUMNS[1:], values)]
                 days = [dict(date="2026-06-%02d" % n, fallback="", facts=facts)
                         for n in range(8, 16)]
+                if "/shops/9/" in req.url:
+                    days[-2]["facts"] = [dict(facts[0], value=2**53 - 2), *facts[1:]]
                 return route.fulfill(json=dict(success=True, data=dict(
                     shopId=int(req.url.split("/")[-3]), date="2026-06-15", simulated=True, days=days,
                     cutoff="2026-06-16T08:00:00+08:00")))
@@ -280,7 +319,7 @@ func TestRenderFixture(t *testing.T){
             else:
                 page.click(reset)
             pending.pop().fulfill(json=dict(success=True, data=result))
-            page.wait_for_function("!document.getElementById('query').disabled")
+            page.wait_for_function("!document.getElementById('query').readOnly")
             if reset == "#cancel":
                 self.assertEqual(page.inner_text("#conversation"), before)
             else:
@@ -324,6 +363,15 @@ func TestRenderFixture(t *testing.T){
         self.assertEqual(page.inner_text("#conversation"), "")
         self.assertEqual(page.input_value("#token"), "")
         self.assertTrue(page.is_disabled("#download"))
+
+        page.set_viewport_size(dict(width=320, height=812))
+        connect("9")
+        self.assertIn("90,071,992,547,409.91", page.inner_text("#cards"))
+        self.assertIn("↑ <0.1%", page.inner_text("#cards"))
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.assertTrue(page.evaluate("Array.from(document.querySelectorAll('#chart text')).every(t => t.getBBox().x >= 0)"))
+        page.click("#disconnect")
+        self.assertNotIn("90,071,992,547,409.91", page.inner_text("#cards"))
 
     def test_mobile(self):
         page = self.open_desk(375, True)

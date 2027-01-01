@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/segmentio/kafka-go"
@@ -155,13 +156,31 @@ func (s *Service) persistMessageGroup(ctx context.Context, group []fetchedMessag
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	committed := time.Now()
 	cancel()
+	var cacheStart, cacheDone time.Time
+	if err == nil {
+		// All inserts are durable. Duplicate events also invalidate reservations.
+		// Keep first-seen order without allocating a map for at most eight IDs.
+		var ids [messageGroupLimit]uint64
+		viewers := ids[:0]
+		for _, item := range group {
+			if id := item.event.ReceiverID; !slices.Contains(viewers, id) {
+				viewers = append(viewers, id)
+			}
+		}
+		if messageBenchEnabled {
+			cacheStart = time.Now()
+		}
+		// A cache failure is logged by the helper. It cannot undo the commit.
+		_ = s.invalidateMessagePage(ctx, viewers)
+		if messageBenchEnabled {
+			cacheDone = time.Now()
+		}
+	}
 	for i, item := range group {
 		if i < attempted {
 			page := &pages[i]
 			if err == nil {
-				page.groupCommitted(ready, committed)
-				page.startCache()
-				s.invalidateMessages(ctx, item.event.ReceiverID)
+				page.groupCommitted(ready, committed, cacheStart, cacheDone)
 			}
 			page.finish([]uint64{item.event.ReceiverID}, err == nil && inserted[i], err)
 		}

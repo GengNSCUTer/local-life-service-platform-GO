@@ -50,12 +50,16 @@ const MerchantQuestions = (() => {
     if(/概览|经营|生意|总体|整体|表现如何|情况如何/.test(q))return 'overview';
   }
   // Local definitions and hard limitations never require a model call.
-  function guide(q,previous){
+  function guide(q,previous,index){
     if(/能做什么|可以做什么|怎么用|能问什么|可以问什么|你是谁|你好|帮助/.test(q))return help;
     if(/退款.*(金额|钱|元)|退了多少钱|退了多少元|退款额/.test(q))return '快照只提供成功退款笔数，无法查询退款金额。';
     if(/(付款|支付|核销|领券|领取).*(金额|多少钱|多少元|笔数|几笔|多少笔)|付款额|支付额|核销额/.test(q)&&!/净核销/.test(q))return '当前快照不提供该金额或原始笔数。'+help;
     if(/预测|明天|利润|上月|去年|同比|客单价|曝光|复购|订单数|退款率|客流|区域|客群|排名|排行/.test(q))return '当前快照不支持这项查询。'+help;
     if(/怎么算|如何计算|定义|什么意思|是什么|口径|分母/.test(q))return definitions[metricOf(q)||previous?.metric]||help;
+    // The model's window intent means all eight visible days, not a rolling range.
+    if(index<7 && /[八8][天日]/.test(q) && /近|过去|截至|截止|往前|之前|所选日/.test(q)){
+      return '截至所选日的历史不足八天。请切换到最后一天，或缩短查询范围。';
+    }
     const span=q.replace(/哪一天|前一天/g,'').match(/([0-9零一二三四五六七八九十两]+)[天日周月年]/);
     if(span && !/^(?:[378三七八][天日]|[1一]周)$/.test(span[0]) || /上周/.test(q)&&/总计|合计|累计|一共|日均|平均|趋势|最高|最低/.test(q))return '查询超出支持范围。可以看前一天、上周同日、最近三天、最近七天或完整八天。';
     if(/前天|天前|月|年|星期|本周|这周|下周|前周|周[一二三四五六日天]|[0-9零一二三四五六七八九十](号|点)|后天/.test(q))return '请选择经营日，或查询前一天、上周同日、最近三天、最近七天及完整八天。';

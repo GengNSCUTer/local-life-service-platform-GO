@@ -28,7 +28,9 @@ const compare=(k,row)=>{
   if(!delta)return '持平';
   const sign=delta>0?'↑ ':'↓ ';
   if(k.endsWith('_bps'))return sign+format(k,Math.abs(delta)).replace('%',' 个百分点');
-  return sign+(relative!==null && row.values[k]>=0?(Math.abs(relative)*100).toFixed(1)+'%':format(k,Math.abs(delta)));
+  if(relative===null || row.values[k]<0)return sign+format(k,Math.abs(delta));
+  const percent=(Math.abs(relative)*100).toFixed(1);
+  return sign+(percent==='0.0'?'<0.1':percent)+'%';
 };
 function showDemo(){
   session=null;
@@ -48,7 +50,7 @@ function openHistory(h){
   $('download').disabled=!exportText;
   $('notice').hidden=true;
   $('dashboard').hidden=false;
-  selectDay(index);
+  selectDay(index,true);
 }
 $('download').onclick=()=>{
   if(!exportText)return;
@@ -58,9 +60,7 @@ $('download').onclick=()=>{
   a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 };
-$('day').onchange=e=>selectDay(e.target.selectedIndex);
-$('metric').replaceChildren(...keys.map(k=>new Option(labels[k],k)));
-$('metric').onchange=()=>render();
+setupControls();
 $('comparison').onclick=e=>{
   if(e.target.dataset.lag){
     lag=Number(e.target.dataset.lag);
@@ -68,12 +68,12 @@ $('comparison').onclick=e=>{
   }
 };
 let selectionRevision=0;
-function selectDay(i){
+function selectDay(i,initialLoad=false){
+  if(!initialLoad && i===index)return;
   selectionRevision++;
   $('analyze').disabled=false;
   resetChat();
-  index=i;
-  $('day').selectedIndex=i;
+  updateDay(i);
   $('answer').textContent='';
   $('query').value='';
   render();
@@ -91,17 +91,9 @@ function render(){
   $('warning').textContent=(reasons[d.fallback]||'当天数据不可用')+'，该日不参与比较和导出。';
   $('cards').replaceChildren();
   for(const k of ['net_cents','net_redemptions','pay_bps','redeem_bps']){
-    const b=document.createElement('button');
-    b.setAttribute('aria-pressed',$('metric').value===k);
-    line(b,'span',labels[k]);
-    line(b,'strong',format(k,d[k]));
-    line(b,'small',compare(k,row));
-    line(b,'div','');
-    b.onclick=()=>{$('metric').value=k;render()};
-    $('cards').append(b);
-    graph(b.lastChild,k,true);
+    showCard(k,format(k,d[k]),compare(k,row));
   }
-  graph($('chart'),$('metric').value,false);
+  drawTrend();
   $('gaps').textContent=days.filter(d=>!d.fallback).length+' / 8 天可用';
   $('fdate').textContent=short(d.date);
   $('funnel').replaceChildren();
@@ -181,5 +173,4 @@ function calculate(){
 }
 $('costs').oninput=calculate;
 $('costs').onsubmit=e=>e.preventDefault();
-window.addEventListener('resize',()=>{if(days.length)render()});
 calculate();

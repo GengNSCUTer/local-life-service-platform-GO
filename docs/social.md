@@ -98,7 +98,7 @@ Feed 窗口按本页候选 ID 用同一条 SQL 批量读取标题、图片、正
 
 **普通消息。** [消费端](../internal/social/message_group.go)阻塞取首条。若首条是通过原有校验的普通消息，后续拉取共用 1 ms 期限，含首条最多 8 条。仅合并同一消息 Topic、同分区且 Kafka offset 逐条加 1 的有效普通消息。遇特别关注、非法消息、分区切换、位点不连续或超时才返回的消息，保留这一条，处理完当前组后再处理它。单条沿用原处理逻辑。
 
-组内有多条时，在一个 MySQL 事务内逐条执行幂等插入，分别按 `RowsAffected` 判断新增。提交后逐条尝试删除首页和未读数缓存，重放也删除，重复记录保留原 ID、创建时间和已读状态。随后按原序逐条提交 Kafka 位点，提交失败只重试当前位点。事务失败或提交结果不明时，按原序退回单条处理，沿用无效事件记录和可重试错误处理规则。退出时未确认的消息由消费组重放。
+组内有多条时，在一个 MySQL 事务内逐条执行幂等插入，分别按 `RowsAffected` 判断新增。提交后按收件人首次出现顺序去重，用一次 Redis Pipeline 批量删除缓存。每个收件人的首页和未读数键同槽，共用一条 `DEL`。整批最多尝试两次，重放也删除，失败记日志并由 10 秒缓存过期兜底。重复记录保留原 ID、创建时间和已读状态。随后按原序逐条提交 Kafka 位点，提交失败只重试当前位点。事务失败或提交结果不明时，按原序退回单条处理，沿用无效事件记录和可重试错误处理规则。退出时未确认的消息由消费组重放。
 
 **特别关注。** 有效事件的 Kafka 位点可在任务持久化后确认，全部接收人可见还需等待分片投递。
 
@@ -216,7 +216,7 @@ python3 scripts/message_probe_report.py compare "${CONTROL_DIR:?}" "${SAME_DIR:?
 
 先核对 `probe-checks.tsv`、`probe-audit.json` 与 `probe-result.json`。`probe_errors` 中超过 250 ms 的注入延误、写入错误、轮询错误、轮询漏发和观察超时均须为零。除 `budget` 独立核算外，任何检查失败、审计缺失或分片缓存失效失败都会使测量无效。单 Worker 或非 900 秒的运行只供诊断。遇到非零退出先查 `invalid_checks`、`probe_errors` 和各分区位点，不用已成功观察的子集代替整组。单组退出 0 仍须查 HTTP 延迟与对照结果，比较脚本退出 0 仅表示完成比较。区分 `measurement_valid`、`comparison_valid` 与 `slo_met`，见[本地测量及限制](performance.md#2026-年-12-月-30-日消息可见延迟与消费者重启)。原始请求和轨迹仅保留在受限的本地目录，勿外发会话或账号明细。
 
-分库探针另查 `probe-drain-before.json`、`probe-drain-after.json` 和各 Worker 指标。`split` 还要核对普通消息的拉取顺序、批次边界和逐条位点确认，以及分片逐页失效结果和数据库记录的到期、领取时间。当前 `split` 的 `probe-context.json` 中，`fanout_pacing` 和 `page_spacing_ms` 应与所有轮询协程的 `pacingEnabled` 及逐页 `nextDelayUs` 对应，尾页延时为 0。停发后核实 SQL、Kafka、再查 SQL，排空限时 120 秒，前后分区归属须相同。
+分库探针另查 `probe-drain-before.json`、`probe-drain-after.json` 和各 Worker 指标。`split` 还要核对普通消息的拉取顺序、批次边界和逐条位点确认，以及分片逐页失效结果和数据库记录的到期、领取时间。同一事务的多条普通消息共享 `cacheStartedNs`、`groupCacheDoneNs` 及 `cacheNs`，反映一次批量失效的耗时，不能逐条累加。旧记录没有 `groupCacheDoneNs`，按前一条处理结束后再开始下一条删除校验，同一事务不能混用两种格式。当前 `split` 的 `probe-context.json` 中，`fanout_pacing` 和 `page_spacing_ms` 应与所有轮询协程的 `pacingEnabled` 及逐页 `nextDelayUs` 对应，尾页延时为 0。停发后核实 SQL、Kafka、再查 SQL，排空限时 120 秒，前后分区归属须相同。
 
 复核前先对齐停发、最后一次 Kafka 采样、数据库审计与 Worker 停机时间。按分区核对提交位点、末位点和最老消息年龄。若审计后仍有提交，保留原位点和证据，在消费排空、写入稳定后重新逐事件核对接收人和已读状态。只看到应用提交记录无法确认所有接收者已入库。若临时实例已清理，只报告审计截止时的缺口，另轮复测，不追补原轮数据。
 

@@ -775,6 +775,10 @@ echo "$fanout_enabled $fanout_pacing_enabled"
         path = next((root/'message-traces').glob('message-worker-123-*'))
         source = list(lines(path))
         first, second = source[1:7], source[7:13]
+        singleton = list(source)
+        singleton[3] = dict(first[2], groupCacheDoneNs=first[2]['atNs'])
+        records(path, singleton)
+        self.assertFalse(report.run(root)['measurement_valid'])
         at = START + SECOND + 10*MS
         window = dict(firstOffset=0, fetchNs=[at, at+MS//2], fillNs=at+100)
         for i, event in enumerate((first, second)):
@@ -795,7 +799,28 @@ echo "$fanout_enabled $fanout_pacing_enabled"
         joined = list(lines(root/'probe-joined.jsonl'))
         self.assertEqual([j['groupIndex'] for j in joined], [0, 1])
         self.assertEqual([j['fetchNs'] for j in joined], window['fetchNs'])
+        # The second trace write need not coincide with the shared pipeline end.
+        shared = [dict(r) for r in rows]
+        begin, end = rows[5]['cacheStartedNs'], rows[5]['atNs']
+        for i in (5, 7):
+            shared[i].update(cacheStartedNs=begin, groupCacheDoneNs=end)
+        records(path, shared)
+        self.assertTrue(report.run(root)['run_valid'])
+        for i, changes in ((7, dict(cacheStartedNs=begin+1)), (7, dict(groupCacheDoneNs=end-1)),
+                           (7, dict(cacheNs=3001)), (5, dict(groupCacheDoneNs=end+1)),
+                           (6, dict(groupCacheDoneNs=end))):
+            with self.subTest(shared=i, changes=changes):
+                bad = list(shared)
+                bad[i] = dict(shared[i], **changes)
+                records(path, bad)
+                self.assertFalse(report.run(root)['measurement_valid'])
+        for i in (5, 7):
+            mixed = list(shared)
+            mixed[i] = rows[i]
+            records(path, mixed)
+            self.assertFalse(report.run(root)['measurement_valid'])
         for i, changes in [
+                (7, dict(cacheStartedNs=rows[6]['atNs']-1, cacheNs=rows[7]['atNs']-rows[6]['atNs']+1)),
                 (2, dict(partition=1)), (2, dict(offset=0)), (2, dict(offset=2)),
                 (3, dict(window=dict(window, fetchNs=[at]*9))),
                 (3, dict(window=dict(window, fillNs=at-1))),

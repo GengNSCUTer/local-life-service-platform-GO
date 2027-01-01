@@ -149,21 +149,22 @@ type messageTrace struct {
 }
 
 type messageBenchPage struct {
-	ExecDoneNS   int64 `json:"execDoneNs,omitempty"`
-	GroupReadyNS int64 `json:"groupReadyNs,omitempty"`
-	CommittedNS  int64 `json:"groupCommittedNs,omitempty"`
-	CacheAtNS    int64 `json:"cacheStartedNs,omitempty"`
-	trace        *messageTrace
-	start        time.Time
-	cacheStart   time.Time
-	Page         int    `json:"page"`
-	After        uint64 `json:"after"`
-	Last         uint64 `json:"last"`
-	Viewers      int    `json:"viewers"`
-	Inserted     bool   `json:"inserted"`
-	StartedNS    int64  `json:"startedNs"`
-	SQLNS        int64  `json:"sqlNs"`
-	CacheNS      int64  `json:"cacheNs"`
+	ExecDoneNS       int64 `json:"execDoneNs,omitempty"`
+	GroupReadyNS     int64 `json:"groupReadyNs,omitempty"`
+	CommittedNS      int64 `json:"groupCommittedNs,omitempty"`
+	CacheAtNS        int64 `json:"cacheStartedNs,omitempty"`
+	GroupCacheDoneNS int64 `json:"groupCacheDoneNs,omitempty"`
+	trace            *messageTrace
+	start            time.Time
+	cacheStart       time.Time
+	Page             int    `json:"page"`
+	After            uint64 `json:"after"`
+	Last             uint64 `json:"last"`
+	Viewers          int    `json:"viewers"`
+	Inserted         bool   `json:"inserted"`
+	StartedNS        int64  `json:"startedNs"`
+	SQLNS            int64  `json:"sqlNs"`
+	CacheNS          int64  `json:"cacheNs"`
 }
 
 type messageBenchRecord struct {
@@ -303,16 +304,16 @@ func (p *messageBenchPage) sqlDone() {
 	}
 }
 
-func (p *messageBenchPage) groupCommitted(ready, committed time.Time) {
+func (p *messageBenchPage) groupCommitted(ready, committed, cacheStart, cacheDone time.Time) {
 	p.GroupReadyNS, p.CommittedNS = ready.UnixNano(), committed.UnixNano()
+	// Use the actual shared pipeline interval, excluding per-record trace writes.
+	p.CacheAtNS, p.GroupCacheDoneNS = cacheStart.UnixNano(), cacheDone.UnixNano()
+	p.CacheNS = cacheDone.Sub(cacheStart).Nanoseconds()
 }
 
 func (p *messageBenchPage) startCache() {
 	if p.trace != nil {
 		p.cacheStart = time.Now()
-		if p.CommittedNS != 0 {
-			p.CacheAtNS = p.cacheStart.UnixNano()
-		}
 	}
 }
 

@@ -42,6 +42,6 @@ type messageCacheTrace struct{}
 func (*messageFanoutPage) recordInvalidation([]redis.Cmder, error)                         {}
 func (*messageFanoutPage) inspectInvalidation(context.Context, *Service, []uint64, uint64) {}
 
-func (*messageBench) fetchedAt(*kafka.Message, time.Time) *messageTrace { return nil }
-func traceMessageGroup([]fetchedMessage, time.Time, *fetchedMessage)    {}
-func (messageBenchPage) groupCommitted(time.Time, time.Time)            {}
+func (*messageBench) fetchedAt(*kafka.Message, time.Time) *messageTrace            { return nil }
+func traceMessageGroup([]fetchedMessage, time.Time, *fetchedMessage)               {}
+func (messageBenchPage) groupCommitted(time.Time, time.Time, time.Time, time.Time) {}

@@ -22,6 +22,12 @@ test('连续追问保留时间范围和操作，显式问题优先',()=>{
 test('窗口、负数、精度和数据缺口',()=>{
  for(const text of ['昨天付款金额','今天支付几笔','15号净收款','周五核销率','三天前退款笔数'])assert.ok(q.guide(text),text);
  assert.deepEqual(q.parse('昨天一共净收了多少钱？'),{metric:'net_cents',operation:'lookup',period:'previous'});
+ for(const question of ['最近八天净收款','过去8日累计退款','截至所选日的八天净核销']){
+  assert.match(q.guide(question,null,6),/历史不足八天/);
+  assert.equal(q.guide(question,null,7),undefined);
+ }
+ assert.equal(q.guide('完整八天净收款',null,6),undefined);
+ assert.equal(q.parse('哪天净收款最高').period,'window');
  const sum=q.parse('过去三天店里一共净收了多少钱？');
  assert.deepEqual(sum,{metric:'net_cents',operation:'sum',period:'last3'});
  assert.match(q.calculate(sum,context).text,/302/);

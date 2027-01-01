@@ -13,7 +13,7 @@ def run(folder):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv("MERCHANT_DESK_CHROMIUM") or pw.chromium.executable_path,
                                      args=["--disable-background-networking"])
-        for width in (1280, 375):
+        for width in (1280, 768, 375, 320):
             page = browser.new_page(viewport={"width": width, "height": 900},
                                     offline=True, service_workers="block")
             page.set_default_timeout(4000)
@@ -54,7 +54,18 @@ def run(folder):
             ask("核销率呢？", "不能查询")
             for q in ("两周销量", "三天前销量", "6月30日销量", "上周销量", "前天缺货", "近三日销量", "本月销量", "销量环比", "销量同比"):
                 ask(q, "日期选择器")
+            assert page.is_disabled("#nextDay")
+            page.locator("#chart rect").last.press("Enter")
+            assert page.locator(".response").count()
+            page.keyboard.press("ArrowLeft")
+            page.keyboard.press("Enter")
+            assert page.input_value("#day") == days[-2]["date"]
+            assert page.locator("#chart rect:focus").count()
+            assert not page.locator(".response").count()
+            page.click("#prevDay")
+            assert page.input_value("#day") == days[-3]["date"]
             page.locator("#day").select_option(days[0]["date"])
+            assert page.is_disabled("#prevDay")
             assert page.locator(".response").count() == 0
             ask("销量是多少？", f"{days[0]['salesMilli']/1000:.3f}")
             ask("缺货有多少种？", f"{days[0]['stockoutSkus']} 种")

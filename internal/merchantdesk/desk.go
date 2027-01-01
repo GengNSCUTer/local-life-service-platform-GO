@@ -62,7 +62,7 @@ func render(report merchantinsight.Report, mode string) ([]byte, string) {
 		}
 		network += "\n" + asset("question.js")
 	}
-	code := "(()=>{\n'use strict';\nconst initial=" + string(initial) + ";\n" + asset("tools.js") + "\n" + asset("rill.js") + "\n" + asset("questions.js") + "\n" + asset("conversation.js") + "\n" + asset("chart.js") + "\n" + asset("desk.js") + "\n" + asset("chat.js") + "\n" + network + "\n})();"
+	code := "(()=>{\n'use strict';\nconst initial=" + string(initial) + ";\n" + asset("tools.js") + "\n" + asset("rill.js") + "\n" + asset("questions.js") + "\n" + asset("conversation.js") + "\n" + asset("chart.js") + "\n" + asset("controls.js") + "\n" + asset("desk.js") + "\n" + asset("chat.js") + "\n" + network + "\n})();"
 	return renderPage("desk.html", code, connect, form)
 }
 
@@ -113,7 +113,7 @@ func RetailOffline(r io.Reader) ([]byte, error) {
 	if err != nil {
 		return nil, invalid
 	}
-	code := "(()=>{\n'use strict';\nconst initial=" + string(data) + ";\n" + asset("rill.js") + "\n" + asset("questions.js") + "\n" + asset("conversation.js") + "\n" + asset("chart.js") + "\n" + asset("retail.js") + "\n})();"
+	code := "(()=>{\n'use strict';\nconst initial=" + string(data) + ";\n" + asset("rill.js") + "\n" + asset("questions.js") + "\n" + asset("conversation.js") + "\n" + asset("chart.js") + "\n" + asset("controls.js") + "\n" + asset("retail.js") + "\n})();"
 	page, _ := renderPage("retail.html", code, "'none'", "")
 	return page, nil
 }

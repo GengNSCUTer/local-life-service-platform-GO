@@ -247,6 +247,78 @@ func TestMessageGroupOffsets(t *testing.T) {
 	}
 }
 
+type groupCacheHook struct {
+	t               *testing.T
+	tx              *groupTransaction
+	failures, calls int
+}
+
+func (h *groupCacheHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (h *groupCacheHook) ProcessHook(redis.ProcessHook) redis.ProcessHook {
+	return func(context.Context, redis.Cmder) error {
+		h.t.Fatal("unexpected single Redis call")
+		return nil
+	}
+}
+func (h *groupCacheHook) ProcessPipelineHook(redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		h.calls++
+		want := []uint64{25, 12, 40}
+		if !h.tx.committed || ctx.Err() != nil || len(cmds) != len(want) {
+			h.t.Fatalf("cache pipeline before commit or wrong size: %d", len(cmds))
+		}
+		for i, id := range want {
+			args := cmds[i].Args()
+			if len(args) != 3 || args[0] != "del" || args[1] != messageCacheKey(id, "first") || args[2] != messageCacheKey(id, "unread") {
+				h.t.Fatalf("unexpected receiver or keys: %v", args)
+			}
+		}
+		if h.calls <= h.failures {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
+}
+
+func TestMessageGroupCache(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		failures, calls int
+	}{
+		{"ok", 0, 1}, {"retry", 1, 2}, {"unavailable", 2, 2}, {"second", 0, 0}, {"commit", 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tx := &groupTransaction{fail: tc.name}
+			client := redis.NewClient(&redis.Options{})
+			defer client.Close()
+			h := &groupCacheHook{t: t, tx: tx, failures: tc.failures}
+			client.AddHook(h)
+			s := New(newGroupDB(t, tx), client, slog.Default())
+			s.messageFanoutWorkers = 1
+			var group []fetchedMessage
+			// The second write is a replay (RowsAffected=0) and the only one for viewer 12.
+			for i, id := range []uint64{25, 12, 25, 40, 40, 25, 40, 25} {
+				e := groupLike(string(rune('a' + i)))
+				e.ReceiverID = id
+				group = append(group, fetchedMessage{event: e, message: groupRecord(int64(i), e), ordinary: true})
+			}
+			var fallback int
+			stream := socialStream{topic: messageTopic, handle: func(context.Context, []byte) error { fallback++; return nil }}
+			r := &groupReader{beforeAck: func(offset int64) error {
+				if h.calls != tc.calls || (!tx.committed && fallback != int(offset)+1) {
+					t.Fatalf("ack %d before invalidation or retry", offset)
+				}
+				return nil
+			}}
+			s.processMessageGroup(t.Context(), r, stream, group)
+			if !slices.Equal(r.acks, []int64{0, 1, 2, 3, 4, 5, 6, 7}) || h.calls != tc.calls ||
+				(tc.calls == 0 && fallback != len(group)) || (tc.calls > 0 && fallback != 0) {
+				t.Fatalf("acks=%v cache calls=%d fallback=%d", r.acks, h.calls, fallback)
+			}
+		})
+	}
+}
+
 func TestMessageFanoutGroupMySQL(t *testing.T) {
 	dsn, addr := os.Getenv("HMDP_MESSAGE_FANOUT_TEST_DSN"), os.Getenv("HMDP_SOCIAL_TEST_REDIS_ADDR")
 	if dsn == "" || addr == "" || os.Getenv("HMDP_SOCIAL_TEST_REDIS_DB") != "1" {

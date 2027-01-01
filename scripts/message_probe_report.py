@@ -548,15 +548,27 @@ def verify_message_windows(records, first, final, counts):
                 ready, committed, cache = (number(batch[k], 1) for k in
                                            ('groupReadyNs', 'groupCommittedNs', 'cacheStartedNs'))
                 execution, done = number(batch['startedNs'], 1), number(batch['execDoneNs'], 1)
-                require(last_sql <= execution <= done <= ready <= committed <= cache <= batch['atNs']
-                        and previous_cache <= cache and (transaction is None or transaction == (ready, committed))
+                cache_ns = number(batch['cacheNs'])
+                shared = None
+                if 'groupCacheDoneNs' in batch:
+                    # One real pipeline interval for the transaction, even when
+                    # writing the individual trace records takes additional time.
+                    cache_end = number(batch['groupCacheDoneNs'], 1)
+                    shared = (cache, cache_end, cache_ns)
+                else:
+                    # Older workers issued DEL after the preceding handle_end.
+                    require(previous_cache <= cache, 'overlapping serial invalidations')
+                    cache_end = batch['atNs']
+                timing = (ready, committed, shared)
+                require(last_sql <= execution <= done <= ready <= committed <= cache <= cache_end <= batch['atNs']
+                        and (transaction is None or transaction == timing)
                         and abs(done - execution - number(batch['sqlNs'])) < MS
-                        and abs(batch['atNs'] - cache - number(batch['cacheNs'])) < MS,
+                        and abs(cache_end - cache - cache_ns) < MS,
                         'split transaction timing')
-                last_sql, transaction = done, (ready, committed)
+                last_sql, transaction = done, timing
             else:
-                require(not {'groupReadyNs', 'groupCommittedNs', 'execDoneNs', 'cacheStartedNs'}.intersection(batch),
-                        'transaction evidence on singleton')
+                require(not {'groupReadyNs', 'groupCommittedNs', 'execDoneNs', 'cacheStartedNs',
+                             'groupCacheDoneNs'}.intersection(batch), 'transaction evidence on singleton')
             previous_cache = take('handle_end', key)['atNs']
         for key in keys:
             take('commit_start', key)
@@ -598,6 +610,8 @@ def trace_files(root, pids, first, final, report):
                     number(row['atNs'], 1) >= previous, 'worker clock or generation')
             previous = row['atNs']
             stage = row['stage']
+            if 'groupCacheDoneNs' in row:
+                require(split and stage == 'batch', 'unexpected shared cache timing')
             if row is records[0] or row is records[-1]:
                 require(row['result'] == 'ok', 'start/stop failed')
                 continue

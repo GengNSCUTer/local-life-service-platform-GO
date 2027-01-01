@@ -22,9 +22,9 @@ function clearChat(){
   $('query').value='';
   chat.reset();
 }
-function selectDay(i){
-  index=i;
-  $('day').selectedIndex=i;
+function selectDay(i,initialLoad=false){
+  if(!initialLoad && i===index)return;
+  updateDay(i);
   clearChat();
   render();
 }
@@ -32,18 +32,12 @@ function render(){
   const day=days[index];
   $('cards').replaceChildren();
   for(const k of keys.slice(0,4)){
-    const button=line($('cards'),'button','');
-    button.setAttribute('aria-pressed',$('metric').value===k);
-    line(button,'span',labels[k]);
-    line(button,'strong',k==='stockoutHours'?String(day[k]):format(k,day[k]));
     const delta=rows[index].deltaAbs[k];
     const change=delta===null?'无前日样本':delta===0?'持平':(delta>0?'↑ ':'↓ ')+
       (k==='discountBps'?(Math.abs(delta)/100).toFixed(2)+' 个百分点':format(k,Math.abs(delta)));
-    line(button,'small',change);
-    button.onclick=()=>selectMetric(k);
-    graph(line(button,'div',''),k,true);
+    showCard(k,k==='stockoutHours'?String(day[k]):format(k,day[k]),change,k.startsWith('stockout')&&delta>0);
   }
-  graph($('chart'),$('metric').value,false);
+  drawTrend();
   $('fdate').textContent=short(day.date);
   $('funnel').replaceChildren();
   for(const key of ['stockoutSkus','discountedSkus']){
@@ -56,7 +50,6 @@ function render(){
     line(line(item,'div','','track'),'div','').style.width=pct+'%';
   }
 }
-function selectMetric(k){$('metric').value=k;render()}
 
 function reply(q,previous){
   const help={text:'本页只有销量指数、缺货、折扣和商品数。不能查询净收款、件数、核销率或真实门店，也不能推断原因。'};
@@ -150,10 +143,8 @@ $('clear').onclick=clearChat;
 window.addEventListener('pagehide',clearChat);
 $('sample').textContent=days[0].date+' 至 '+days[7].date+' · 每日 '+days[0].skus+' 种样本商品';
 $('range').textContent=short(days[0].date)+' – '+short(days[7].date);
-$('metric').replaceChildren(...keys.map(k=>new Option(labels[k],k)));
-$('metric').onchange=render;
+setupControls();
 $('day').replaceChildren(...days.map(d=>new Option(d.date,d.date)));
-$('day').onchange=e=>selectDay(e.target.selectedIndex);
 $('download').onclick=()=>{
   const rows=['date,sample_skus,sales_index,stockout_skus,stockout_sku_hours,discounted_skus,discount_pct'];
   for(const d of days)rows.push([d.date,d.skus,(d.salesMilli/1000).toFixed(3),d.stockoutSkus,d.stockoutHours,d.discountedSkus,(d.discountBps/100).toFixed(2)].join(','));
@@ -163,5 +154,4 @@ $('download').onclick=()=>{
   link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 };
-window.addEventListener('resize',render);
-selectDay(7);
+selectDay(7,true);

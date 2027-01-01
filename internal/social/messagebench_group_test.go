@@ -70,9 +70,10 @@ func TestMessageGroupTrace(t *testing.T) {
 				t.Fatal("missing trace or leaked non-probe data")
 			}
 			var fetches, pages, failures, acks, retries int
-			var ready, committed int64
+			var ready, committed, cacheStart, cacheDone, cacheNS int64
 			for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
 				var row struct {
+					GroupCacheDoneNS, CacheNS                                                           int64
 					Stage, Result                                                                       string
 					Offset, AtNS, StartedNS, ExecDoneNS, GroupReadyNS, GroupCommittedNS, CacheStartedNS int64
 					Window                                                                              *messageWindow
@@ -112,13 +113,15 @@ func TestMessageGroupTrace(t *testing.T) {
 					if mode == "ok" {
 						if pages == 1 {
 							ready, committed = row.GroupReadyNS, row.GroupCommittedNS
+							cacheStart, cacheDone, cacheNS = row.CacheStartedNS, row.GroupCacheDoneNS, row.CacheNS
 						}
 						if row.Inserted != (pages == 1) || row.StartedNS > row.ExecDoneNS || row.ExecDoneNS > ready ||
 							row.GroupReadyNS != ready || row.GroupCommittedNS != committed || ready > committed ||
-							committed > row.CacheStartedNS || row.CacheStartedNS > row.AtNS {
+							committed > cacheStart || cacheStart > cacheDone || cacheDone > row.AtNS ||
+							row.CacheStartedNS != cacheStart || row.GroupCacheDoneNS != cacheDone || row.CacheNS != cacheNS {
 							t.Fatal("incorrect transaction, cache or RowsAffected trace")
 						}
-					} else if row.Result != "error" || row.Inserted || row.GroupCommittedNS != 0 || row.CacheStartedNS != 0 {
+					} else if row.Result != "error" || row.Inserted || row.GroupCommittedNS != 0 || row.CacheStartedNS != 0 || row.GroupCacheDoneNS != 0 {
 						t.Fatal("rollback reported durable work")
 					}
 				case "handle_end":

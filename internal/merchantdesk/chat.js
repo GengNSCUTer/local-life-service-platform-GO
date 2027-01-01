@@ -35,7 +35,8 @@ function paintChat(blocks,busy,error){
   (replies.length?replies[replies.length-1]:line(root,'span','')).id='answer';
   root.scrollTop=root.scrollHeight;
   $('chatStatus').textContent=error;
-  $('query').disabled=$('ai').disabled=busy;
+  $('query').readOnly=busy;
+  $('ai').disabled=busy;
   $('cancel').hidden=!busy;
   $('send').hidden=busy;
   $('examples').replaceChildren();
@@ -46,7 +47,7 @@ function paintChat(blocks,busy,error){
   for(const q of prompts)line($('examples'),'button',q).disabled=busy;
 }
 async function reply(question,previous,signal){
-  const text=MerchantQuestions.guide(question,previous);
+  const text=MerchantQuestions.guide(question,previous,index);
   if(text)return {text,source:'本地说明'};
   let intent,source='本地解答';
   if($('ai').checked && authorizeChat()){
@@ -66,19 +67,19 @@ async function reply(question,previous,signal){
     compare:(k,d,p)=>compare(k,cleanUpComparisonValue(d,p,[k],index))
   });
   if(result.cite&&intent.operation==='trend'){
-    $('metric').value=intent.metric;
-    render();
+    selectMetric(intent.metric);
   }
   return {...result,source,intent};
 }
 $('ai').onchange=privacy;
 $('clear').onclick=resetChat;
-$('cancel').onclick=()=>chat.cancelStream();
+$('cancel').onclick=()=>{chat.cancelStream();$('query').focus()};
 $('ask').onsubmit=e=>{
   e.preventDefault();
   if(chat.stream)return;
   const draft=$('query').value;
   $('query').value='';
+  $('query').focus({preventScroll:true});
   chat.sendMessage(draft,reply);
 };
 $('examples').onclick=e=>{

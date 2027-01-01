@@ -117,12 +117,19 @@ func (s *Service) GetShopAnalysisHistory(ctx context.Context, actorID, shopID ui
 	if err != nil {
 		return ShopAnalysisHistory{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return ShopAnalysisHistory{}, err
+	}
+	evidence, err := snaps[0].prepareDashboard(shopID, journals, available)
+	if err != nil {
+		return ShopAnalysisHistory{}, err
+	}
 	out := ShopAnalysisHistory{ShopID: shopID, Date: date, Simulated: true, Cutoff: snaps[0].cutoff, Days: make([]ShopAnalysisDay, analysisDays)}
 	for i, label := range dates {
 		if err := ctx.Err(); err != nil {
 			return ShopAnalysisHistory{}, err
 		}
-		d, err := snaps[i].dashboard(shopID, label, windows[i], journals, available)
+		d, err := snaps[i].dashboardDay(label, windows[i], evidence)
 		if err != nil {
 			return ShopAnalysisHistory{}, err
 		}

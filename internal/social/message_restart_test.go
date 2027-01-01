@@ -98,6 +98,20 @@ func TestMessageConsumerRestart(t *testing.T) {
 		requireRestartOK(t, err)
 		var e messageEvent
 		requireRestartOK(t, db.Table("social_message_outbox").Where("sender_id=? AND target_id=? AND type='special_post'", author, id).Take(&e).Error)
+		// A failed baseline may leave this post pending in the worker-free
+		// database shared with the delivery test. Keep the drain assertion below.
+		t.Cleanup(func() {
+			if !t.Failed() {
+				return
+			}
+			cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stop()
+			if err := s.db.WithContext(cleanup).Exec(
+				"DELETE FROM social_message_outbox WHERE event_id=? AND sender_id=? AND target_id=? AND type='special_post'",
+				e.EventID, author, id).Error; err != nil {
+				t.Errorf("clean up pending restart post: %T", err)
+			}
+		})
 		return e
 	}
 	rows := func(e messageEvent, receivers []uint64, read uint64) []Message {
@@ -120,7 +134,9 @@ func TestMessageConsumerRestart(t *testing.T) {
 	before := messageEvent{EventID: run + "-before", SenderID: tail, ReceiverID: author, TargetID: old.TargetID, Type: "like"}
 	after := messageEvent{EventID: run + "-after", SenderID: tail, ReceiverID: author, TargetID: old.TargetID, Type: "comment"}
 	first, _, output := startMessageConsumer(t, ctx, run, "crash")
+	t.Log("sending baseline event")
 	send(before)
+	t.Log("checking baseline consumer offset")
 	position("baseline", 1, 1)
 	baseline := rows(before, []uint64{author}, 0)
 	requireRestartOK(t, s.publishNextMessages(ctx, writer))

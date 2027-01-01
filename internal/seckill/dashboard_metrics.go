@@ -53,6 +53,11 @@ func (b *dashboardBuilder) unknown(o growthOrder, paymentID string, stages ...gr
 }
 
 func (b *dashboardBuilder) add(o growthOrder, stage growth.Stage, id string, when time.Time, cents int64) {
+	// Preserve both occurrence-day and original-order attribution. Unknown
+	// stages and discrepancies are tracked independently of event storage.
+	if !b.day.contains(when) && !b.day.contains(o.CreatedAt) {
+		return
+	}
 	b.events = append(b.events, growth.Event{Stage: stage, ID: id, UserID: o.UserID, ShopID: b.ShopID,
 		OrderID: o.ID, OrderAt: o.CreatedAt, OccurredAt: when, AmountCents: cents})
 }
@@ -104,22 +109,14 @@ func (o growthOrder) attemptDifference(current dailyAttempt, attempted bool) str
 	return "payment_attempt_mismatch"
 }
 
-func (b *dashboardBuilder) claims(s growthSnapshot) {
-	attempted := make(map[string]bool)
-	current := make(map[string]dailyAttempt)
-	for _, a := range s.attempts {
-		attempted[a.OrderID] = true
-		if a.IsCurrent {
-			current[a.OrderID] = a
-		}
-	}
+func (b *dashboardBuilder) claims(s growthSnapshot, evidence dashboardEvidence) {
 	for _, o := range s.orders {
-		b.orders[o.ID] = o
-		if kind := o.attemptDifference(current[o.ID], attempted[o.ID]); kind != "" {
+		attempted := evidence.attempted[o.ID]
+		if kind := o.attemptDifference(evidence.current[o.ID], attempted); kind != "" {
 			b.difference(o.ID, kind, nil, nil)
 			b.unknown(o, o.CurrentPaymentID, growth.Captured, growth.Refunded, growth.FinancialReversal, growth.Redeemed, growth.Reversed)
 		}
-		proven := o.Status == statusConfirmed || attempted[o.ID] || o.ConfirmationEvidence ||
+		proven := o.Status == statusConfirmed || attempted || o.ConfirmationEvidence ||
 			o.Reason == reasonPaymentTimeout || o.Reason == reasonRedemptionExpired || !o.ClaimedAt.IsZero() ||
 			!o.IssuedAt.IsZero() || !o.RedeemedAt.IsZero()
 		if !proven {
@@ -212,21 +209,29 @@ func (b *dashboardBuilder) reconcile(r DailyReport, actions map[uint64]growth.St
 	}
 }
 
-func (s growthSnapshot) dashboard(shopID uint64, date string, day dailyWindow, journals []journalrpc.Journal, available bool) (ShopDashboard, error) {
-	window := func(cohort bool) growth.Window {
-		return growth.Window{Start: day.start, End: day.end, Cutoff: s.cutoff, Cohort: cohort, Unknown: make(map[growth.Stage]bool)}
-	}
-	b := dashboardBuilder{ShopDashboard: ShopDashboard{ShopID: shopID, Date: date, Cutoff: s.cutoff, Simulated: true,
-		Reviews: s.reviews, Differences: []GrowthDifference{}}, day: day, orders: make(map[string]growthOrder),
-		onDay: make(map[paymentStage]bool), occurred: window(false), cohort: window(true)}
+// A single Trade snapshot and its Payment batch share the same cutoff.
+// The resulting entries and differences are read-only within this request.
+type dashboardEvidence struct {
+	report    DailyReport
+	actions   map[uint64]growth.Stage
+	orders    map[string]growthOrder
+	attempted map[string]bool
+	current   map[string]dailyAttempt
+}
 
+func (s growthSnapshot) prepareDashboard(shopID uint64, journals []journalrpc.Journal, available bool) (dashboardEvidence, error) {
 	// Reuse P4 validation and action-domain deduplication across the full
 	// history. Late journals belong to their business day, not their arrival.
-	actions := make(map[uint64]growth.Stage)
-	var known []journalrpc.Journal
+	actions := make(map[uint64]growth.Stage, len(journals))
+	known := make([]journalrpc.Journal, 0, len(journals))
 	for _, j := range journals {
 		if j.RecordedAt.After(s.cutoff) {
 			continue
+		}
+		// An already posted movement cannot occur after this snapshot.
+		// Mark the local copy unknown so a conflicting time never becomes zero.
+		if (j.Source == "operational" || j.Source == "reversal") && j.OccurredAt.After(s.cutoff) {
+			j.OccurredAtUnknown = true
 		}
 		known = append(known, j)
 		switch {
@@ -239,19 +244,57 @@ func (s growthSnapshot) dashboard(shopID uint64, date string, day dailyWindow, j
 		}
 	}
 	history := dailyWindow{end: s.cutoff.Add(time.Nanosecond)}
-	r, err := reconcileDay(shopID, date, history, s.attempts, known, available)
+	// The history window determines inclusion. Its report has no single business date.
+	r, err := reconcileDay(shopID, "", history, s.attempts, known, available)
+	if err != nil {
+		return dashboardEvidence{}, err
+	}
+	evidence := dashboardEvidence{
+		report: r, actions: actions,
+		orders:    make(map[string]growthOrder, len(s.orders)),
+		attempted: make(map[string]bool, len(s.attempts)),
+		current:   make(map[string]dailyAttempt, min(len(s.attempts), len(s.orders))),
+	}
+	for _, o := range s.orders {
+		evidence.orders[o.ID] = o
+	}
+	for _, a := range s.attempts {
+		evidence.attempted[a.OrderID] = true
+		if a.IsCurrent {
+			evidence.current[a.OrderID] = a
+		}
+	}
+	return evidence, nil
+}
+
+func (s growthSnapshot) dashboard(shopID uint64, date string, day dailyWindow, journals []journalrpc.Journal, available bool) (ShopDashboard, error) {
+	evidence, err := s.prepareDashboard(shopID, journals, available)
 	if err != nil {
 		return ShopDashboard{}, err
 	}
+	return s.dashboardDay(date, day, evidence)
+}
+
+func (s growthSnapshot) dashboardDay(date string, day dailyWindow, evidence dashboardEvidence) (ShopDashboard, error) {
+	r, actions := evidence.report, evidence.actions
+	shopID := r.ShopID
+	window := func(cohort bool) growth.Window {
+		return growth.Window{Start: day.start, End: day.end, Cutoff: s.cutoff, Cohort: cohort, Unknown: make(map[growth.Stage]bool)}
+	}
+	b := dashboardBuilder{ShopDashboard: ShopDashboard{ShopID: shopID, Date: date, Cutoff: s.cutoff, Simulated: true,
+		Reviews: s.reviews, Differences: []GrowthDifference{}}, day: day, orders: evidence.orders,
+		onDay: make(map[paymentStage]bool, len(actions)), occurred: window(false), cohort: window(true)}
+
 	for _, entry := range r.Entries {
 		if stage := actions[entry.JournalID]; stage != "" && entry.OccurredAt != nil {
 			key := paymentStage{entry.PaymentID, stage}
 			b.onDay[key] = b.onDay[key] || day.contains(*entry.OccurredAt)
 		}
 	}
-	b.claims(s)
+	b.claims(s, evidence)
 	b.checkInbox(s)
 	b.reconcile(r, actions)
+	var err error
 	b.Occurred, err = growth.ShopFunnel(shopID, b.occurred, b.events)
 	if err == nil {
 		b.Cohort, err = growth.ShopFunnel(shopID, b.cohort, b.events)
